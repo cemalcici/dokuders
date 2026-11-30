@@ -1,3 +1,4 @@
+-- Embedding araması için gereken pgvector uzantısını tekrar başlatmalarda da güvenle hazırla.
 CREATE EXTENSION IF NOT EXISTS vector;
 
 -- Dokümantasyon kaynaklarının kök URL'sini ve içindekiler biçimini saklar.
@@ -21,6 +22,7 @@ VALUES
     ('spark', 'Apache Spark', 'https://spark.apache.org/docs/latest/', 'html'),
     ('pyspark', 'PySpark', 'https://spark.apache.org/docs/latest/api/python/', 'sphinx'),
     ('airflow', 'Apache Airflow', 'https://airflow.apache.org/docs/apache-airflow/stable/', 'sphinx')
+-- F04 adres ve adapter düzeltmelerini mevcut kaynak kimliklerini koruyarak uygula.
 ON CONFLICT (slug) DO UPDATE SET
     name = EXCLUDED.name,
     docs_url = EXCLUDED.docs_url,

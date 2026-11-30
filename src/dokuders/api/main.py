@@ -24,12 +24,21 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     """Başlangıçta event loop'u bekletmeden veritabanı şemasını uygular.
 
-    Bağlantı veya yapılandırma hatasında uyarı kaydedip API'yi başlatır. Böylece
-    healthcheck veritabanının durumunu bildirebilir.
+    F02 kaynak tablosunu API başlarken hazırlar. Bağlantı veya yapılandırma
+    hatasında uyarı kaydedip API'yi başlatır. Böylece F01 healthcheck'i
+    veritabanının durumunu bildirebilir.
+
+    Args:
+        app: FastAPI'nin başlangıç bağlamına ilettiği uygulama.
+
+    Yields:
+        Şema denemesi tamamlandığında uygulamanın çalışacağı bağlam.
     """
+    # Senkron PostgreSQL işlemi event loop'u bekletmesin.
     try:
         await run_in_threadpool(apply_schema, get_pg_dsn())
     except (KeyError, psycopg.Error) as error:
+        # Hazırlık hatasında API'nin /health üzerinden durum bildirmesine izin ver.
         logger.warning("Could not apply database schema (%s)", type(error).__name__)
     yield
 
@@ -55,16 +64,29 @@ class AskRequest(BaseModel):
 async def ingest_page(request: IngestRequest):
     """Sayfayı MCP üzerinden çekip aramada kullanılmak üzere RAG dizinine ekler.
 
-    MCP çağrısı başarısız olursa hatanın ayrıntısını HTTP 502 ile döndürür.
+    F03, sayfa erişimini MCP'ye bırakır ve senkron embedding ile veritabanı
+    işlerini thread pool'da yürütür. Böylece diğer API istekleri beklemez.
+
+    Args:
+        request: Sayfa URL'si ve kaynak adını içeren yükleme isteği.
+
+    Returns:
+        Sayfa URL'si, kaydedilen chunk sayısı ve embedding modeli.
+
+    Raises:
+        HTTPException: MCP çağrısı başarısız olduğunda HTTP 502 verir.
     """
+    # İndirme hatasını RAG dizinleme hatasından ayrı bir upstream hatası olarak bildir.
     try:
         text = await fetch_page_via_mcp(request.url)
     except Exception as error:
+        # Tek hatalı ExceptionGroup katmanlarını açarak MCP'nin asıl mesajını göster.
         cause = error
         while isinstance(cause, ExceptionGroup) and len(cause.exceptions) == 1:
             cause = cause.exceptions[0]
         raise HTTPException(status_code=502, detail=str(cause) or type(cause).__name__) from error
 
+    # Embedding ve PostgreSQL işlemleri tamamlanınca yüklenen chunk sayısını bildir.
     chunks = await run_in_threadpool(ingest_markdown, text, request.url, request.source)
     return {"url": request.url, "chunks": chunks, "embedding_model": EMBEDDING_MODEL}
 
@@ -77,11 +99,20 @@ def ask(request: AskRequest):
 
 @app.get("/health")
 def health():
-    """Veritabanına sorgu göndererek API'nin hazır olup olmadığını denetler."""
+    """Veritabanına sorgu göndererek API'nin hazır olup olmadığını denetler.
+
+    F01'de Compose ve arayüz API'yi kullanmadan önce readiness durumuna
+    bakar. Python sürecinin ayakta olması PostgreSQL'e erişimi garanti etmez.
+
+    Returns:
+        Erişim başarılıysa durum sözlüğü, başarısızsa HTTP 503 JSON yanıtı.
+    """
+    # Küçük bir sorguyla bağlantının kullanılabildiğini kısa süre içinde doğrula.
     try:
         with psycopg.connect(get_pg_dsn(), connect_timeout=2) as connection:
             connection.execute("SELECT 1")
     except (KeyError, psycopg.Error) as error:
+        # Healthcheck, hata sınıfını gösterirken bağlantı ayrıntılarını dışarı vermez.
         return JSONResponse(
             status_code=503,
             content={"status": "degraded", "db": type(error).__name__},
