@@ -3,6 +3,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from mcp.shared.memory import create_connected_server_and_client_session
 
 from dokuders.mcp_server import server
 
@@ -71,7 +72,13 @@ def test_fetch_page_format(monkeypatch, content_type, expected_format):
     monkeypatch.setattr(server, "fetch_text", lambda url: (text, content_type))
     url = "https://docs.getdbt.com/docs/build/unit-tests.md"
 
-    assert asyncio.run(server.fetch_page(url)) == {
+    async def fetch():
+        async with create_connected_server_and_client_session(server.mcp) as session:
+            return await session.call_tool("fetch_page", {"url": url})
+
+    result = asyncio.run(fetch())
+    assert not result.isError
+    assert result.structuredContent == {
         "url": url,
         "content_type": content_type,
         "format": expected_format,

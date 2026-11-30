@@ -1,0 +1,54 @@
+from types import SimpleNamespace
+
+from langchain_core.documents import Document
+from langchain_core.messages import AIMessage
+
+from dokuders.rag import answer
+
+
+def test_answer_skips_llm_without_hits(monkeypatch):
+    def unexpected_model(*args, **kwargs):
+        raise AssertionError("Chat model called without retrieval hits")
+
+    store = SimpleNamespace(similarity_search_with_score=lambda question, k: [])
+    monkeypatch.setattr(answer, "get_vectorstore", lambda: store)
+    monkeypatch.setattr(answer, "init_chat_model", unexpected_model)
+
+    result = answer.answer("dbt'de unit test ne zaman çalışır?")
+
+    assert result["answer"] == "Bu soru yüklenen dokümanlarda yok."
+    assert result["sources"] == []
+
+
+def test_answer_includes_numbered_sources_in_prompt_and_response(monkeypatch):
+    question = "dbt'de unit test ne zaman çalışır?"
+    url = "https://docs.getdbt.com/docs/build/unit-tests.md"
+    other_url = "https://docs.getdbt.com/docs/build/data-tests.md"
+    hits = [
+        (Document(page_content="Run unit tests before materializing models.",
+                  metadata={"heading": "Unit tests", "url": url}), 0.1),
+        (Document(page_content="Data tests run on built models.",
+                  metadata={"heading": "Data tests", "url": other_url}), 0.2),
+    ]
+    captured = []
+
+    def search(query, k):
+        assert (query, k) == (question, 2)
+        return hits
+
+    def invoke(messages):
+        captured.extend(messages)
+        return AIMessage(content="Model materialize edilmeden önce. [1]")
+
+    monkeypatch.setattr(answer, "get_vectorstore", lambda: SimpleNamespace(similarity_search_with_score=search))
+    monkeypatch.setattr(answer, "init_chat_model", lambda *args, **kwargs: SimpleNamespace(invoke=invoke))
+
+    result = answer.answer(question, k=2)
+
+    assert result["answer"] == "Model materialize edilmeden önce. [1]"
+    assert result["sources"] == [
+        {"n": 1, "url": url, "heading": "Unit tests", "distance": 0.1},
+        {"n": 2, "url": other_url, "heading": "Data tests", "distance": 0.2},
+    ]
+    assert f"[1] Unit tests ({url})" in captured[1][1]
+    assert question in captured[1][1]

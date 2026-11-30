@@ -56,7 +56,7 @@ async def get_toc(url: str, section: str | None = None, query: str | None = None
 
 
 @mcp.tool()
-async def fetch_page(url: str) -> dict:
+async def fetch_page(url: str) -> dict[str, str]:
     """Fetch a Markdown or plain-text documentation page, such as a URL returned by get_toc."""
     text, content_type = await anyio.to_thread.run_sync(fetch_text, url)
     media_type = content_type.split(";", 1)[0].strip().lower()

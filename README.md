@@ -25,3 +25,15 @@ Connect an MCP client to `http://localhost:8001/mcp`.
 
 - `get_toc(url, section=None, query=None, limit=50)` starts with a section overview. For example, call `get_toc("https://docs.getdbt.com")`, then call it again with `section="Set up dbt"` to list matching entries.
 - `fetch_page(url)` returns Markdown or plain text. For example, call `fetch_page("https://docs.getdbt.com/docs/build/unit-tests.md")`.
+
+## Walking skeleton
+
+Set `OPENROUTER_API_KEY` in `.env` and start the stack. Ingest the dbt unit tests page, then ask a question to get an answer with source links.
+
+```sh
+curl -fsS http://localhost:8000/ingest -H 'Content-Type: application/json' \
+  -d '{"url":"https://docs.getdbt.com/docs/build/unit-tests.md","source":"dbt"}'
+
+curl -fsS http://localhost:8000/ask -H 'Content-Type: application/json' \
+  -d "{\"question\":\"dbt'de unit test ne zaman çalışır?\"}"
+```

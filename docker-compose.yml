@@ -1,9 +1,6 @@
 x-app: &app
   build: .
   image: dokuders
-  env_file:
-    - path: .env
-      required: false
 
 services:
   postgres:
@@ -31,12 +28,18 @@ services:
   api:
     <<: *app
     command: ["uvicorn", "dokuders.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    env_file:
+      - path: .env
+        required: false
     environment:
       PG_DSN: ${PG_DSN:-postgresql://postgres:postgres@postgres:5432/dokuders}
+      MCP_URL: ${MCP_URL:-http://mcp:8001/mcp}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
       postgres:
+        condition: service_healthy
+      mcp:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=3).close()"]
