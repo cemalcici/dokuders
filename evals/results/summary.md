@@ -1,0 +1,12 @@
+| Model | Varyant | Arama | Parent | overall Recall@5 | overall MRR@10 | overall Evidence@5 | overall Bağlam (karakter) | airflow Recall@5 | airflow MRR@10 | airflow Evidence@5 | airflow Bağlam (karakter) | dbt Recall@5 | dbt MRR@10 | dbt Evidence@5 | dbt Bağlam (karakter) | pyspark Recall@5 | pyspark MRR@10 | pyspark Evidence@5 | pyspark Bağlam (karakter) | Eşik | Cevaplanabilir doğru (örneklem içi) | Cevaplanamaz doğru (örneklem içi) | Balanced accuracy (örneklem içi) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| baai/bge-m3 | base | vector | Hayır | 0.978 | 0.865 | 0.889 | 5366.2 | 1.000 | 0.872 | 0.933 | 4754.1 | 1.000 | 0.922 | 0.867 | 4886.2 | 0.933 | 0.800 | 0.867 | 6458.3 | 0.37498131598049317 | 0.956 | 0.867 | 0.911 |
+| intfloat/multilingual-e5-large | base | vector | Hayır | 0.978 | 0.845 | 0.800 | 4835.1 | 1.000 | 0.836 | 0.800 | 5064.3 | 1.000 | 0.900 | 0.867 | 5383.5 | 0.933 | 0.798 | 0.733 | 4057.5 | 0.15448665277494844 | 0.844 | 0.933 | 0.889 |
+| openai/text-embedding-3-small | base | vector | Hayır | 0.978 | 0.770 | 0.711 | 3945.9 | 1.000 | 0.791 | 0.733 | 4555.3 | 1.000 | 0.883 | 0.667 | 3914.1 | 0.933 | 0.634 | 0.733 | 3368.2 | 0.5104383427299262 | 0.778 | 0.800 | 0.789 |
+| qwen/qwen3-embedding-8b | base | hybrid | Hayır | 1.000 | 0.840 | 0.778 | 6543.4 | 1.000 | 0.824 | 0.733 | 6030.5 | 1.000 | 0.850 | 0.800 | 5874.4 | 1.000 | 0.844 | 0.800 | 7725.3 | 0.3038980739703226 | 1.000 | 0.867 | 0.933 |
+| qwen/qwen3-embedding-8b | base | vector | Hayır | 1.000 | 0.917 | 0.956 | 5171.0 | 1.000 | 1.000 | 0.933 | 4889.5 | 1.000 | 0.911 | 1.000 | 4641.5 | 1.000 | 0.839 | 0.933 | 5982.1 | 0.2988944535519576 | 0.978 | 0.867 | 0.922 |
+| qwen/qwen3-embedding-8b | base | vector | Evet | 1.000 | 0.917 | 0.978 | 11204.6 | 1.000 | 1.000 | 1.000 | 9344.5 | 1.000 | 0.911 | 1.000 | 7647.8 | 1.000 | 0.839 | 0.933 | 16621.5 | 0.2988944535519576 | 0.978 | 0.867 | 0.922 |
+| qwen/qwen3-embedding-8b | prefix | vector | Hayır | 1.000 | 0.941 | 0.978 | 5566.2 | 1.000 | 1.000 | 0.933 | 5017.2 | 1.000 | 0.967 | 1.000 | 4934.8 | 1.000 | 0.856 | 1.000 | 6746.5 | 0.27070817194726354 | 0.978 | 0.933 | 0.956 |
+
+Prefix varyantı başlık yolunu başlıklı her chunk'ta tekrarlar ve `context_chars` değerini artırır.
+Parent bağlamı aynı sayfada aynı başlık yoluna sahip bölümleri birleştirir.

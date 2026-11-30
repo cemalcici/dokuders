@@ -66,7 +66,7 @@ def _pack_section(section: str, code_blocks: dict[str, str]) -> Iterator[str]:
         yield chunk
 
 
-def chunk_markdown(text: str, url: str, source: str) -> list[Document]:
+def chunk_markdown(text: str, url: str, source: str, heading_prefix: bool = False) -> list[Document]:
     """Markdown'ı başlıklara göre böler ve her chunk'ı LangChain Document olarak döndürür.
 
     F03, başlık yollarını LangChain'den alır ve kod örneklerini bütün tutmak için
@@ -77,6 +77,7 @@ def chunk_markdown(text: str, url: str, source: str) -> list[Document]:
         text: Chunk'lara ayrılacak Markdown sayfası.
         url: Kaynak gösteriminde kullanılacak sayfa adresi.
         source: Kaynağı tanımlayan kısa ad.
+        heading_prefix: Başlık yolunu chunk metninin başına ekler.
 
     Returns:
         Sayfadaki sırayla metin ve metadata taşıyan LangChain Document listesi.
@@ -115,5 +116,7 @@ def chunk_markdown(text: str, url: str, source: str) -> list[Document]:
         heading = " > ".join(section.metadata[key] for _, key in headers if key in section.metadata)
         for content in _pack_section(section.page_content, code_blocks):
             metadata = {"url": url, "source": source, "heading": heading, "chunk_index": len(chunks)}
+            if heading_prefix and heading:
+                content = f"{heading}\n\n{content}"
             chunks.append(Document(page_content=content, metadata=metadata))
     return chunks

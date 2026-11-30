@@ -40,6 +40,9 @@ services:
     environment:
       PG_DSN: ${PG_DSN:-postgresql://postgres:postgres@postgres:5432/dokuders}
       MCP_URL: ${MCP_URL:-http://mcp:8001/mcp}
+      PHOENIX_URL: ${PHOENIX_URL:-http://phoenix:6006}
+    volumes:
+      - ./evals:/app/evals
     ports:
       - "127.0.0.1:8000:8000"
     # API'yi başlatmadan önce PostgreSQL ve MCP healthcheck'lerinin geçmesini bekler.

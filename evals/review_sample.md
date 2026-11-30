@@ -1,0 +1,30 @@
+| Soru | Sayfa | Alıntı |
+| --- | --- | --- |
+| PyCharm'da PySpark testlerini çalıştırmaya çalışırken KeyError hatası alıyorum, bunun sebebi ne ve nasıl düzeltirim? | [Setting up IDEs](<https://spark.apache.org/docs/latest/api/python/development/setting_ide.html>) | You might can see the `KeyError: 'SPARK_HOME'` because the environment variable has not been set yet. |
+| MetricFlow join'leri oluştururken keyfi join mantığını yazmak yerine nasıl bir yaklaşım izliyor ve bu neyi önlüyor? | [About MetricFlow](<https://docs.getdbt.com/docs/build/about-metricflow.md>) | Rather than capturing arbitrary join logic, MetricFlow captures the types of each identifier and then helps users navigate to appropriate joins. This allows us to avoid the construction of fan out and chasm joins as well as generate legible SQL. |
+| PySpark'ta iki DataFrame'i birleştirirken SQL'deki UNION gibi tekrar eden satırların da elenmesini nasıl sağlarım? | [Chapter 6: Old SQL, New Tricks - Running SQL on PySpark](<https://spark.apache.org/docs/latest/api/python/user_guide/sql.html>) | To match the behavior of SQL’s UNION, we use the .dropDuplicates() method to eliminate duplicates after the union operation. |
+| Airflow'da PostgresHook kullanırken conn_id vermezsem hangi Connection otomatik olarak aranıyor? | [Connections & Hooks](<https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/connections.html>) | the [`PostgresHook`](https://airflow.apache.org/docs/apache-airflow-providers-postgres/stable/_api/airflow/providers/postgres/hooks/postgres/index.html#airflow.providers.postgres.hooks.postgres.PostgresHook "(in apache-airflow-providers-postgres v7.1.2)") automatically looks for the Connection with a `conn_id` of `postgres_default` if you don’t pass one in. |
+| Projemde dbt_packages altındaki bir paket hâlâ eski metrics spec'ini kullanıyorsa, dbt-autofix ile migrate ettikten sonra neden hata alabilirim? | [Migrate to the latest YAML spec](<https://docs.getdbt.com/docs/build/latest-metrics-spec.md>) | The [dbt-autofix tool](https://github.com/dbt-labs/dbt-autofix) only updates files in your current dbt project (like models, marts, and so on) and does not update installed packages under `dbt_packages/`. |
+| dbt'de analyses klasöründeki bir SQL dosyasını derledikten sonra çalıştırılabilir SQL çıktısını hangi yolda bulabilirim? | [Analyses](<https://docs.getdbt.com/docs/build/analyses.md>) | Then, look for the compiled SQL file in `target/compiled/{project name}/analyses/running_total_by_account.sql`. |
+| Airflow'da time zone ayarını yaparken Pendulum'un kendi veritabanı yerine sistemdeki time zone veritabanını kullanmasını nasıl sağlayabilirim? | [Time Zones](<https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/timezone.html>) | You can make Pendulum rely on the system’s database by setting the `PYTZDATA_TZDATADIR` environment variable to your system’s database, e.g. `/usr/share/zoneinfo`. |
+| dbt snapshot komutunu --full-refresh bayrağıyla çalıştırırsam mevcut snapshot geçmişi silinir mi? | [Add snapshots to your DAG](<https://docs.getdbt.com/docs/build/snapshots.md>) | Snapshots ignore both the `full_refresh` config and the `--full-refresh` flag. A command such as `dbt build --full-refresh` or `dbt snapshot --full-refresh` that includes a snapshot node runs the snapshot as normal |
+| Arrow tabanlı Python UDF'lerde, SparkSession genelinde Arrow optimizasyonunu açan config'in etkili olabilmesi için udf() çağrısındaki useArrow parametresi ne durumda olmalı? | [Apache Arrow in PySpark](<https://spark.apache.org/docs/latest/api/python/tutorial/sql/arrow_pandas.html>) | It’s important to note that the Spark configuration takes effect only when `useArrow` is either not set or set to None. |
+| Airflow'da bir BashOperator'a verdiğim komut "cat script.sh" gibi bir şey olunca neden TemplateNotFound hatası alıyorum ve bunu nasıl önleyebilirim? | [Operators](<https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/operators.html>) | This will fail with `TemplateNotFound: cat script.sh` since Airflow would treat the string as a path to a file, not a command. |
+
+| Kaynak | Cevaplanamaz soru |
+| --- | --- |
+| dbt | dbt Cloud'un Team ve Enterprise planlarının aylık fiyatları arasındaki fark nedir? |
+| dbt | dbt ile Dataform arasında performans ve kullanım kolaylığı açısından hangisi daha avantajlıdır? |
+| dbt | dbt Cloud'da Slack veya Microsoft Teams üzerinden job failure bildirimleri nasıl ayarlanır? |
+| dbt | dbt ile Airflow veya Dagster gibi orchestrator'ları entegre ederken CI/CD pipeline'ı nasıl kurulur? |
+| dbt | dbt Cloud'da role-based access control (RBAC) ve SSO yapılandırması nasıl yapılır? |
+| pyspark | PySpark ile Structured Streaming kullanarak Kafka'dan gelen veriyi okurken exactly-once semantics'i nasıl garanti edebilirim ve checkpoint location ayarı nasıl yapılmalı? |
+| pyspark | PySpark'ta MLlib ile bir Random Forest modelini hyperparameter tuning için CrossValidator kullanarak nasıl eğitebilirim? |
+| pyspark | Databricks veya AWS EMR üzerinde PySpark job'larını çalıştırmanın maliyeti ne kadar tutar ve hangisi daha ucuzdur? |
+| pyspark | PySpark ile Dask arasındaki performans farkı büyük ölçekli join işlemlerinde nasıl değişir, hangisini tercih etmeliyim? |
+| pyspark | PySpark'ta GraphFrames kütüphanesiyle PageRank algoritmasını bir sosyal ağ verisi üzerinde nasıl çalıştırırım? |
+| airflow | Airflow'un Managed Airflow hizmetleri (Amazon MWAA, Google Cloud Composer ve Astronomer) arasındaki aylık maliyet farkları nelerdir? |
+| airflow | Airflow ile Prefect veya Dagster arasında performans ve kullanım kolaylığı açısından hangisi daha iyi bir seçimdir? |
+| airflow | Airflow'u Kubernetes üzerinde Helm chart ile production ortamında kurarken Prometheus ve Grafana ile metrics monitoring nasıl yapılandırılır? |
+| airflow | Airflow metadata database'ini PostgreSQL 15'ten 16'ya yükseltirken zero-downtime migration nasıl yapılır? |
+| airflow | Airflow web arayüzünde LDAP veya Okta ile SSO entegrasyonu ve role-based access control (RBAC) için hangi OAuth ayarları gerekir? |

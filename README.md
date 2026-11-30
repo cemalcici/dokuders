@@ -43,3 +43,49 @@ curl -fsS http://localhost:8000/ingest -H 'Content-Type: application/json' \
 curl -fsS http://localhost:8000/ask -H 'Content-Type: application/json' \
   -d "{\"question\":\"dbt'de unit test ne zaman çalışır?\"}"
 ```
+
+## Değerlendirme (F05)
+
+Komutları Compose projesinin kökünde çalıştırın. API konteyneri OpenRouter anahtarını kullanır ve `./evals` bind mount'u üzerinden corpus, Markdown cache ve sonuçları repoya yazar.
+
+1. Servisleri güncelleyin ve corpus'u çıkarın.
+
+   ```sh
+   docker compose up -d --build
+   docker compose exec api python -m dokuders.evals.corpus
+   ```
+
+2. Dört embedding adayının taban collection'larını yükleyin. İlk başarılı indirme cache'e yazılır ve sonraki adaylar aynı Markdown'ı kullanır.
+
+   ```sh
+   for model in baai/bge-m3 intfloat/multilingual-e5-large qwen/qwen3-embedding-8b openai/text-embedding-3-small; do
+     docker compose exec -T api python -m dokuders.evals.ingest --model "$model" || break
+   done
+   ```
+
+3. Soru setini üretin ve `evals/review_sample.md` içindeki alıntıları inceleyin.
+
+   ```sh
+   docker compose exec api python -m dokuders.evals.generate
+   ```
+
+4. Embedding adaylarını aynı dataset ve vektör aramasıyla kıyaslayın.
+
+   ```sh
+   for model in baai/bge-m3 intfloat/multilingual-e5-large qwen/qwen3-embedding-8b openai/text-embedding-3-small; do
+     docker compose exec -T api python -m dokuders.evals.run --model "$model" --variant base --search vector || break
+   done
+   docker compose exec api python -m dokuders.evals.report
+   ```
+
+5. Rapordan seçilen modeli `MODEL` değişkenine atayın. Başlık prefix'i ve parent bağlamını vektör aramasıyla ölçün. Seçilen chunking ayarını koruyarak arama yöntemlerini kıyaslayın.
+
+   ```sh
+   docker compose exec api python -m dokuders.evals.ingest --model "$MODEL" --heading-prefix
+   docker compose exec api python -m dokuders.evals.run --model "$MODEL" --variant prefix --search vector
+   docker compose exec api python -m dokuders.evals.run --model "$MODEL" --variant base --search vector --parent
+   docker compose exec api python -m dokuders.evals.run --model "$MODEL" --variant base --search hybrid
+   docker compose exec api python -m dokuders.evals.report
+   ```
+
+   Hybrid ölçümünde seçime göre `--variant prefix` veya `--parent` kullanın. Phoenix'e de kaydedilecek ölçümlere `--phoenix` ekleyin. Yerel sonuçlar `evals/results/`, karşılaştırma tablosu `evals/results/summary.md` altında yazılır.

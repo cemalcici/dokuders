@@ -16,6 +16,7 @@ from dokuders.config import EMBEDDING_MODEL, get_pg_dsn
 from dokuders.db import apply_schema
 from dokuders.rag.answer import answer
 from dokuders.rag.ingest import fetch_page_via_mcp, ingest_markdown
+from dokuders.rag.search import ensure_fts
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,12 @@ async def lifespan(app: FastAPI):
     except (KeyError, psycopg.Error) as error:
         # Hazırlık hatasında API'nin /health üzerinden durum bildirmesine izin ver.
         logger.warning("Could not apply database schema (%s)", type(error).__name__)
+    else:
+        # F05 index'i kurulamazsa vektör araması ve API çalışmaya devam eder.
+        try:
+            await run_in_threadpool(ensure_fts)
+        except Exception as error:
+            logger.warning("Could not prepare full-text search (%s)", type(error).__name__)
     yield
 
 

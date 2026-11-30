@@ -1,0 +1,832 @@
+[
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/models.md",
+    "title": "About dbt models"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/projects.md",
+    "title": "About dbt projects"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/documentation.md",
+    "title": "About documentation"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/iceberg/about-catalogs.md",
+    "title": "About Iceberg catalogs"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/incremental-models-overview.md",
+    "title": "About incremental models"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/incremental-strategy.md",
+    "title": "About incremental strategy"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/about-metricflow.md",
+    "title": "About MetricFlow"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/incremental-microbatch.md",
+    "title": "About microbatch incremental models"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/about-static-analysis.md",
+    "title": "About static analysis"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/empty-flag.md",
+    "title": "About the --empty flag"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/sample-flag.md",
+    "title": "About the --sample flag"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/data-tests.md",
+    "title": "Add data tests to your DAG"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/exposures.md",
+    "title": "Add Exposures to your DAG"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/groups.md",
+    "title": "Add groups to your DAG"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/seeds.md",
+    "title": "Add Seeds to your DAG"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/snapshots.md",
+    "title": "Add snapshots to your DAG"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/sources.md",
+    "title": "Add sources to your DAG"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/advanced-topics.md",
+    "title": "Advanced data modeling"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/iceberg/adapters/aws-iceberg-support.md",
+    "title": "Amazon Web Services and Apache Iceberg"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/analyses.md",
+    "title": "Analyses"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/iceberg/apache-iceberg-support.md",
+    "title": "Apache Iceberg support"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/ossie-semantic-models.md",
+    "title": "Apache Ossie semantic layer documents"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/iceberg/adapters/bigquery-iceberg-support.md",
+    "title": "BigQuery and Apache Iceberg"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/build-metrics-intro.md",
+    "title": "Build your metrics"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/checks.md",
+    "title": "Checks"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/incremental-models.md",
+    "title": "Configure incremental models"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/conversion.md",
+    "title": "Conversion metrics"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/metrics-overview.md",
+    "title": "Creating metrics"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/cumulative.md",
+    "title": "Cumulative metrics"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/custom-aliases.md",
+    "title": "Custom aliases"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/custom-databases.md",
+    "title": "Custom databases"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/custom-schemas.md",
+    "title": "Custom schemas"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/custom-target-names.md",
+    "title": "Custom target names"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/iceberg/adapters/databricks-iceberg-support.md",
+    "title": "Databricks and Apache Iceberg"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/dbt-information-schema.md",
+    "title": "dbt Information Schema"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/dbt-tips.md",
+    "title": "dbt tips and tricks"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/derived.md",
+    "title": "Derived metrics"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/dimensions.md",
+    "title": "Dimensions"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/iceberg/adapters/duckdb-iceberg-support.md",
+    "title": "DuckDB and Apache Iceberg"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/enhance-your-code.md",
+    "title": "Enhance your code"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/enhance-your-models.md",
+    "title": "Enhance your models"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/entities.md",
+    "title": "Entities"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/environment-variables.md",
+    "title": "Environment variables"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/fill-nulls-advanced.md",
+    "title": "Fill null values for metrics"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/hooks-operations.md",
+    "title": "Hooks and operations"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/jinja-macros.md",
+    "title": "Jinja and macros"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/join-logic.md",
+    "title": "Joins"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/materializations.md",
+    "title": "Materializations"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/measures.md",
+    "title": "Measures"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/metricflow-commands.md",
+    "title": "MetricFlow commands"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/metricflow-time-spine.md",
+    "title": "MetricFlow time spine"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/ref-metrics-in-filters.md",
+    "title": "Metrics as dimensions with metric filters"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/latest-metrics-spec.md",
+    "title": "Migrate to the latest YAML spec"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/organize-your-outputs.md",
+    "title": "Organize your outputs"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/packages.md",
+    "title": "Packages"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/parallel-batch-execution.md",
+    "title": "Parallel microbatch execution"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/project-variables.md",
+    "title": "Project variables"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/python-models.md",
+    "title": "Python models"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/ratio.md",
+    "title": "Ratio metrics"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/saved-queries.md",
+    "title": "Saved queries"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/semantic-models.md",
+    "title": "Semantic models"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/simple.md",
+    "title": "Simple metrics"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/iceberg/adapters/snowflake-iceberg-support.md",
+    "title": "Snowflake and Apache Iceberg"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/sql-models.md",
+    "title": "SQL models"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/unit-tests.md",
+    "title": "Unit tests"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/udfs.md",
+    "title": "User-defined functions"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/iceberg/catalogs-yml.md",
+    "title": "Using catalogs.yml"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/validation.md",
+    "title": "Validations"
+  },
+  {
+    "source": "dbt",
+    "url": "https://docs.getdbt.com/docs/build/view-documentation.md",
+    "title": "View documentation"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/development/contributing.html",
+    "title": "Contributing to PySpark"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/development/debugging.html",
+    "title": "Debugging PySpark"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/development/errors.html",
+    "title": "Error classes in PySpark"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/development/index.html",
+    "title": "Development"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/development/logger.html",
+    "title": "Logging in PySpark"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/development/setting_ide.html",
+    "title": "Setting up IDEs"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/development/testing.html",
+    "title": "Testing PySpark"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/getting_started/index.html",
+    "title": "Getting Started"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/getting_started/install.html",
+    "title": "Installation"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/getting_started/quickstart_connect.html",
+    "title": "Quickstart: Spark Connect"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/getting_started/quickstart_df.html",
+    "title": "Quickstart: DataFrame"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/getting_started/quickstart_ps.html",
+    "title": "Quickstart: Pandas API on Spark"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/getting_started/testing_pyspark.html",
+    "title": "Testing PySpark"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/migration_guide/index.html",
+    "title": "Migration Guides"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/migration_guide/koalas_to_pyspark.html",
+    "title": "Migrating from Koalas to pandas API on Spark"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/migration_guide/pyspark_upgrade.html",
+    "title": "Upgrading PySpark"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/tutorial/arrow_pandas.html",
+    "title": "Apache Arrow in PySpark"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/tutorial/index.html",
+    "title": "Tutorials"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/tutorial/pandas_on_spark/best_practices.html",
+    "title": "Best Practices"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/tutorial/pandas_on_spark/faq.html",
+    "title": "FAQ"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/tutorial/pandas_on_spark/from_to_dbms.html",
+    "title": "From/to other DBMSes"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/tutorial/pandas_on_spark/index.html",
+    "title": "Pandas API on Spark"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/tutorial/pandas_on_spark/options.html",
+    "title": "Options and settings"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/tutorial/pandas_on_spark/pandas_pyspark.html",
+    "title": "From/to pandas and PySpark DataFrames"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/tutorial/pandas_on_spark/supported_pandas_api.html",
+    "title": "Supported pandas API"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/tutorial/pandas_on_spark/transform_apply.html",
+    "title": "Transform and apply a function"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/tutorial/pandas_on_spark/typehints.html",
+    "title": "Type Hints in Pandas API on Spark"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/tutorial/pandas_on_spark/types.html",
+    "title": "Type Support in Pandas API on Spark"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/tutorial/python_packaging.html",
+    "title": "Python Package Management"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/tutorial/sql/arrow_pandas.html",
+    "title": "Apache Arrow in PySpark"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/tutorial/sql/arrow_python_udf.html",
+    "title": "Arrow Python UDFs"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/tutorial/sql/arrow_python_udtf.html",
+    "title": "Vectorized Python User-defined Table Functions (UDTFs)"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/tutorial/sql/index.html",
+    "title": "Spark SQL"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/tutorial/sql/python_data_source.html",
+    "title": "Python Data Source API"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/tutorial/sql/python_udtf.html",
+    "title": "Python User-defined Table Functions (UDTFs)"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/tutorial/sql/type_conversions.html",
+    "title": "Python to Spark Type Conversions"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/user_guide/ansi_migration_guide.html",
+    "title": "ANSI Migration Guide - Pandas API on Spark"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/user_guide/bugbusting.html",
+    "title": "Chapter 4: Bug Busting - Debugging PySpark"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/user_guide/dataframes.html",
+    "title": "Chapter 1: DataFrames - A view into your structured data"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/user_guide/dataprep.html",
+    "title": "Chapter 3: Function Junction - Data manipulation with PySpark"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/user_guide/index.html",
+    "title": "User Guide"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/user_guide/loadandbehold.html",
+    "title": "Chapter 7: Load and Behold - Data loading, storage, file formats"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/user_guide/sql.html",
+    "title": "Chapter 6: Old SQL, New Tricks - Running SQL on PySpark"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/user_guide/touroftypes.html",
+    "title": "Chapter 2: A Tour of PySpark Data Types"
+  },
+  {
+    "source": "pyspark",
+    "url": "https://spark.apache.org/docs/latest/api/python/user_guide/udfandudtf.html",
+    "title": "Chapter 5: Unleashing UDFs & UDTFs"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/asset-scheduling.html",
+    "title": "Asset-Aware Scheduling"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/assets.html",
+    "title": "Asset Definitions"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/connections.html",
+    "title": "Connections & Hooks"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/cron.html",
+    "title": "Cron & Time Intervals"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/dag-result.html",
+    "title": "DAG Result"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/deferring.html",
+    "title": "Deferrable Operators & Triggers"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/dynamic-task-mapping.html",
+    "title": "Mapped tasks"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/event-scheduling.html",
+    "title": "Event-driven scheduling"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/index.html",
+    "title": "Authoring and Scheduling"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/language-sdks/go.html",
+    "title": "Go SDK"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/language-sdks/index.html",
+    "title": "Non-Python Task SDKs"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/language-sdks/java.html",
+    "title": "Java SDK"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/language-sdks/typescript.html",
+    "title": "TypeScript SDK"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/loops.html",
+    "title": "Loops"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/loops-and-mapped-tasks.html",
+    "title": "Loops and mapped tasks"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/serializers.html",
+    "title": "Serialization"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/timetable.html",
+    "title": "Timetables"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/timezone.html",
+    "title": "Time Zones"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/yaml-dags.html",
+    "title": "Writing Dags in YAML"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html",
+    "title": "Best Practices"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/asset-state-store.html",
+    "title": "Asset State Store"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/auth-manager/index.html",
+    "title": "Auth manager"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/auth-manager/simple/index.html",
+    "title": "Simple auth manager"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/auth-manager/simple/sam-token-api-ref.html",
+    "title": "Simple auth manager token API"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/auth-manager/simple/token.html",
+    "title": "Generate JWT token with simple auth manager"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/backfill.html",
+    "title": "Backfill"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dag-run.html",
+    "title": "Dag Runs"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dags.html",
+    "title": "Dags"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/debug.html",
+    "title": "Debugging Airflow Dags"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/executor/index.html",
+    "title": "Executor"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/executor/local.html",
+    "title": "Local Executor"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/index.html",
+    "title": "Core Concepts"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/message-queues.html",
+    "title": "Message Queues"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/multi-team.html",
+    "title": "Multi-Team"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/objectstorage.html",
+    "title": "Object Storage"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/operators.html",
+    "title": "Operators"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/overview.html",
+    "title": "Architecture Overview"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/params.html",
+    "title": "Params"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/resumable-tasks.html",
+    "title": "Resumable Tasks"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/sensors.html",
+    "title": "Sensors"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/task-and-asset-state-store.html",
+    "title": "Task and Asset State Store Overview"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/task-state-store.html",
+    "title": "Task State Store"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/taskflow.html",
+    "title": "TaskFlow"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/tasks.html",
+    "title": "Tasks"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/variables.html",
+    "title": "Variables"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/xcoms.html",
+    "title": "XComs"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/tutorial/fundamentals.html",
+    "title": "Airflow 101: Building Your First Workflow"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/tutorial/hitl.html",
+    "title": "HITLOperator (Human-in-the-loop)"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/tutorial/index.html",
+    "title": "Tutorials"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/tutorial/objectstorage.html",
+    "title": "Cloud-Native Workflows with Object Storage"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/tutorial/pipeline.html",
+    "title": "Building a Simple Data Pipeline"
+  },
+  {
+    "source": "airflow",
+    "url": "https://airflow.apache.org/docs/apache-airflow/stable/tutorial/taskflow.html",
+    "title": "Pythonic Dags with the TaskFlow API"
+  }
+]

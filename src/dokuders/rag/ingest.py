@@ -1,97 +1,148 @@
 """MCP üzerinden belge metnini alır ve arama için PGVector collection'ını günceller."""
 
+import json
 from uuid import NAMESPACE_URL, uuid5
 
 import psycopg
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 from mcp.types import TextContent
+from psycopg.types.json import Jsonb
 
-from dokuders.config import EMBEDDING_MODEL, MCP_URL, get_pg_dsn
+from dokuders.config import EMBEDDING_MODEL, HEADING_PREFIX, MCP_URL, get_pg_dsn
 from dokuders.rag.chunking import chunk_markdown
 from dokuders.rag.store import get_vectorstore
 
 
-async def fetch_page_via_mcp(url: str) -> str:
-    """MCP fetch_page yanıtından metni alır ve tool hatasını çağırana iletir.
+async def call_mcp_tool(name: str, **arguments) -> dict:
+    """MCP tool'unu çağırır ve yapısal yanıtını döndürür.
 
-    F03'te API, doküman indirmesini F02 MCP tool'una bırakır. Böylece URL
-    denetimleri ve kaynak biçimlerinin işlenmesi MCP katmanında kalır.
+    API ve F05 aynı taşıma ve hata yolunu kullanır. Kaynak URL'lerinin
+    denetimi ve biçim dönüşümleri MCP katmanında kalır.
 
     Args:
-        url: MCP fetch_page tool'una iletilecek sayfa adresi.
+        name: Çağrılacak MCP tool'unun adı.
+        **arguments: Tool'a iletilecek parametreler.
 
     Returns:
-        Tool'un yapısal yanıtındaki belge metni.
+        Tool'un yapısal yanıtı.
 
     Raises:
-        RuntimeError: Tool hata bildirirse veya yapısal yanıtta metin yoksa.
+        RuntimeError: Tool hata bildirirse veya yapısal yanıt vermezse.
     """
     # Taşıma ve oturum bağlamları, tool çağrısının kaynaklarını birlikte kapatır.
     async with streamablehttp_client(MCP_URL) as (read, write, _):
         async with ClientSession(read, write) as session:
             # Tool isteğinden önce MCP protokol oturumunu kur.
             await session.initialize()
-            result = await session.call_tool("fetch_page", {"url": url})
+            result = await session.call_tool(name, arguments)
 
     # MCP bir tool hatasını yanıt içinde taşıyabilir. API'nin 502 ayrıntısına ilet.
     if result.isError:
         message = "\n".join(item.text for item in result.content if isinstance(item, TextContent))
-        raise RuntimeError(f"MCP fetch_page failed: {message or 'no error details'}")
+        raise RuntimeError(f"MCP {name} failed: {message or 'no error details'}")
 
-    # Chunking'e yalnız tool sözleşmesindeki metin alanını ver.
-    text = (result.structuredContent or {}).get("text")
+    if result.structuredContent is not None:
+        return result.structuredContent
+    # Dönüş tipi düz `dict` olan tool'lar (get_toc) için FastMCP yapısal içerik
+    # üretmez; aynı yanıt JSON metni olarak gelir.
+    text = "".join(item.text for item in result.content if isinstance(item, TextContent))
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as error:
+        raise RuntimeError(f"MCP {name} returned no structured content") from error
+
+
+async def fetch_page_via_mcp(url: str) -> str:
+    """MCP fetch_page yanıtındaki belge metnini döndürür.
+
+    Yükleme yalnızca metin alanını kullanır. Eksik metin boş bir belge
+    sayılırsa mevcut chunk'lar silinebileceğinden bu durum hata sayılır.
+
+    Args:
+        url: MCP fetch_page tool'una iletilecek sayfa adresi.
+
+    Returns:
+        Markdown veya düz metin belge.
+
+    Raises:
+        RuntimeError: Tool hata bildirirse veya geçerli metin dönmezse.
+    """
+    # Yükleme sözleşmesindeki metin alanını doğrula.
+    text = (await call_mcp_tool("fetch_page", url=url)).get("text")
     if not isinstance(text, str):
         raise RuntimeError("MCP fetch_page returned no text")
     return text
 
 
-def ingest_markdown(text: str, url: str, source: str) -> int:
+def ingest_markdown(
+    text: str,
+    url: str,
+    source: str,
+    *,
+    model: str | None = None,
+    collection: str | None = None,
+    heading_prefix: bool = HEADING_PREFIX,
+) -> int:
     """Sayfanın chunk'larını ve embedding'lerini kaydeder, chunk sayısını döndürür.
 
-    F03'te sayfa kısaldığında eski chunk'ların aramada çıkmaması için aynı
-    URL'nin geçerli embedding modeline ait kayıtları yenilenir. Önce
-    embedding'ler hesaplanır, sonra silme ve ekleme yapılır. Embedding
-    çağrısı başarısız olursa eski veri yerinde kalır. Silme ayrı bir
-    transaction'da tamamlandığı için ekleme hatası sayfayı boş bırakabilir.
+    Collection adı chunk kimliklerini ayırır, böylece aynı modelle iki
+    varyant yan yana ölçülür. Embedding tamamlandıktan sonra tek transaction
+    eski sayfayı yeniler. Eşzamanlı yüklemeler aynı sayfayı sırayla yazar.
 
     Args:
         text: MCP'den alınan Markdown metni.
         url: Sayfayı tanımlayan ve eski kayıtların kapsamını belirleyen adres.
         source: Chunk metadata'sına yazılan kaynak adı.
+        model: Embedding modeli. Boşsa ortamda seçilen model kullanılır.
+        collection: Hedef collection. Boşsa model adı kullanılır.
+        heading_prefix: Başlık yolunu chunk metninin başına ekler.
 
     Returns:
         Yeni chunk sayısı. Boş metin hiç chunk üretmezse sıfır.
 
     Raises:
         KeyError: PostgreSQL bağlantı ayarı eksikse.
-        psycopg.Error: Eski kayıtları silmek için kullanılan bağlantı veya sorgu başarısızsa.
+        psycopg.Error: Sayfa transaction'ı başarısızsa.
+        ValueError: Embedding yanıtı eksik veya geçersizse.
     """
-    # Aynı model, adres ve chunk sırası tekrar yüklendiğinde aynı kimliği üret.
-    docs = chunk_markdown(text, url, source)
-    ids = []
-    for doc in docs:
-        doc.metadata["embedding_model"] = EMBEDDING_MODEL
-        index = doc.metadata["chunk_index"]
-        ids.append(str(uuid5(NAMESPACE_URL, f"{EMBEDDING_MODEL}|{url}|{index}")))
+    model = model or EMBEDDING_MODEL
+    collection = collection or model
+    docs = chunk_markdown(text, url, source, heading_prefix=heading_prefix)
+    store = get_vectorstore(model, collection)
 
-    # Dış embedding çağrısı bitmeden mevcut dizine dokunma.
-    store = get_vectorstore()
+    # Dış embedding çağrısını toplu yap ve transaction açmadan önce yanıtı doğrula.
     texts = [doc.page_content for doc in docs]
     embeddings = store.embeddings.embed_documents(texts) if texts else []
-    # SQL'i modelin collection'ı ve URL ile sınırla. Kısalan sayfanın eski kuyruğu da silinsin.
-    with psycopg.connect(get_pg_dsn()) as connection:
-        connection.execute(
+    rows = []
+    for doc, embedding in zip(docs, embeddings, strict=True):
+        doc.metadata["embedding_model"] = model
+        index = doc.metadata["chunk_index"]
+        chunk_id = str(uuid5(NAMESPACE_URL, f"{collection}|{url}|{index}"))
+        rows.append((chunk_id, json.dumps(embedding, allow_nan=False), doc.page_content, Jsonb(doc.metadata)))
+
+    # Aynı collection ve sayfa için silme ve eklemeyi bir transaction'da sırala.
+    with psycopg.connect(get_pg_dsn()) as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                       (json.dumps([collection, url]),))
+        cursor.execute("SELECT uuid FROM langchain_pg_collection WHERE name = %s", (collection,))
+        collection_row = cursor.fetchone()
+        if collection_row is None:
+            raise ValueError(f"Collection not found: {collection}")
+        collection_id = collection_row[0]
+        cursor.execute(
             """
-            DELETE FROM langchain_pg_embedding AS embedding
-            USING langchain_pg_collection AS collection
-            WHERE embedding.collection_id = collection.uuid
-              AND collection.name = %s
-              AND embedding.cmetadata->>'url' = %s
+            DELETE FROM langchain_pg_embedding
+            WHERE collection_id = %s AND cmetadata->>'url' = %s
             """,
-            (EMBEDDING_MODEL, url),
+            (collection_id, url),
         )
-    # Hesaplanan embedding'leri yeniden model çağrısı yapmadan ekle.
-    if texts:
-        store.add_embeddings(texts, embeddings, [doc.metadata for doc in docs], ids)
+        if rows:
+            cursor.executemany(
+                """
+                INSERT INTO langchain_pg_embedding (collection_id, id, embedding, document, cmetadata)
+                VALUES (%s, %s, %s::vector, %s, %s)
+                """,
+                [(collection_id, *row) for row in rows],
+            )
     return len(docs)

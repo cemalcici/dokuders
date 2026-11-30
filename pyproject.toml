@@ -16,6 +16,7 @@ dependencies = [
     "langchain-text-splitters>=1.2.0",
     "beautifulsoup4>=4.15.0",
     "markdownify>=1.2.4",
+    "arize-phoenix-client>=3.8.0",
 ]
 
 [build-system]
