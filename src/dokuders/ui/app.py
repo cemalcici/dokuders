@@ -1,0 +1,21 @@
+import json
+import os
+from urllib.error import HTTPError, URLError
+from urllib.request import urlopen
+
+import streamlit as st
+
+st.set_page_config(page_title="dokuders")
+st.title("dokuders")
+
+api_url = os.getenv("API_URL", "http://api:8000").rstrip("/")
+try:
+    response = urlopen(f"{api_url}/health", timeout=5)
+except HTTPError as error:
+    response = error
+except (URLError, TimeoutError):
+    st.error("API is unavailable.")
+    st.stop()
+
+with response:
+    st.json(json.load(response))

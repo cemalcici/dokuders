@@ -1,0 +1,75 @@
+x-app: &app
+  build: .
+  image: dokuders
+  env_file:
+    - path: .env
+      required: false
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: dokuders
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "dokuders"]
+      interval: 5s
+
+  mcp:
+    <<: *app
+    command: ["python", "-m", "dokuders.mcp_server.server"]
+    ports:
+      - "127.0.0.1:8001:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8001/health', timeout=3).close()"]
+      interval: 5s
+
+  api:
+    <<: *app
+    command: ["uvicorn", "dokuders.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      PG_DSN: ${PG_DSN:-postgresql://postgres:postgres@postgres:5432/dokuders}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=3).close()"]
+      interval: 5s
+
+  ui:
+    <<: *app
+    command: ["streamlit", "run", "src/dokuders/ui/app.py", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true"]
+    environment:
+      API_URL: http://api:8000
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3).close()"]
+      interval: 5s
+
+  phoenix:
+    image: arizephoenix/phoenix:version-22.1.0
+    environment:
+      PHOENIX_WORKING_DIR: /data
+    ports:
+      - "127.0.0.1:6006:6006"
+      - "127.0.0.1:4317:4317"
+    volumes:
+      - phoenix-data:/data
+    healthcheck:
+      test: ["CMD", "/usr/bin/python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:6006/healthz', timeout=3).close()"]
+      interval: 5s
+      start_period: 30s
+
+volumes:
+  postgres-data:
+  phoenix-data:

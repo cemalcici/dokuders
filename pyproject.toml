@@ -1,0 +1,18 @@
+[project]
+name = "dokuders"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "streamlit",
+    "mcp>=1.28,<2",
+    "psycopg[binary]",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = ["pytest", "httpx"]
