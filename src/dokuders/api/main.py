@@ -1,10 +1,27 @@
+import logging
 import os
+from contextlib import asynccontextmanager
 
 import psycopg
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
-app = FastAPI()
+from dokuders.db import apply_schema
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        await run_in_threadpool(apply_schema, os.environ["PG_DSN"])
+    except (KeyError, psycopg.Error) as error:
+        logger.warning("Could not apply database schema (%s)", type(error).__name__)
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
 
 
 @app.get("/health")

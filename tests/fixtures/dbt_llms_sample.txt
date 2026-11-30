@@ -1,0 +1,35 @@
+# dbt Developer Hub
+
+> End user documentation, guides and technical reference for dbt
+
+- [The dbt Developer Hub](https://docs.getdbt.com/index.md)
+
+
+## API Reference
+
+- [About the Discovery API](https://docs.getdbt.com/docs/dbt-apis/discovery-api.md): Every time  runs a project, it generates and stores information about the project. The metadata includes details about your project’s models, sources, and other nodes along with their execution results. With the  Discovery API, you can query this comprehensive information to gain a better understanding of your DAG and the data it produces.
+- [About the Discovery API schema](https://docs.getdbt.com/docs/dbt-apis/discovery-schema-about.md): With the Discovery API, you can query the metadata in dbt to learn more about your dbt deployments and the data they generate. You can analyze the data to make improvements. If you are new to the API, refer to About the Discovery API for an introduction. You might also find the use cases and examples helpful.
+- [Account-scoped personal access tokens](https://docs.getdbt.com/docs/dbt-apis/user-tokens.md): User API tokens have been deprecated and will no longer work. Migrate to personal access tokens to resume services.
+## Set up dbt
+
+- [About environments](https://docs.getdbt.com/docs/environments-in-dbt.md): In software engineering, environments are used to enable engineers to develop and test code without impacting the users of their software. Typically, there are two types of environments in dbt:
+- [dbt setup and installation](https://docs.getdbt.com/docs/about-setup.md): About setup and installation of self-hosted dbt and the dbt platform
+- [Run your dbt projects](https://docs.getdbt.com/docs/running-a-dbt-project/run-your-dbt-projects.md): You can run your dbt projects locally or using the  with the dbt framework.
+### dbt local installation
+
+- [dbt environments](https://docs.getdbt.com/docs/local/dbt-environments.md): dbt makes it easy to maintain separate production and development environments through the use of targets within a profile. A typical profile, when using dbt locally (for example, running from your command line), will have a target named dev and have this set as the default. This means that while making changes, your objects will be built in your development target without affecting production queries made by your end users. Once you are confident in your changes, you can deploy the code to production, by running your dbt project with a prod target.
+- [Install dbt](https://docs.getdbt.com/docs/local/install-dbt.md): Learn how to install the dbt CLI and other tools in your Windows, macOS, or Linux environment
+
+#### Connect data platform
+
+- [About data platform connections](https://docs.getdbt.com/docs/local/connect-data-platform/about-dbt-connections.md): Learn how to connect dbt to your data platform
+- [Connect AlloyDB to dbt v1](https://docs.getdbt.com/docs/local/connect-data-platform/alloydb-setup.md): Profile Configuration
+### dbt platform
+
+- [About dbt setup](https://docs.getdbt.com/docs/platform/about-platform-setup.md): Configuration settings for dbt.
+- [Account integrations in dbt](https://docs.getdbt.com/docs/platform/account-integrations.md): Learn how to configure account integrations for your dbt account.
+- [Account settings in dbt](https://docs.getdbt.com/docs/platform/account-settings.md): Learn how to enable account settings for your dbt users.
+
+## Optional
+- [dbt on PyPI](https://pypi.org/project/dbt/): Official dbt CLI package. Install with `python -m pip install dbt`.
+- [dbt Homebrew tap](https://github.com/dbt-labs/homebrew-dbt): Official Homebrew tap for macOS. Install with `brew tap dbt-labs/dbt && brew install dbt-labs/dbt/dbt`.

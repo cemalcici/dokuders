@@ -18,3 +18,10 @@ The `.env` copy is optional for F01. Stop the stack with `docker compose down` t
 | Streamlit | 8501 |
 | Phoenix UI | 6006 |
 | Phoenix OTLP gRPC | 4317 |
+
+## MCP tools
+
+Connect an MCP client to `http://localhost:8001/mcp`.
+
+- `get_toc(url, section=None, query=None, limit=50)` starts with a section overview. For example, call `get_toc("https://docs.getdbt.com")`, then call it again with `section="Set up dbt"` to list matching entries.
+- `fetch_page(url)` returns Markdown or plain text. For example, call `fetch_page("https://docs.getdbt.com/docs/build/unit-tests.md")`.
