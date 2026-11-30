@@ -7,6 +7,7 @@ from dokuders.rag import answer
 
 
 def test_answer_skips_llm_without_hits(monkeypatch):
+    """Arama boşsa LLM çağrılmadan kaynak içermeyen hazır yanıtın döndüğünü doğrular."""
     def unexpected_model(*args, **kwargs):
         raise AssertionError("Chat model called without retrieval hits")
 
@@ -21,6 +22,7 @@ def test_answer_skips_llm_without_hits(monkeypatch):
 
 
 def test_answer_includes_numbered_sources_in_prompt_and_response(monkeypatch):
+    """Prompt'un ve API yanıtının numaralı kaynaklar içerdiğini doğrular."""
     question = "dbt'de unit test ne zaman çalışır?"
     url = "https://docs.getdbt.com/docs/build/unit-tests.md"
     other_url = "https://docs.getdbt.com/docs/build/data-tests.md"

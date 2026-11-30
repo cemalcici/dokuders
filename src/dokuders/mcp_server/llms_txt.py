@@ -1,3 +1,5 @@
+"""llms.txt içeriğini MCP get_toc tool'unun filtreleyebileceği kayıtlara dönüştürür."""
+
 import re
 from urllib.parse import urljoin
 
@@ -6,6 +8,10 @@ LINK = re.compile(r"-\s+\[(.+?)\]\((.+?)\)(?::\s*(.*))?")
 
 
 def parse_llms_txt(text: str, base_url: str) -> dict:
+    """Belge başlığını ve bölüm yollarıyla etiketlenmiş bağlantıları çıkarır.
+
+    Göreli bağlantıları base_url üzerinden çözer, özetleri 200 karakterle sınırlar.
+    """
     title = ""
     headings = []
     entries = []

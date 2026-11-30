@@ -1,3 +1,5 @@
+"""Markdown sayfalarını embedding için başlık ve kaynak bilgisi taşıyan chunk'lara ayırır."""
+
 import re
 from collections.abc import Iterator
 
@@ -13,8 +15,14 @@ _FENCED_CODE = re.compile(
 
 
 def _pack_section(section: str, code_blocks: dict[str, str]) -> Iterator[str]:
+    """Bir bölümün paragraflarını ve geri yüklenen kod bloklarını chunk'larda toplar.
+
+    Kod olmayan ve en çok 200 karakterlik son paragraf, sığıyorsa sonraki chunk'a
+    overlap olarak taşınır. 1500 karakteri aşan kod bloğu bütün kalır; aşan düz metin
+    RecursiveCharacterTextSplitter ile bölünür.
+    """
     chunk = overlap = ""
-    # The header splitter joins paragraphs with a Markdown hard break.
+    # MarkdownHeaderTextSplitter paragrafları Markdown hard break ile birleştirir.
     for paragraph in section.split("  \n"):
         is_code = paragraph in code_blocks
         block = code_blocks.get(paragraph, paragraph)
@@ -22,7 +30,7 @@ def _pack_section(section: str, code_blocks: dict[str, str]) -> Iterator[str]:
             if chunk:
                 yield chunk
             if is_code:
-                # shortcut: oversized code blocks stay whole, revisit if an embedding model's input limit is hit
+                # shortcut: Sınırı aşan kod blokları bütün kalır. Embedding modelinin girdi sınırına takılırsa yeniden değerlendir.
                 yield block
             else:
                 yield from RecursiveCharacterTextSplitter(
@@ -42,14 +50,18 @@ def _pack_section(section: str, code_blocks: dict[str, str]) -> Iterator[str]:
 
 
 def chunk_markdown(text: str, url: str, source: str) -> list[Document]:
+    """Markdown'ı başlıklara göre böler ve her chunk'ı LangChain Document olarak döndürür.
+
+    Kaynağa geri dönülebilmesi için URL'yi, kaynağı, başlık yolunu ve chunk sırasını saklar.
+    """
     headers = [("#", "h1"), ("##", "h2"), ("###", "h3"), ("####", "h4")]
     marker = "FENCED_CODE_BLOCK_"
     while marker in text:
         marker += "_"
     code_blocks: dict[str, str] = {}
 
-    # Protect code indentation and headings inside fences from the header splitter.
     def mask_code(match: re.Match[str]) -> str:
+        """Kod bloğunu yer tutucuyla değiştirir; böylece girintisi ve içindeki `#` satırları başlık splitter'ından korunur. Yer tutucu `_pack_section` içinde geri konur."""
         key = f"{marker}{len(code_blocks)}"
         code_blocks[key] = match[0]
         return f"\n\n{key}\n\n"

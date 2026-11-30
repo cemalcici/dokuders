@@ -1,3 +1,5 @@
+"""Doküman keşfi ve sayfa indirme için MCP tool'larını ve healthcheck'i sunar."""
+
 from collections import Counter
 from urllib.parse import urlsplit, urlunsplit
 
@@ -15,14 +17,17 @@ mcp = FastMCP("dokuders-docs", host="0.0.0.0", port=8001)
 
 @mcp.tool()
 async def get_toc(url: str, section: str | None = None, query: str | None = None, limit: int = 50) -> dict:
-    """Discover documentation from a docs root or an llms.txt URL.
+    """Dokümantasyon kök URL'sinden veya llms.txt URL'sinden sayfaları keşfet.
 
-    Call without filters first to see section names and entry counts. Then filter
-    by a section path (including its subsections), a case-insensitive title or
-    summary substring, or both. Use limit to control how many matches are returned.
-    Section paths are heading names joined with " > " and should be copied exactly
-    from the overview's `sections` list.
+    Bölüm adlarını ve kayıt sayılarını görmek için önce filtre vermeden çağır.
+    Ardından `section` ile bir bölümü alt bölümleriyle birlikte seç, `query` ile
+    başlıkta veya özette büyük-küçük harf ayrımı yapmadan metin ara ya da iki
+    filtreyi birlikte kullan. `limit` (varsayılan 50) yalnız filtreli sonuçlara uygulanır.
+    Bölüm yolları, başlık adlarının " > " ayıracıyla birleştirilmesinden oluşur.
+    Yolu, filtresiz çağrının döndürdüğü `sections` listesinden aynen kopyala.
+    Sitede llms.txt bulunamazsa hata verir; HTML siteleri henüz desteklenmiyor.
     """
+    # HTML adapter'ı F04'te eklenecek.
     parts = urlsplit(url)
     source = url if parts.path.endswith("llms.txt") else urlunsplit((parts.scheme, parts.netloc, "/llms.txt", "", ""))
     try:
@@ -57,7 +62,12 @@ async def get_toc(url: str, section: str | None = None, query: str | None = None
 
 @mcp.tool()
 async def fetch_page(url: str) -> dict[str, str]:
-    """Fetch a Markdown or plain-text documentation page, such as a URL returned by get_toc."""
+    """Markdown veya düz metin biçimindeki bir dokümantasyon sayfasını getir.
+
+    Örneğin `get_toc` tarafından döndürülen bir URL'yi kullan.
+    HTML sayfaları henüz desteklenmiyor (hata verir).
+    """
+    # HTML adapter'ı F04'te eklenecek.
     text, content_type = await anyio.to_thread.run_sync(fetch_text, url)
     media_type = content_type.split(";", 1)[0].strip().lower()
     if media_type in {"text/html", "application/xhtml+xml"}:
@@ -74,6 +84,7 @@ async def fetch_page(url: str) -> dict[str, str]:
 
 @mcp.custom_route("/health", methods=["GET"])
 async def health(request: Request) -> PlainTextResponse:
+    """MCP sunucusunun HTTP isteklerine yanıt verdiğini bildirir."""
     return PlainTextResponse("ok")
 
 

@@ -1,5 +1,6 @@
 CREATE EXTENSION IF NOT EXISTS vector;
 
+-- Dokümantasyon kaynaklarının kök URL'sini ve içindekiler biçimini saklar.
 CREATE TABLE IF NOT EXISTS sources (
     id serial PRIMARY KEY,
     slug text UNIQUE NOT NULL,
@@ -9,6 +10,7 @@ CREATE TABLE IF NOT EXISTS sources (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Başlangıç kaynakları dbt için llms.txt, Apache Spark ve Apache Airflow için HTML kullanır.
 INSERT INTO sources (slug, name, docs_url, toc_format)
 VALUES
     ('dbt', 'dbt', 'https://docs.getdbt.com', 'llms_txt'),

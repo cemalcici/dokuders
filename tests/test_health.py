@@ -7,6 +7,7 @@ from dokuders.api.main import app
 
 @pytest.mark.parametrize("error_type", [psycopg.OperationalError, psycopg.ProgrammingError])
 def test_health_returns_503_on_database_error(monkeypatch, caplog, error_type):
+    """Veritabanı hatasında başlangıç uyarısının kayda geçtiğini ve healthcheck'in 503 verdiğini doğrular."""
     def unavailable(*args, **kwargs):
         raise error_type("Database error")
 

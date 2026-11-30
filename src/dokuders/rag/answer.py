@@ -1,3 +1,5 @@
+"""PGVector'da bulunan doküman chunk'larını kaynaklı yanıt için LLM'e iletir."""
+
 from langchain.chat_models import init_chat_model
 
 from dokuders.config import EMBEDDING_MODEL, LLM_MODEL, OPENROUTER_API_KEY
@@ -13,11 +15,16 @@ SYSTEM_PROMPT = (
 
 
 def answer(question: str, k: int = 5) -> dict:
-    # shortcut: no distance threshold, every question gets k hits and refusal relies on the prompt; F05 sets the threshold from the unanswerable questions
+    """En yakın k chunk'ı arar ve yanıtı numaralı kaynaklarıyla döndürür.
+
+    Arama sonuçsuz kalırsa LLM'i çağırmadan dokümanlarda yanıt olmadığını bildirir.
+    """
+    # shortcut: Mesafe eşiği yok; her soru için k sonuç gelir ve "dokümanda yok" cevabı yalnız prompt'a dayanır. Eşik F05'te ölçülecek.
+    # F05'te eşik, yanıtlanamayan sorulara göre belirlenir.
     hits = get_vectorstore().similarity_search_with_score(question, k)
     sources = []
     context = []
-    # PGVector returns cosine distance, where lower means closer.
+    # PGVector cosine distance döndürür. Düşük değer, daha yakın eşleşme demektir.
     for n, (doc, distance) in enumerate(hits, start=1):
         url = doc.metadata["url"]
         heading = doc.metadata["heading"]

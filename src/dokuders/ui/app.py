@@ -1,3 +1,5 @@
+"""Streamlit arayüzünde API'nin healthcheck yanıtını gösterir."""
+
 import json
 import os
 from urllib.error import HTTPError, URLError

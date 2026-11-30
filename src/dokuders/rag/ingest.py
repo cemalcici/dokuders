@@ -1,3 +1,5 @@
+"""MCP üzerinden belge metnini alır ve arama için PGVector collection'ını günceller."""
+
 from uuid import NAMESPACE_URL, uuid5
 
 import psycopg
@@ -11,6 +13,10 @@ from dokuders.rag.store import get_vectorstore
 
 
 async def fetch_page_via_mcp(url: str) -> str:
+    """MCP fetch_page yanıtından metni alır ve tool hatasını çağırana iletir.
+
+    Tool hata bildirirse veya yanıtta metin yoksa RuntimeError verir.
+    """
     async with streamablehttp_client(MCP_URL) as (read, write, _):
         async with ClientSession(read, write) as session:
             await session.initialize()
@@ -27,6 +33,13 @@ async def fetch_page_via_mcp(url: str) -> str:
 
 
 def ingest_markdown(text: str, url: str, source: str) -> int:
+    """Sayfanın chunk'larını ve embedding'lerini kaydeder, chunk sayısını döndürür.
+
+    Sayfa kısaldığında eski chunk'ların aramada çıkmaması için aynı URL'nin
+    geçerli embedding modeline ait kayıtlarını kaldırır. Sıra güvenlik içindir: önce
+    embedding'ler hesaplanır, sonra eski kayıtlar silinir, sonra yenileri eklenir;
+    embedding çağrısı hata verirse eski veri yerinde kalır.
+    """
     docs = chunk_markdown(text, url, source)
     ids = []
     for doc in docs:

@@ -5,6 +5,7 @@ from dokuders.rag.chunking import chunk_markdown
 
 
 def test_chunk_markdown_keeps_page_metadata_and_headings():
+    """Chunk'ların sayfa metadata'sını, başlıkları ve sıralarını koruduğunu doğrular."""
     text = (Path(__file__).parent / "fixtures" / "dbt_unit_tests_sample.md").read_text(encoding="utf-8")
     url = "https://docs.getdbt.com/docs/build/unit-tests.md"
 
@@ -22,6 +23,7 @@ def test_chunk_markdown_keeps_page_metadata_and_headings():
 
 
 def test_chunk_markdown_splits_long_sections_without_losing_header_path():
+    """Uzun bölüm boyut sınırına göre bölünürken başlık yolunun korunduğunu doğrular."""
     text = "# Unit tests\n\n## Prerequisites\n\n" + "Set up a dbt project. " * 150
 
     chunks = chunk_markdown(text, "https://example.com/dbt", "dbt")
@@ -32,6 +34,7 @@ def test_chunk_markdown_splits_long_sections_without_losing_header_path():
 
 
 def test_chunk_markdown_keeps_full_dbt_fixture_code_blocks_whole():
+    """Tam dbt örneğindeki kod bloklarının içerik ve sıra bakımından korunduğunu doğrular."""
     text = (Path(__file__).parent / "fixtures" / "dbt_unit_tests_full.md").read_text(encoding="utf-8")
     fences = re.compile(r"^```.*$", re.MULTILINE)
     code_blocks = re.compile(r"^```\w+\n.*?^```$", re.MULTILINE | re.DOTALL)
@@ -50,6 +53,7 @@ def test_chunk_markdown_keeps_full_dbt_fixture_code_blocks_whole():
 
 
 def test_chunk_markdown_keeps_oversized_code_with_a_longer_outer_fence():
+    """Uzun dış fence ile çevrili, boyut sınırını aşan kod bloğunun bütün kaldığını doğrular."""
     code = "````markdown\n```\n# Inside the code\n" + "\t  code  \n" * 160 + "`````"
     text = f"#### Example\n\n{code}\n\nDone."
 
@@ -60,6 +64,7 @@ def test_chunk_markdown_keeps_oversized_code_with_a_longer_outer_fence():
 
 
 def test_chunk_markdown_overlaps_the_last_short_paragraph():
+    """Son kısa paragrafın overlap olarak taşındığını ve kod bloğunun taşınmadığını doğrular."""
     intro = "a" * 1350
     overlap = "Configure the model."
     code = "```yaml\n" + "  - name: example\n" * 10 + "```"

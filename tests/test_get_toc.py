@@ -13,6 +13,7 @@ TOC_URL = "https://docs.getdbt.com/llms.txt"
 
 @pytest.fixture
 def dbt_toc(monkeypatch):
+    """dbt için llms.txt indirmesi yerine yerel fixture içeriğini sağlar."""
     def fetch_fixture(url):
         assert url == TOC_URL
         return (FIXTURES / "dbt_llms_sample.txt").read_text(encoding="utf-8"), "text/plain"
@@ -21,6 +22,7 @@ def dbt_toc(monkeypatch):
 
 
 def test_get_toc_overview(dbt_toc):
+    """Filtresiz çağrının belge başlığını, bölüm yollarını ve kayıt sayılarını verdiğini doğrular."""
     assert asyncio.run(server.get_toc("https://docs.getdbt.com/docs/")) == {
         "source": TOC_URL,
         "format": "llms_txt",
@@ -39,6 +41,7 @@ def test_get_toc_overview(dbt_toc):
 
 
 def test_get_toc_section_prefix_and_limit(dbt_toc):
+    """Bölüm filtresinin alt bölümleri kapsadığını ve limit'in sonuç listesini kısalttığını doğrular."""
     result = asyncio.run(server.get_toc(TOC_URL, section="Set up dbt", limit=4))
 
     assert result["total_matches"] == 10
@@ -47,6 +50,7 @@ def test_get_toc_section_prefix_and_limit(dbt_toc):
 
 
 def test_get_toc_combines_section_with_case_insensitive_summary_query(dbt_toc):
+    """Bölüm filtresiyle birlikte özetin büyük-küçük harf ayrımı olmadan aranabildiğini doğrular."""
     result = asyncio.run(server.get_toc(TOC_URL, section="Set up dbt", query="PROFILE CONFIGURATION"))
 
     assert result["total_matches"] == 1
@@ -54,6 +58,7 @@ def test_get_toc_combines_section_with_case_insensitive_summary_query(dbt_toc):
 
 
 def test_get_toc_missing_file(monkeypatch):
+    """llms.txt için gelen 404 hatasında HTML adapter ile ilgili F04 bilgisinin verildiğini doğrular."""
     def missing(url):
         request = httpx.Request("GET", url)
         httpx.Response(404, request=request).raise_for_status()
@@ -68,6 +73,7 @@ def test_get_toc_missing_file(monkeypatch):
     "content_type, expected_format", [("text/markdown; charset=utf-8", "markdown"), ("text/plain", "text")]
 )
 def test_fetch_page_format(monkeypatch, content_type, expected_format):
+    """MCP tool yanıtının Markdown ve düz metin biçimlerini doğru bildirdiğini doğrular."""
     text = (FIXTURES / "dbt_unit_tests_sample.md").read_text(encoding="utf-8")
     monkeypatch.setattr(server, "fetch_text", lambda url: (text, content_type))
     url = "https://docs.getdbt.com/docs/build/unit-tests.md"
@@ -87,6 +93,7 @@ def test_fetch_page_format(monkeypatch, content_type, expected_format):
 
 
 def test_fetch_page_html(monkeypatch):
+    """HTML sayfası istendiğinde F04 bilgisini içeren hatanın verildiğini doğrular."""
     monkeypatch.setattr(server, "fetch_text", lambda url: ("<html></html>", "text/html"))
 
     with pytest.raises(ValueError, match="HTML adapter comes in F04"):

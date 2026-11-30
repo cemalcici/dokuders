@@ -9,6 +9,7 @@ from dokuders.mcp_server import fetch
 
 @pytest.fixture(autouse=True)
 def offline_transport(monkeypatch):
+    """DNS ve HTTP işlemlerini ağ erişimi olmadan sınamak için yerel karşılıklarını kurar."""
     getaddrinfo = socket.getaddrinfo
 
     def resolve(host, port, **kwargs):
@@ -32,11 +33,13 @@ def offline_transport(monkeypatch):
     ],
 )
 def test_fetch_rejects_unsafe_urls(url, message):
+    """Desteklenmeyen şemaların ve izin verilmeyen adreslerin istekten önce reddedildiğini doğrular."""
     with pytest.raises(ValueError, match=message):
         fetch.fetch_text(url)
 
 
 def test_fetch_rejects_large_body_without_content_length(monkeypatch):
+    """Content-Length yokken bile 5 MB'ı aşan yanıt gövdesinin reddedildiğini doğrular."""
     class LargeBody(httpx.SyncByteStream):
         def __iter__(self):
             for _ in range(6):
