@@ -1,7 +1,7 @@
 """Doküman keşfi ve sayfa indirme için MCP tool'larını ve healthcheck'i sunar."""
 
 from collections import Counter
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit
 
 import anyio.to_thread
 import httpx
@@ -9,10 +9,44 @@ from mcp.server.fastmcp import FastMCP
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 
-from dokuders.mcp_server.fetch import fetch_text
+from dokuders.mcp_server.fetch import fetch_bytes, fetch_text
+from dokuders.mcp_server.html_links import parse_html_links
+from dokuders.mcp_server.html_to_md import html_to_markdown
 from dokuders.mcp_server.llms_txt import parse_llms_txt
+from dokuders.mcp_server.sphinx_inv import parse_objects_inv
 
 mcp = FastMCP("dokuders-docs", host="0.0.0.0", port=8001)
+_HTML_TYPES = {"text/html", "application/xhtml+xml"}
+
+
+def _load_toc(url: str) -> tuple[str, str, dict]:
+    parts = urlsplit(url)
+    source = url if parts.path.endswith("llms.txt") else parts._replace(path="/llms.txt", query="", fragment="").geturl()
+    try:
+        text, content_type = fetch_text(source)
+    except httpx.HTTPStatusError as error:
+        if error.response.status_code != 404:
+            raise
+    else:
+        if content_type.split(";", 1)[0].strip().lower() not in _HTML_TYPES:
+            return source, "llms_txt", parse_llms_txt(text, source)
+
+    if parts.path.endswith(".html"):
+        base = urljoin(url, ".")
+    else:
+        base = parts._replace(path=parts.path.rstrip("/") + "/", query="", fragment="").geturl()
+    source = urljoin(base, "objects.inv")
+    try:
+        data, _ = fetch_bytes(source)
+    except httpx.HTTPStatusError as error:
+        if error.response.status_code != 404:
+            raise
+    else:
+        if data.startswith(b"# Sphinx inventory"):
+            return source, "sphinx", parse_objects_inv(data, base)
+
+    html, _ = fetch_text(url)
+    return url, "html", parse_html_links(html, url)
 
 
 @mcp.tool()
@@ -25,21 +59,12 @@ async def get_toc(url: str, section: str | None = None, query: str | None = None
     filtreyi birlikte kullan. `limit` (varsayılan 50) yalnız filtreli sonuçlara uygulanır.
     Bölüm yolları, başlık adlarının " > " ayıracıyla birleştirilmesinden oluşur.
     Yolu, filtresiz çağrının döndürdüğü `sections` listesinden aynen kopyala.
-    Sitede llms.txt bulunamazsa hata verir; HTML siteleri henüz desteklenmiyor.
+    Araç sırayla llms.txt, Sphinx envanteri ve verilen sayfadaki HTML
+    bağlantılarını dener. HTML bağlantıları yalnız o sayfanın kapsamını gösterir.
     """
-    # HTML adapter'ı F04'te eklenecek.
-    parts = urlsplit(url)
-    source = url if parts.path.endswith("llms.txt") else urlunsplit((parts.scheme, parts.netloc, "/llms.txt", "", ""))
-    try:
-        text, _ = await anyio.to_thread.run_sync(fetch_text, source)
-    except httpx.HTTPStatusError as error:
-        if error.response.status_code == 404:
-            raise ValueError("no llms.txt; HTML adapter comes in F04") from error
-        raise
-
-    toc = parse_llms_txt(text, source)
+    source, toc_format, toc = await anyio.to_thread.run_sync(_load_toc, url)
     entries = toc["entries"]
-    result = {"source": source, "format": "llms_txt"}
+    result = {"source": source, "format": toc_format}
     if section is None and query is None:
         counts = Counter(entry["section"] for entry in entries)
         return {
@@ -62,22 +87,22 @@ async def get_toc(url: str, section: str | None = None, query: str | None = None
 
 @mcp.tool()
 async def fetch_page(url: str) -> dict[str, str]:
-    """Markdown veya düz metin biçimindeki bir dokümantasyon sayfasını getir.
+    """Derslerde kaynak olarak kullanılabilecek bir dokümantasyon sayfasını getir.
 
-    Örneğin `get_toc` tarafından döndürülen bir URL'yi kullan.
-    HTML sayfaları henüz desteklenmiyor (hata verir).
+    Örneğin `get_toc` tarafından döndürülen bir URL'yi kullan. HTML sayfasının
+    ana içeriği bağlantıları ve kod blokları korunarak Markdown'a dönüştürülür.
+    Markdown ve düz metin sayfaları kendi biçimlerinde döner.
     """
-    # HTML adapter'ı F04'te eklenecek.
     text, content_type = await anyio.to_thread.run_sync(fetch_text, url)
     media_type = content_type.split(";", 1)[0].strip().lower()
-    if media_type in {"text/html", "application/xhtml+xml"}:
-        raise ValueError("HTML adapter comes in F04")
-    if media_type not in {"text/markdown", "text/plain"}:
-        raise ValueError("fetch_page only supports Markdown and plain text")
+    if media_type in _HTML_TYPES:
+        text = await anyio.to_thread.run_sync(html_to_markdown, text, url)
+    elif media_type not in {"text/markdown", "text/plain"}:
+        raise ValueError("fetch_page only supports HTML, Markdown and plain text")
     return {
         "url": url,
         "content_type": content_type,
-        "format": "markdown" if media_type == "text/markdown" else "text",
+        "format": "text" if media_type == "text/plain" else "markdown",
         "text": text,
     }
 

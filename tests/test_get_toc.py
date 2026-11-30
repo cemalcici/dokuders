@@ -57,16 +57,67 @@ def test_get_toc_combines_section_with_case_insensitive_summary_query(dbt_toc):
     assert result["entries"][0]["title"] == "Connect AlloyDB to dbt v1"
 
 
-def test_get_toc_missing_file(monkeypatch):
-    """llms.txt için gelen 404 hatasında HTML adapter ile ilgili F04 bilgisinin verildiğini doğrular."""
-    def missing(url):
-        request = httpx.Request("GET", url)
-        httpx.Response(404, request=request).raise_for_status()
+@pytest.mark.parametrize(
+    "page_path, inventory_status, expected_format",
+    [("index.html", 200, "sphinx"), ("", 404, "html"), ("index.html", None, "html")],
+)
+def test_get_toc_adapter_order(monkeypatch, page_path, inventory_status, expected_format):
+    """llms.txt bulunmadığında Sphinx envanterinin HTML'den önce denendiğini doğrular."""
+    base = "https://spark.apache.org/docs/latest/"
+    page_url = f"{base}{page_path}"
+    inventory = f"{base}objects.inv"
+    calls = []
 
-    monkeypatch.setattr(server, "fetch_text", missing)
+    def fetch_text(url):
+        calls.append(url)
+        if url == page_url:
+            return (FIXTURES / "spark_index.html").read_text(encoding="utf-8"), "text/html"
+        httpx.Response(404, request=httpx.Request("GET", url)).raise_for_status()
 
-    with pytest.raises(ValueError, match="no llms.txt; HTML adapter comes in F04"):
+    def fetch_bytes(url):
+        calls.append(url)
+        if inventory_status == 404:
+            httpx.Response(404, request=httpx.Request("GET", url)).raise_for_status()
+        if inventory_status is None:
+            return b"<html></html>", "text/html"
+        return (FIXTURES / "airflow_objects.inv").read_bytes(), "application/octet-stream"
+
+    monkeypatch.setattr(server, "fetch_text", fetch_text)
+    monkeypatch.setattr(server, "fetch_bytes", fetch_bytes)
+
+    result = asyncio.run(server.get_toc(page_url))
+
+    assert result["format"] == expected_format
+    assert calls[:2] == ["https://spark.apache.org/llms.txt", inventory]
+    if expected_format == "sphinx":
+        assert calls == calls[:2]
+        assert result["source"] == inventory
+        assert result["total_entries"] == 240
+    else:
+        assert calls[2:] == [page_url]
+        assert result["source"] == page_url
+        assert result["total_entries"] > 0
+
+
+@pytest.mark.parametrize("failed_adapter", ["llms_txt", "sphinx"])
+def test_get_toc_propagates_other_status(monkeypatch, failed_adapter):
+    """HTTP 404 dışındaki hataların adapter değişimine yol açmadığını doğrular."""
+    def fetch_text(url):
+        assert url == "https://example.com/llms.txt"
+        status = 503 if failed_adapter == "llms_txt" else 404
+        httpx.Response(status, request=httpx.Request("GET", url)).raise_for_status()
+
+    def fetch_bytes(url):
+        assert failed_adapter == "sphinx"
+        assert url == "https://example.com/docs/objects.inv"
+        httpx.Response(503, request=httpx.Request("GET", url)).raise_for_status()
+
+    monkeypatch.setattr(server, "fetch_text", fetch_text)
+    monkeypatch.setattr(server, "fetch_bytes", fetch_bytes)
+
+    with pytest.raises(httpx.HTTPStatusError) as error:
         asyncio.run(server.get_toc("https://example.com/docs/"))
+    assert error.value.response.status_code == 503
 
 
 @pytest.mark.parametrize(
@@ -93,8 +144,16 @@ def test_fetch_page_format(monkeypatch, content_type, expected_format):
 
 
 def test_fetch_page_html(monkeypatch):
-    """HTML sayfası istendiğinde F04 bilgisini içeren hatanın verildiğini doğrular."""
-    monkeypatch.setattr(server, "fetch_text", lambda url: ("<html></html>", "text/html"))
+    """HTML sayfasının MCP yanıtında F03 için Markdown olarak sunulduğunu doğrular."""
+    monkeypatch.setattr(
+        server, "fetch_text",
+        lambda url: ("<html><body><h1>Testing</h1></body></html>", "text/html; charset=utf-8"),
+    )
+    url = "https://example.com/"
 
-    with pytest.raises(ValueError, match="HTML adapter comes in F04"):
-        asyncio.run(server.fetch_page("https://example.com/"))
+    assert asyncio.run(server.fetch_page(url)) == {
+        "url": url,
+        "content_type": "text/html; charset=utf-8",
+        "format": "markdown",
+        "text": "# Testing",
+    }

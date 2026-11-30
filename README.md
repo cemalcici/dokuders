@@ -24,7 +24,13 @@ The `.env` copy is optional for F01. Stop the stack with `docker compose down` t
 Connect an MCP client to `http://localhost:8001/mcp`.
 
 - `get_toc(url, section=None, query=None, limit=50)` starts with a section overview. For example, call `get_toc("https://docs.getdbt.com")`, then call it again with `section="Set up dbt"` to list matching entries.
-- `fetch_page(url)` returns Markdown or plain text. For example, call `fetch_page("https://docs.getdbt.com/docs/build/unit-tests.md")`.
+- `fetch_page(url)` returns Markdown or plain text and converts HTML main content to Markdown. For example, call `fetch_page("https://docs.getdbt.com/docs/build/unit-tests.md")`.
+
+`get_toc` tries these adapters in order.
+
+1. `llms.txt` for dbt.
+2. Sphinx `objects.inv` for PySpark and Apache Airflow.
+3. Links on the supplied HTML page for Apache Spark.
 
 ## Walking skeleton
 

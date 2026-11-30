@@ -14,6 +14,8 @@ dependencies = [
     "langchain-openrouter>=0.3.0",
     "langchain-postgres>=0.0.19",
     "langchain-text-splitters>=1.2.0",
+    "beautifulsoup4>=4.15.0",
+    "markdownify>=1.2.4",
 ]
 
 [build-system]

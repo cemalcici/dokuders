@@ -50,3 +50,9 @@ def test_fetch_rejects_large_body_without_content_length(monkeypatch):
 
     with pytest.raises(ValueError, match="5 MB"):
         fetch.fetch_text("https://8.8.8.8")
+
+
+def test_fetch_bytes_rejects_metadata_address():
+    """İkili indirmelerin de yerel metadata adresini engellediğini doğrular."""
+    with pytest.raises(ValueError, match="169.254.169.254"):
+        fetch.fetch_bytes("http://169.254.169.254/")

@@ -8,12 +8,7 @@ import httpx
 MAX_BODY_BYTES = 5 * 1024 * 1024
 
 
-def fetch_text(url: str) -> tuple[str, str]:
-    """HTTP(S) yanıtının metnini ve Content-Type değerini döndürür.
-
-    Geçersiz URL'ler, çözümlenemeyen ya da izin verilmeyen adresler ve 5 MB'ı
-    aşan yanıtlar için ValueError verir. HTTP durum hatalarını çağırana iletir.
-    """
+def _fetch(url: str) -> tuple[bytes, str, str]:
     try:
         target = httpx.URL(url)
     except httpx.InvalidURL as error:
@@ -50,4 +45,16 @@ def fetch_text(url: str) -> tuple[str, str]:
                 raise ValueError("Response body exceeds 5 MB")
             body.extend(chunk)
 
-        return body.decode(response.encoding or "utf-8", errors="replace"), response.headers.get("content-type", "")
+        return bytes(body), response.headers.get("content-type", ""), response.encoding or "utf-8"
+
+
+def fetch_text(url: str) -> tuple[str, str]:
+    """Doküman metnini sunucunun karakter kodlamasıyla çözer."""
+    body, content_type, encoding = _fetch(url)
+    return body.decode(encoding, errors="replace"), content_type
+
+
+def fetch_bytes(url: str) -> tuple[bytes, str]:
+    """Sphinx envanteri gibi ikili kaynakları aynı indirme sınırlarıyla, kodlamadan getirir."""
+    body, content_type, _ = _fetch(url)
+    return body, content_type
