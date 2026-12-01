@@ -216,3 +216,139 @@ def test_pages_and_api_share_asgi_app(courses, tmp_path, monkeypatch):
         assert client.get("/_health").is_success
         assert client.post("/_upload").status_code == 400
     assert startup == ["tracing", "schema", "store", "fts"]
+
+
+def lesson_payload(exercise, chat_mode="normal"):
+    """Tek alıştırmalı hazır ders yanıtını, servisin vermediği gizli alanlarla birlikte kurar."""
+    return {
+        "status": "ready", "title": "Ders", "module_title": "Modül", "objective": "Hedef", "progress": "in_progress",
+        "content": {"summary": "", "blocks": [{"type": "exercise", "prompt": "Bir test yaz.", "sources": [],
+                                               "rubric": "GİZLİ-RUBRİK"}]},
+        "attempts": {}, "exercise": {0: exercise}, "chat_mode": chat_mode,
+    }
+
+
+@pytest.fixture
+def learning(courses):
+    """Ders state modülünü kurs modülüyle aynı ortamda yükler."""
+    from dokuders.web import learning
+
+    return learning
+
+
+def lesson_state(learning):
+    """Hazır bir dersi gösteren öğrenme state'i kurar."""
+    state = learning.LearningState(_reflex_internal_init=True)
+    state.viewing_course, state.viewing_lesson, state._visit = 7, 18, 1
+    return state
+
+
+def test_evaluation_states_and_privacy(learning, monkeypatch):
+    """Bekleyen, biten ve başarısız değerlendirmeyi gösterir; rubrik ve yanılgı state'e girmez."""
+    state = lesson_state(learning)
+    pending = {"submitted": True, "evaluation": "pending", "verdict": None, "feedback": None}
+    state._show_lesson(lesson_payload(pending))
+    assert state.blocks[0].evaluation == "pending" and state._waiting()
+    done = {"submitted": True, "evaluation": "done", "verdict": "partial", "feedback": "Fixture eksik.",
+            "misconception": "GİZLİ-YANILGI", "rubric_indices": [1]}
+    state._show_lesson(lesson_payload(done))
+    block = state.blocks[0]
+    assert (block.evaluation, block.verdict, block.review) == ("done", "partial", "Fixture eksik.")
+    assert not state._waiting()
+    text = str(state.dict())
+    for secret in ("GİZLİ-RUBRİK", "GİZLİ-YANILGI", "rubric", "misconception"):
+        assert secret not in text
+
+    calls = []
+    monkeypatch.setattr(learning, "call_service", lambda identity, op, **kwargs: calls.append((op, kwargs)))
+    state._show_lesson(lesson_payload({**pending, "evaluation": "failed"}))
+    event = asyncio.run(learning.LearningState.retry_evaluation.fn(state, 18, 0))
+    assert calls == [(learning.service.retry_evaluation, {"course_id": 7, "lesson_id": 18, "block_index": 0})]
+    assert event is not None and not state.working
+
+
+def test_chat_send_and_hint_mode(learning, monkeypatch):
+    """Boş mesajı uyarır, cevabı kaynağıyla ekler, ipucu modunu ve meşgul hatasını gösterir."""
+    from fastapi import HTTPException
+
+    state = lesson_state(learning)
+    state._show_lesson(lesson_payload({"submitted": False, "evaluation": "none"}, chat_mode="ipucu"))
+    assert state.chat_mode == "ipucu"
+    calls = []
+
+    def send(identity, operation, **kwargs):
+        """Sohbet servisini taklit eder."""
+        calls.append(kwargs)
+        return {"answer": "Fixture'a bak.", "sources": [{"url": "https://docs.example.org/f", "heading": "F"}],
+                "mode": "ipucu"}
+
+    monkeypatch.setattr(learning, "call_service", send)
+    asyncio.run(learning.LearningState.send_chat.fn(state, 18, {"message": "   "}))
+    assert state.chat_warning and not calls
+    asyncio.run(learning.LearningState.send_chat.fn(state, 18, {"message": "Cevap ne?"}))
+    assert calls == [{"course_id": 7, "lesson_id": 18, "message": "Cevap ne?"}]
+    assert [(m.role, m.content) for m in state.chat] == [("user", "Cevap ne?"), ("assistant", "Fixture'a bak.")]
+    assert state.chat[1].sources[0].title == "F" and not state.chat_busy and not state.chat_pending
+
+    def busy(identity, operation, **kwargs):
+        """Aynı ders için süren sohbet turunu taklit eder."""
+        raise HTTPException(409, "Bu ders için bir sohbet cevabı hazırlanıyor.")
+
+    monkeypatch.setattr(learning, "call_service", busy)
+    asyncio.run(learning.LearningState.send_chat.fn(state, 18, {"message": "Tekrar"}))
+    assert state.chat_error == "Bu ders için bir sohbet cevabı hazırlanıyor." and len(state.chat) == 2
+    assert not state.chat_busy
+
+
+def test_safe_markdown_blocks_raw_html_and_images():
+    """Model metni ham HTML eklentisi olmadan çizilir; görsel yüklenmez, bağlantı yeni sekmede açılır."""
+    import reflex as rx
+    from dokuders.web.ui import safe_markdown
+
+    markdown = safe_markdown(rx.Var(_js_expr="text", _var_type=str)).children[0]
+    plugins = str(markdown.rehype_plugins)
+    assert "rehypeRaw" not in plugins and "rehypeKatex" in plugins
+    image = markdown.format_component("img")
+    assert "RadixThemesText" in image and "props.alt" in image and "jsx(\"img\"" not in image
+    link = markdown.format_component("a")
+    assert '"_blank"' in link and "noopener noreferrer nofollow" in link
+
+
+def test_load_poll_error_keeps_lesson(learning, monkeypatch):
+    """Ders gösterildikten sonra gelen yenileme hatası dersi silmez, yalnız uyarı gösterir."""
+    from reflex.istate.data import ReflexURL, RouterData
+    from reflex.state import State
+
+    root = State(_reflex_internal_init=True)
+    root.router = RouterData(url=ReflexURL("http://localhost/kurs/7/ders/18"))
+    pending = {"submitted": True, "evaluation": "pending", "verdict": None, "feedback": None}
+    responses = iter([lesson_payload(pending)])
+
+    def call(identity, operation, *args, **kwargs):
+        """İlk yüklemeyi döndürür, sonraki yenilemede hata verir."""
+        if operation is learning.service.chat_history:
+            return []
+        try:
+            return next(responses)
+        except StopIteration:
+            raise RuntimeError("geçici") from None
+
+    async def no_wait(seconds):
+        """Yenileme beklemesini atlar."""
+
+    monkeypatch.setattr(learning, "call_service", call)
+    monkeypatch.setattr(learning.asyncio, "sleep", no_wait)
+
+    async def load():
+        """Ders sayfasını yükler; bekleyen değerlendirme yenilemeyi tetikler."""
+        state = await root.get_state(learning.LearningState)
+        from dokuders.web.app import app
+
+        session = state.router.session
+        namespace = SimpleNamespace(token_to_sid={session.client_token: session.session_id})
+        monkeypatch.setattr(type(app), "event_namespace", property(lambda self: namespace))
+        await learning.LearningState.load_learning.fn(state)
+        return state
+
+    state = asyncio.run(load())
+    assert state.view_status == "ready" and len(state.blocks) == 1 and state.view_error

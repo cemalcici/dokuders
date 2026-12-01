@@ -184,7 +184,7 @@ Onay, kapsam raporunu ve müfredatı tek veritabanı işlemiyle kaydeder. Arka p
 
 Müfredatı onaylayınca belgeler yüklenir ve ilk modülün ilk dersi aynı arka plan işinde yazılır. **Hazır** ekranından **Kursa git** bağlantısıyla kapsamı, sıralı dersleri ve sözlüğü aç. Sonraki dersler için **Dersi hazırla** düğmesini kullan. Üretim başarısız olursa aynı düğmeyle yeniden dene.
 
-Ders yazarı dört beceri kullanır. Kaynak araması önce açık modülün onaylı sayfalarına, gerekirse önceki modüllere bakar. Ders anlatım, quiz, isteğe bağlı kod tahmini ve alıştırma bloklarından oluşur. Quiz gerekçesi seçimden sonra, kod açıklaması tahminden sonra görünür. Kod çalıştırılmaz. Tüm quizler doğru cevaplanınca ve alıştırma gönderilince ders tamamlanır. Alıştırma değerlendirmesi F10'da gelir.
+Ders yazarı dört beceri kullanır. Kaynak araması önce açık modülün onaylı sayfalarına, gerekirse önceki modüllere bakar. Ders anlatım, quiz, isteğe bağlı kod tahmini ve alıştırma bloklarından oluşur. Quiz gerekçesi seçimden sonra, kod açıklaması tahminden sonra görünür. Kod çalıştırılmaz. Tüm quizler doğru cevaplanınca ve alıştırma gönderilince ders tamamlanır.
 
 | Yöntem ve yol | İstek ve sonuç |
 | --- | --- |
@@ -196,6 +196,18 @@ Ders yazarı dört beceri kullanır. Kaynak araması önce açık modülün onay
 | `POST …/exercise` | `{"block_index":3,"answer":"…"}` ile alıştırma cevabını kaydeder |
 
 Blok ve şık indeksleri sıfırdan başlar. Ziyaretçi ders içeriği, kod tahmini ve alıştırma cevabı şifreli kaydedilir. Üretim çağrıları ziyaretçiler için izlenmez, embedding sorgusu öğrencinin OpenRouter anahtarını kullanır.
+
+## F10 · Alıştırma değerlendirmesi ve ders sohbeti
+
+Alıştırma cevabı kaydedilince değerlendirme arka planda başlar. Değerlendirici yalnız alıştırmanın kaynak parçalarını ve rubriğini kullanır. Geçerli sonuç, geri bildirimle birlikte kaydedilir ve öğrenci modelindeki kavram hakimiyetine işlenir. Ders ayrıntısı, her alıştırma için `submitted`, `evaluation` (`none`, `pending`, `done`, `failed`), `verdict` ve `feedback` döndürür. `pending` sırasında aynı ders uç noktasını sorgula. `failed` durumunda kayıtlı cevap yeniden değerlendirilebilir.
+
+Ders sohbeti onaylı kurs sayfalarında, geçerli modülden başlayarak arar. Arayüz `chat_mode` alanından alıştırma gönderilene kadar `ipucu`, sonra `normal` modunu okur. Sohbet cevabında ve geçmişinde ilgili kaynakların URL ve başlık çiftleri döner. Sohbet soruları ve değerlendirme olayları ziyaretçiler için şifreli saklanır. Ziyaretçi sohbet geçmişi süreç belleğinde, sahip geçmişi PostgreSQL'de tutulur.
+
+| Yöntem ve yol | İstek ve sonuç |
+| --- | --- |
+| `GET /courses/{course_id}/lessons/{lesson_id}/chat` | `[{role, content, sources, mode}]` biçiminde sohbet geçmişi |
+| `POST /courses/{course_id}/lessons/{lesson_id}/chat` | `{"message":"…"}` (1–1000 karakter) ile `{answer, sources, mode}`. Aynı ders için tur sürüyorsa 409. |
+| `POST /courses/{course_id}/lessons/{lesson_id}/exercise/{block_index}/evaluate` | Başarısız değerlendirme için tekrar deneme başlatır (202). |
 
 ```bash
 UV_NO_CACHE=1 uv run --no-sync pytest -q

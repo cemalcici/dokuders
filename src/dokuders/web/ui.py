@@ -1,0 +1,251 @@
+"""Sayfaların ortak tasarım dilini taşır: yerleşim, üst çubuk, başlıklar, rozetler ve durumlar."""
+
+import reflex as rx
+from reflex_components_core.react_router.dom import ReactRouterLink
+
+HOME_PATH = "/"
+NEW_COURSE_PATH = "/yeni-kurs"
+STATUS_PATH = "/durum"
+HEADER_HEIGHT = "3.75rem"
+
+# Radix tema değişkenleriyle çalışır; açık ve koyu modda aynı kurallar geçerlidir.
+# Dockerfile assets/ kopyalamadığı için stil dosyası yerine <head> içine yazılır.
+GLOBAL_CSS = """
+html { scroll-behavior: smooth; }
+.dd-wrap { box-sizing: border-box; width: 100%; max-width: 72rem; margin-inline: auto;
+  padding-inline: clamp(1rem, 4vw, 2rem); }
+body { -webkit-font-smoothing: antialiased; }
+.rt-Badge { gap: .35rem; }
+.dd-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+:where(a, button, input, textarea, [role=combobox], [tabindex]):focus-visible {
+  outline: 2px solid var(--accent-9); outline-offset: 2px; border-radius: var(--radius-2);
+}
+.dd-header { backdrop-filter: saturate(1.6) blur(10px); -webkit-backdrop-filter: saturate(1.6) blur(10px);
+  background: color-mix(in oklab, var(--color-background) 82%, transparent); }
+.dd-nav-link { color: var(--gray-11); text-decoration: none; padding: .4rem .6rem; border-radius: var(--radius-2); }
+.dd-nav-link:hover { color: var(--gray-12); background: var(--gray-a3); text-decoration: none; }
+.dd-hero { background:
+  radial-gradient(60rem 30rem at 85% -10%, var(--accent-a4), transparent 60%),
+  radial-gradient(40rem 24rem at -10% 10%, var(--accent-a2), transparent 60%); }
+.dd-mark { background: linear-gradient(135deg, var(--accent-9), var(--accent-11)); color: var(--accent-contrast); }
+.dd-lift { transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease; }
+.dd-lift:hover { transform: translateY(-1px); box-shadow: var(--shadow-3); }
+.dd-chip { display: inline-flex; align-items: center; gap: .3rem; max-width: 100%;
+  padding: .15rem .55rem; border-radius: 999px; font-size: var(--font-size-1); line-height: 1.5;
+  background: var(--gray-a3); color: var(--gray-11); border: 1px solid var(--gray-a5); text-decoration: none; }
+.dd-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a.dd-chip:hover { background: var(--accent-a3); color: var(--accent-11); border-color: var(--accent-a6); }
+.dd-prose { font-size: var(--font-size-3); line-height: 1.75; color: var(--gray-12); overflow-wrap: anywhere; }
+.dd-prose :where(p, ul, ol, pre, blockquote, table) { margin: 0 0 .9em; }
+.dd-prose :where(h1, h2, h3, h4) { margin: 1.2em 0 .5em; line-height: 1.3; }
+.dd-prose > :first-child { margin-top: 0; }
+.dd-prose > :last-child { margin-bottom: 0; }
+.dd-prose :where(ul, ol) { padding-left: 1.4em; }
+.dd-prose li { margin: .25em 0; }
+.dd-chat .dd-prose { font-size: var(--font-size-2); line-height: 1.6; }
+.dd-prose :not(pre) > code { font-size: .88em; }
+.dd-prose pre { overflow-x: auto; border-radius: var(--radius-3); }
+.dd-code { border-radius: var(--radius-3); overflow: hidden; border: 1px solid var(--gray-a5); }
+.dd-code pre { margin: 0 !important; border-radius: 0 !important; overflow-x: auto; font-size: .86rem !important; }
+.dd-option { justify-content: flex-start !important; text-align: left; white-space: normal;
+  height: auto !important; min-height: 3rem; padding: .75rem 1rem !important; width: 100%; }
+.dd-option[data-mark="yanlis"]:disabled { background: var(--red-a3); color: var(--red-11);
+  box-shadow: inset 0 0 0 1px var(--red-a7); }
+.dd-option[data-mark="dogru"]:disabled { background: var(--green-a3); color: var(--green-11);
+  box-shadow: inset 0 0 0 1px var(--green-a8); }
+.dd-option[data-suggested="true"] { box-shadow: inset 0 0 0 2px var(--accent-8); }
+.dd-step-dot { width: 1.75rem; height: 1.75rem; border-radius: 999px; display: grid; place-items: center;
+  flex-shrink: 0; font-size: var(--font-size-1); font-weight: 600; }
+.dd-step-active .dd-step-dot { animation: dd-pulse 1.8s ease-in-out infinite; }
+@keyframes dd-pulse { 0%, 100% { box-shadow: 0 0 0 0 var(--accent-a6); } 50% { box-shadow: 0 0 0 6px transparent; } }
+.dd-sticky { position: sticky; top: 3.75rem; z-index: 5;
+  background: color-mix(in oklab, var(--color-background) 90%, transparent);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+"""
+
+
+def nav_link(label: str, href: str, icon: str) -> rx.Component:
+    """Dar ekranda yalnız simgesi görünen, erişilebilir adı korunan gezinme bağlantısı."""
+    return rx.link(
+        rx.flex(
+            rx.icon(icon, size=16, aria_hidden="true"),
+            rx.text(label, as_="span", display=rx.breakpoints(initial="none", sm="inline")),
+            spacing="2", align="center",
+        ),
+        href=href, aria_label=label, class_name="dd-nav-link", size="2", weight="medium",
+    )
+
+
+def brand() -> rx.Component:
+    """Marka işaretini ve adını ana sayfaya bağlar."""
+    return rx.link(
+        rx.flex(
+            rx.center(rx.icon("book-open-check", size=18, aria_hidden="true"),
+                      class_name="dd-mark", width="2rem", height="2rem", border_radius="var(--radius-3)"),
+            rx.text("dokuders", weight="bold", size="4", color="var(--gray-12)", letter_spacing="-0.02em"),
+            spacing="2", align="center",
+        ),
+        href=HOME_PATH, aria_label="dokuders ana sayfa", underline="none",
+    )
+
+
+def header() -> rx.Component:
+    """Sabit üst çubuk: marka, gezinme ve renk modu düğmesi."""
+    return rx.box(
+        rx.flex(
+            brand(),
+            rx.flex(
+                nav_link("Ana sayfa", HOME_PATH, "house"),
+                nav_link("Yeni kurs", NEW_COURSE_PATH, "circle-plus"),
+                nav_link("Durum", STATUS_PATH, "activity"),
+                rx.color_mode.button(aria_label="Açık veya koyu temaya geç", size="2", variant="ghost"),
+                spacing="1", align="center",
+            ),
+            justify="between", align="center", spacing="3",
+            height=HEADER_HEIGHT, class_name="dd-wrap",
+        ),
+        as_="nav", aria_label="Ana gezinme", class_name="dd-header",
+        position="sticky", top="0", z_index="10", border_bottom="1px solid var(--gray-a5)",
+    )
+
+
+def footer() -> rx.Component:
+    """Sayfa altında kısa ürün notu."""
+    return rx.box(
+        rx.flex(
+            rx.text("dokuders · Resmî dokümandan kişisel kurs", size="1", color_scheme="gray"),
+            rx.text("İçerik Türkçe, teknik terimler İngilizce", size="1", color_scheme="gray"),
+            justify="between", spacing="2", wrap="wrap", class_name="dd-wrap", padding_y="1.5rem",
+        ),
+        as_="footer", border_top="1px solid var(--gray-a4)",
+    )
+
+
+def layout(content: rx.Component) -> rx.Component:
+    """Her sayfayı üst çubuk, içerik alanı ve alt bilgiyle sarar."""
+    return rx.flex(
+        rx.el.style(GLOBAL_CSS),
+        header(),
+        rx.box(content, as_="main", id="icerik", flex="1", width="100%"),
+        footer(),
+        direction="column", min_height="100vh", background="var(--color-background)",
+    )
+
+
+def page_container(*children, width: str = "48rem", **props) -> rx.Component:
+    """İçeriği verilen en fazla genişlikte ortalar ve dikey ritmi korur."""
+    return rx.box(
+        rx.flex(*children, direction="column", spacing="5", width="100%"),
+        max_width=width, class_name="dd-wrap",
+        padding_top=rx.breakpoints(initial="1.5rem", md="2.5rem"), padding_bottom=rx.breakpoints(initial="3rem", md="4rem"),
+        **props,
+    )
+
+
+def page_header(title, subtitle=None, eyebrow=None, icon: str | None = None) -> rx.Component:
+    """Sayfa başlığını, üst etiketi ve açıklamayı tutarlı ölçekle çizer."""
+    return rx.flex(
+        rx.flex(
+            rx.icon(icon, size=14, aria_hidden="true") if icon else rx.fragment(),
+            rx.text(eyebrow, size="2", weight="medium"),
+            spacing="1", align="center", color="var(--accent-11)",
+        ) if eyebrow is not None else rx.fragment(),
+        rx.heading(title, as_="h1", size=rx.breakpoints(initial="7", md="8"), letter_spacing="-0.02em"),
+        rx.text(subtitle, size="3", color_scheme="gray", max_width="40rem") if subtitle is not None else rx.fragment(),
+        direction="column", spacing="2",
+    )
+
+
+def section_title(text, icon: str | None = None, *extra) -> rx.Component:
+    """Bölüm başlığını isteğe bağlı simge ve sağdaki ekle çizer."""
+    return rx.flex(
+        rx.flex(
+            rx.icon(icon, size=18, color="var(--accent-11)", aria_hidden="true") if icon else rx.fragment(),
+            rx.heading(text, as_="h2", size="5"),
+            spacing="2", align="center",
+        ),
+        *extra,
+        justify="between", align="center", spacing="3", wrap="wrap",
+    )
+
+
+def chip(*children, icon: str | None = None, href=None) -> rx.Component:
+    """Kaynak ve kanıt için küçük, yuvarlak etiket; adres varsa yeni sekmede açılır."""
+    inner = [rx.icon(icon, size=12, aria_hidden="true", flex_shrink="0")] if icon else []
+    inner.append(rx.el.span(*children))
+    if href is None:
+        return rx.el.span(*inner, class_name="dd-chip")
+    return rx.link(*inner, href=href, is_external=True, class_name="dd-chip", underline="none")
+
+
+def alert(message, tone: str = "red", icon: str = "circle-alert", role: str = "alert") -> rx.Component:
+    """Uyarı ve hata mesajı için simgeli callout."""
+    return rx.callout.root(
+        rx.callout.icon(rx.icon(icon, size=16)),
+        rx.callout.text(message),
+        color_scheme=tone, role=role, variant="surface",
+    )
+
+
+def busy_line(text) -> rx.Component:
+    """Süren işlemi ekran okuyucuya da bildiren satır."""
+    return rx.flex(
+        rx.spinner(size="2"), rx.text(text, size="2", color_scheme="gray"),
+        spacing="2", align="center", role="status",
+    )
+
+
+def empty_state(icon: str, title, text, *actions) -> rx.Component:
+    """Boş veya bekleyen durumu ortalanmış simge, başlık ve eylemle gösterir."""
+    return rx.card(
+        rx.flex(
+            rx.center(rx.icon(icon, size=22, aria_hidden="true"), width="3rem", height="3rem",
+                      border_radius="999px", background="var(--accent-a3)", color="var(--accent-11)"),
+            rx.heading(title, as_="h2", size="4", text_align="center"),
+            rx.text(text, size="2", color_scheme="gray", text_align="center", max_width="28rem"),
+            *actions,
+            direction="column", align="center", spacing="3", padding="1.5rem 0.5rem",
+        ),
+        size="3",
+    )
+
+
+def skeleton_lines(count: int = 3) -> rx.Component:
+    """Yükleme sırasında içeriğin yerini tutan iskelet satırları."""
+    return rx.flex(
+        *[rx.skeleton(rx.box(height="1.1rem"), width=f"{100 - index * 15}%", loading=True) for index in range(count)],
+        direction="column", spacing="3", role="status", aria_label="Yükleniyor",
+    )
+
+
+def link_button(label, href, icon: str | None = None, trailing: str | None = None, **props) -> rx.Component:
+    """Düğme görünümlü tek bir bağlantı; iç içe etkileşimli öğe oluşturmaz."""
+    parts = [rx.icon(icon, size=16, aria_hidden="true")] if icon else []
+    parts.append(label)
+    if trailing:
+        parts.append(rx.icon(trailing, size=16, aria_hidden="true"))
+    # Radix Link'i araya koymak düğme rengini ezer; doğrudan router bağlantısı tek <a> üretir.
+    return rx.button(ReactRouterLink.create(*parts, to=href), as_child=True, **props)
+
+
+def _md_image(value, **props) -> rx.Component:
+    """Model çıktısındaki görseli yüklemeden yalnız alt metniyle gösterir."""
+    alt = rx.Var(_js_expr="(props.alt || 'görsel')", _var_type=str)
+    return rx.text("[Görsel: ", alt, "]", as_="span", size="1", color_scheme="gray")
+
+
+def _md_link(value, **props) -> rx.Component:
+    """Bağlantıyı yeni sekmede, yönlendiren sayfa bilgisi ve güven sinyali vermeden açar."""
+    return rx.link(value, is_external=True, rel="noopener noreferrer nofollow")
+
+
+SAFE_MARKDOWN_MAP = {"img": _md_image, "a": _md_link}
+
+
+def safe_markdown(text) -> rx.Component:
+    """Model ve öğrenci metnini ham HTML ve uzak görsel yüklemeden markdown olarak çizer."""
+    # Ham HTML kapalı: <img>, <iframe>, <form> metin olarak kalır; görseller isteğe dönüşmez.
+    return rx.markdown(text, use_raw=False, component_map=SAFE_MARKDOWN_MAP)

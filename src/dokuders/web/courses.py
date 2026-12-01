@@ -15,11 +15,13 @@ from dokuders.api.learner import resolve_learner
 from dokuders.config import ALLOWED_LLMS
 from dokuders.learners import BackgroundRole, BackgroundSummary
 from dokuders.lessons.schemas import CoveredTopic, GlossaryEntry, MissingTopic
-from dokuders.web.curriculum import (
-    ModuleView, PageLink, covered_topic, document_url, glossary_table, missing_topic, module_card,
+from dokuders.web.curriculum import ModuleView, PageLink, coverage_report, document_url, glossary_table, module_card
+from dokuders.web.ui import (
+    NEW_COURSE_PATH, alert, busy_line, chip, empty_state, link_button, page_container, page_header, section_title,
+    skeleton_lines,
 )
 
-COURSE_PATH = "/yeni-kurs"
+COURSE_PATH = NEW_COURSE_PATH
 AUTO_SOURCE = "auto"
 PDF_UPLOAD = "ozgecmis"
 WORKING = {"designing", "ingesting"}
@@ -414,71 +416,101 @@ class CourseState(rx.State):
                 self.claims = claim_lines(summary)
 
 
+def field_label(text: str, html_for: str, hint: str | None = None) -> rx.Component:
+    """Form alanı için görünür etiket ve isteğe bağlı kısa açıklama."""
+    return rx.flex(
+        rx.el.label(rx.text(text, size="2", weight="medium"), html_for=html_for),
+        rx.text(hint, size="1", color_scheme="gray") if hint else rx.fragment(),
+        justify="between", align="baseline", spacing="2", wrap="wrap",
+    )
+
+
 def background_form() -> rx.Component:
     """İsteğe bağlı yükleme ve metin formlarını, varsa beyan özetiyle gösterir."""
     return rx.accordion.root(
         rx.accordion.item(
-            header="Özgeçmişini ekle (isteğe bağlı)",
-            content=rx.vstack(
-                rx.text("PDF · En fazla 2 MB ve 20 sayfa", size="2"),
-                rx.flex(
-                    rx.upload(
-                        rx.button("PDF seç", type="button", variant="outline", disabled=CourseState.busy),
-                        id=PDF_UPLOAD, accept={"application/pdf": [".pdf"]}, max_files=1,
-                        max_size=MAX_PDF_BYTES, multiple=False, disabled=CourseState.busy,
+            header=rx.flex(rx.icon("file-user", size=16, aria_hidden="true"),
+                           "Özgeçmişini ekle (isteğe bağlı)", spacing="2", align="center"),
+            content=rx.flex(
+                rx.text("Beyanların grilling'i kısaltmak için kullanılır, doğrulanmış bilgi sayılmaz.",
+                        size="2", color_scheme="gray"),
+                rx.upload(
+                    rx.flex(
+                        rx.icon("upload", size=20, color="var(--accent-11)", aria_hidden="true"),
+                        rx.button("PDF seç", type="button", variant="outline", size="2", disabled=CourseState.busy),
+                        rx.text("veya dosyayı buraya bırak", size="1", color_scheme="gray"),
+                        rx.text("PDF · En fazla 2 MB ve 20 sayfa", size="1", color_scheme="gray"),
+                        direction="column", align="center", spacing="1",
                     ),
+                    id=PDF_UPLOAD, accept={"application/pdf": [".pdf"]}, max_files=1,
+                    max_size=MAX_PDF_BYTES, multiple=False, disabled=CourseState.busy,
+                    border="1px dashed var(--gray-a7)", border_radius="var(--radius-3)", padding="1.25rem",
+                    background="var(--gray-a2)",
+                ),
+                rx.flex(
+                    rx.foreach(rx.selected_files(PDF_UPLOAD), lambda name: chip(name, icon="file")),
                     rx.button(
-                        "PDF’den beyanları çıkar", type="button", variant="soft",
+                        rx.icon("scan-text", size=14), "PDF’den beyanları çıkar", type="button", variant="soft",
                         on_click=CourseState.import_pdf(rx.upload_files_chunk(upload_id=PDF_UPLOAD)),
                         disabled=CourseState.busy | (rx.selected_files(PDF_UPLOAD).length() == 0),
                     ),
-                    gap="3", align="center", wrap="wrap",
+                    spacing="3", align="center", wrap="wrap",
                 ),
-                rx.foreach(rx.selected_files(PDF_UPLOAD), lambda name: rx.text(name, size="2")),
                 rx.form(
-                    rx.vstack(
-                        rx.el.label("Veya özgeçmişini yapıştır", html_for="background"),
+                    rx.flex(
+                        field_label("Veya özgeçmişini yapıştır", "background"),
                         rx.text_area(id="background", name="background", max_length=MAX_TEXT_CHARS, rows="4"),
-                        rx.button("Metinden beyanları çıkar", type="submit", variant="soft", disabled=CourseState.busy),
-                        align="stretch",
+                        rx.button("Metinden beyanları çıkar", type="submit", variant="soft", disabled=CourseState.busy,
+                                  width="fit-content"),
+                        direction="column", spacing="2",
                     ),
                     on_submit=CourseState.import_text, width="100%",
                 ),
                 rx.cond(
                     CourseState.claims.length() > 0,
-                    rx.vstack(
-                        rx.heading("Beyan (doğrulanmadı)", size="4"),
-                        rx.foreach(CourseState.claims, lambda claim: rx.text(claim)),
-                        spacing="1",
+                    rx.callout.root(
+                        rx.callout.icon(rx.icon("user-round-search", size=16)),
+                        rx.flex(
+                            rx.text("Beyan (doğrulanmadı)", weight="bold", size="2"),
+                            rx.foreach(CourseState.claims, lambda claim: rx.text(claim, size="2")),
+                            direction="column", spacing="1",
+                        ),
+                        color_scheme="gray", variant="surface",
                     ),
                 ),
-                align="stretch", spacing="3",
+                direction="column", spacing="3",
             ),
+            value="cv",
         ),
-        collapsible=True, type="single", width="100%",
+        collapsible=True, type="single", width="100%", variant="ghost",
     )
 
 
 def course_form() -> rx.Component:
     """Hedefi, belge kaynağını ve modeli seçerek yeni kurs başlatır."""
     return rx.form(
-        rx.vstack(
-            rx.el.label("Ne öğrenmek istiyorsun?", html_for="goal"),
+        rx.flex(
+            field_label("Ne öğrenmek istiyorsun?", "goal"),
             rx.text_area(
-                id="goal", name="goal", rows="4", max_length=2000,
+                id="goal", name="goal", rows="4", max_length=2000, size="3",
                 placeholder="Örneğin, PySpark ile birim testi yazmayı öğrenmek istiyorum.",
             ),
-            rx.el.label("Doküman kaynağı (isteğe bağlı)", html_for="source"),
-            rx.select.root(
-                rx.select.trigger(id="source"),
-                rx.select.content(
-                    rx.select.item("Otomatik seç", value=AUTO_SOURCE),
-                    rx.foreach(CourseState.sources, lambda source: rx.select.item(source.label, value=source.value)),
+            rx.flex(
+                field_label("Doküman kaynağı", "source", "İsteğe bağlı"),
+                rx.select.root(
+                    rx.select.trigger(id="source", width="100%"),
+                    rx.select.content(
+                        rx.select.item("Otomatik seç", value=AUTO_SOURCE),
+                        rx.foreach(CourseState.sources,
+                                   lambda source: rx.select.item(source.label, value=source.value)),
+                    ),
+                    name="source", default_value=AUTO_SOURCE,
                 ),
-                name="source", default_value=AUTO_SOURCE,
+                direction="column", spacing="2",
             ),
-            rx.button("Başlat", type="submit", disabled=CourseState.busy),
-            align="stretch", spacing="3",
+            rx.button(rx.icon("sparkles", size=16), "Başlat", type="submit", size="3",
+                      disabled=CourseState.busy, loading=CourseState.busy),
+            direction="column", spacing="4",
         ),
         on_submit=CourseState.start, width="100%",
     )
@@ -487,163 +519,297 @@ def course_form() -> rx.Component:
 def start_view() -> rx.Component:
     """Kurs formundan önce model seçimini ve özgeçmiş ekleme seçeneğini gösterir."""
     return rx.card(
-        rx.vstack(
-            rx.el.label("Model", html_for="model"),
-            rx.select(
-                ALLOWED_LLMS, id="model", value=CourseState.model, on_change=CourseState.select_model,
+        rx.flex(
+            rx.flex(
+                field_label("Model", "model", "OpenRouter"),
+                rx.select(ALLOWED_LLMS, id="model", value=CourseState.model, on_change=CourseState.select_model,
+                          width="100%"),
+                direction="column", spacing="2",
             ),
-            background_form(),
+            rx.box(background_form(), border="1px solid var(--gray-a5)", border_radius="var(--radius-3)"),
+            rx.separator(size="4"),
             course_form(),
-            align="stretch", spacing="4",
+            direction="column", spacing="4",
         ),
-        width="100%",
+        size="3", width="100%",
+    )
+
+
+STAGES = [
+    ("message-circle-question", "Görüşme"),
+    ("pencil-ruler", "Tasarım"),
+    ("list-checks", "Onay"),
+    ("download", "Belgeler"),
+    ("graduation-cap", "Hazır"),
+]
+
+
+def stage_index() -> rx.Var[int]:
+    """Kurs durumunu aşama numarasına çevirir; hata, kaldığı aşamada gösterilir."""
+    state = CourseState
+    return rx.match(
+        state.status,
+        ("question", 1), ("resuming", 1), ("designing", 2), ("proposal", 3), ("ingesting", 4), ("ready", 6),
+        ("loading", 0),
+        rx.cond(state.is_design, 2, 1),
+    ).to(int)
+
+
+def stage_step(number: int, icon: str, label: str, current) -> rx.Component:
+    """Aşama çizelgesinde tek adımı tamamlandı, etkin veya bekliyor olarak çizer."""
+    failed = (CourseState.status == "error") | (CourseState.status == "expired")
+    active = current == number
+    done = current > number
+    return rx.flex(
+        rx.center(
+            rx.cond(done, rx.icon("check", size=14), rx.cond(active & failed, rx.icon("x", size=14),
+                                                            rx.icon(icon, size=14))),
+            class_name="dd-step-dot",
+            background=rx.cond(done, "var(--accent-9)", rx.cond(active, rx.cond(failed, "var(--red-9)",
+                                                                                 "var(--accent-a4)"), "var(--gray-a3)")),
+            color=rx.cond(done | (active & failed), "white", rx.cond(active, "var(--accent-11)", "var(--gray-11)")),
+        ),
+        rx.text(label, size="2", weight=rx.cond(active, "bold", "regular"),
+                color=rx.cond(active | done, "var(--gray-12)", "var(--gray-11)")),
+        spacing="2", align="center", class_name=rx.cond(active & ~failed, "dd-step-active", ""),
+        aria_current=rx.cond(active, "step", "false"),
+    )
+
+
+def stage_tracker() -> rx.Component:
+    """Kursun aşamalarını ve son ilerleme satırını canlı gösterir."""
+    state = CourseState
+    current = stage_index()
+    working = (state.status == "designing") | (state.status == "ingesting")
+    steps = []
+    for number, (icon, label) in enumerate(STAGES, start=1):
+        if number > 1:
+            steps.append(rx.el.li(
+                aria_hidden="true", flex="1", min_width="1rem", height="2px", border_radius="2px",
+                background=rx.cond(current > number - 1, "var(--accent-9)", "var(--gray-a5)"),
+                display=rx.breakpoints(initial="none", sm="block"),
+            ))
+        steps.append(rx.el.li(stage_step(number, icon, label, current)))
+    return rx.card(
+        rx.flex(
+            rx.el.ol(
+                *steps,
+                style={"display": "flex", "flexWrap": "wrap", "alignItems": "center", "gap": "0.6rem 0.75rem",
+                       "listStyle": "none", "margin": 0, "padding": 0},
+                aria_label="Kurs aşamaları",
+            ),
+            rx.cond(
+                (state.progress != "") | working,
+                rx.flex(
+                    rx.cond(working, rx.spinner(size="2"), rx.icon("activity", size=14, color="var(--gray-a9)")),
+                    rx.text(
+                        rx.cond(state.progress, state.progress,
+                                rx.cond(state.status == "designing", "Kurs tasarlanıyor", "Belgeler yükleniyor")),
+                        size="2", color_scheme="gray",
+                    ),
+                    spacing="2", align="center", role="status", padding_top="0.75rem",
+                    border_top="1px solid var(--gray-a4)",
+                ),
+            ),
+            direction="column", spacing="3",
+        ),
+        size="2",
     )
 
 
 def question_card() -> rx.Component:
     """Numaralı soruyu, gerekçesini ve cevap seçeneklerini gösterir."""
     return rx.card(
-        rx.vstack(
-            rx.text("Soru ", CourseState.question_number, size="2", weight="bold", color_scheme="teal"),
-            rx.heading(CourseState.question, size="5"),
-            rx.text(CourseState.why, size="2", color_scheme="gray"),
-            rx.foreach(
-                CourseState.options,
-                lambda option: rx.button(
-                    option.label, variant="soft", width="fit-content", white_space="normal", height="auto",
-                    min_height="2rem", text_align="left", disabled=CourseState.busy,
-                    on_click=CourseState.submit_answer(CourseState.course_id, CourseState.question_number, option.value),
+        rx.flex(
+            rx.flex(
+                rx.badge(rx.icon("message-circle-question", size=12), "Soru ", CourseState.question_number,
+                         size="2", radius="full"),
+                rx.text("Tanışma görüşmesi", size="1", color_scheme="gray"),
+                spacing="2", align="center",
+            ),
+            rx.heading(CourseState.question, as_="h2", size="6", line_height="1.3"),
+            rx.flex(
+                rx.icon("lightbulb", size=14, color="var(--gray-a9)", aria_hidden="true", flex_shrink="0",
+                        margin_top="0.2rem"),
+                rx.text(CourseState.why, size="2", color_scheme="gray"),
+                spacing="2",
+            ),
+            rx.flex(
+                rx.foreach(
+                    CourseState.options,
+                    lambda option: rx.button(
+                        rx.icon(rx.cond(option.label != option.value, "star", "circle"), size=16, aria_hidden="true",
+                                flex_shrink="0"),
+                        rx.text(option.value, as_="span", flex="1", size="3"),
+                        rx.cond(option.label != option.value,
+                                rx.badge("Önerilen", radius="full", variant="solid", flex_shrink="0")),
+                        variant=rx.cond(option.label != option.value, "soft", "surface"), size="3",
+                        color_scheme=rx.cond(option.label != option.value, "teal", "gray"),
+                        class_name="dd-option", data_suggested=rx.cond(option.label != option.value, "true", "false"),
+                        disabled=CourseState.busy,
+                        on_click=CourseState.submit_answer(CourseState.course_id, CourseState.question_number,
+                                                           option.value),
+                    ),
                 ),
+                direction="column", spacing="2",
             ),
             rx.cond(
                 CourseState.can_retry_answer,
                 rx.button(
-                    "Cevabı yeniden gönder", variant="outline", disabled=CourseState.busy,
+                    rx.icon("rotate-ccw", size=14), "Cevabı yeniden gönder", variant="outline",
+                    disabled=CourseState.busy, width="fit-content",
                     on_click=CourseState.submit_answer(CourseState.course_id, CourseState.question_number, None),
                 ),
             ),
             rx.form(
-                rx.vstack(
-                    rx.el.label("Başka", html_for="other"),
-                    rx.input(id="other", name="other", max_length=500),
-                    rx.button("Cevabı gönder", type="submit", disabled=CourseState.busy),
-                    align="stretch",
+                rx.flex(
+                    field_label("Başka", "other", "Kendi cevabını yaz"),
+                    rx.flex(
+                        rx.input(id="other", name="other", max_length=500, size="3", flex="1", min_width="12rem"),
+                        rx.button(rx.icon("send", size=14), "Cevabı gönder", type="submit", size="3",
+                                  disabled=CourseState.busy),
+                        spacing="2", wrap="wrap",
+                    ),
+                    direction="column", spacing="2",
                 ),
                 key=CourseState.question_number.to_string(),
                 on_submit=lambda form: CourseState.submit_answer(
                     CourseState.course_id, CourseState.question_number, form.to(dict[str, str])["other"],
                 ),
             ),
-            align="stretch", spacing="3",
+            direction="column", spacing="4",
         ),
-        width="100%",
+        size="3", width="100%",
+    )
+
+
+def decision_panel() -> rx.Component:
+    """Onay ve değişiklik isteğini öne çıkan bir kartta toplar."""
+    return rx.card(
+        rx.flex(
+            rx.flex(
+                rx.heading("Bu müfredatla devam edelim mi?", as_="h2", size="5"),
+                rx.text("Onaydan sonra yalnız onaylanan modüllerin sayfaları yüklenir.", size="2",
+                        color_scheme="gray"),
+                direction="column", spacing="1",
+            ),
+            rx.button(
+                rx.icon("check", size=18), "Onayla", size="3", width="fit-content", disabled=CourseState.busy,
+                on_click=CourseState.decide(CourseState.course_id, CourseState.proposal_number, "approve", ""),
+            ),
+            rx.separator(size="4"),
+            rx.form(
+                rx.flex(
+                    field_label("Neyin değişmesini istersin?", "feedback"),
+                    rx.text_area(id="feedback", name="feedback", max_length=2000, rows="3"),
+                    rx.button(rx.icon("pencil", size=14), "Değişiklik iste", type="submit", variant="soft",
+                              disabled=CourseState.busy, width="fit-content"),
+                    direction="column", spacing="2",
+                ),
+                key=CourseState.proposal_number.to_string(),
+                on_submit=lambda form: CourseState.decide(
+                    CourseState.course_id, CourseState.proposal_number, "reject", form.to(dict[str, str])["feedback"],
+                ),
+            ),
+            direction="column", spacing="4",
+        ),
+        size="3", border="2px solid var(--accent-a7)",
     )
 
 
 def proposal_view() -> rx.Component:
     """Kapsamı ve müfredatı gösterir, öneri numarasıyla karar alır."""
-    return rx.vstack(
-        rx.text("Öneri ", CourseState.proposal_number, size="2", color_scheme="teal", weight="bold"),
-        rx.cond(CourseState.step_message, rx.callout(CourseState.step_message, color_scheme="amber")),
-        rx.heading("Kapsam raporu", size="5"),
-        rx.foreach(CourseState.covered, covered_topic),
-        rx.cond(
-            CourseState.missing.length() > 0,
-            rx.vstack(
-                rx.heading("Dokümanda yok", size="4"),
-                rx.foreach(CourseState.missing, missing_topic),
-                width="100%",
-            ),
+    return rx.flex(
+        rx.flex(
+            rx.badge("Öneri ", CourseState.proposal_number, radius="full", size="2", width="fit-content"),
+            rx.cond(CourseState.title != "", rx.heading(CourseState.title, as_="h2", size="7")),
+            direction="column", spacing="2",
         ),
-        rx.cond(CourseState.scope_notes, rx.text(CourseState.scope_notes)),
-        rx.heading("Müfredat", size="5"),
+        rx.cond(CourseState.step_message, alert(CourseState.step_message, tone="amber", icon="info", role="status")),
+        coverage_report(CourseState.covered, CourseState.missing, CourseState.scope_notes),
+        section_title("Müfredat", "list-tree",
+                      rx.badge(CourseState.modules.length(), " modül", radius="full", color_scheme="gray")),
         rx.foreach(CourseState.modules, module_card),
         glossary_table(CourseState.glossary),
-        rx.button(
-            "Onayla", width="fit-content", disabled=CourseState.busy,
-            on_click=CourseState.decide(CourseState.course_id, CourseState.proposal_number, "approve", ""),
-        ),
-        rx.form(
-            rx.vstack(
-                rx.el.label("Neyin değişmesini istersin?", html_for="feedback"),
-                rx.text_area(id="feedback", name="feedback", max_length=2000),
-                rx.button("Değişiklik iste", type="submit", variant="soft", disabled=CourseState.busy),
-                align="stretch",
+        decision_panel(),
+        direction="column", spacing="5", width="100%",
+    )
+
+
+def ready_view() -> rx.Component:
+    """Onaylanan ve belgeleri yüklenen kursu gösterir."""
+    state = CourseState
+    return rx.flex(
+        rx.callout.root(
+            rx.callout.icon(rx.icon("party-popper", size=18)),
+            rx.flex(
+                rx.flex(rx.text(state.title, weight="bold", size="4"), rx.badge("Hazır", color_scheme="green"),
+                        spacing="2", align="center", wrap="wrap"),
+                rx.text("Dersler sen açtıkça dokümandan yazılır.", size="2"),
+                link_button("Kursa git", f"/kurs/{state.course_id}", trailing="arrow-right", size="3",
+                            color_scheme="green", width="fit-content"),
+                direction="column", spacing="2",
             ),
-            key=CourseState.proposal_number.to_string(),
-            on_submit=lambda form: CourseState.decide(
-                CourseState.course_id, CourseState.proposal_number, "reject", form.to(dict[str, str])["feedback"],
-            ),
+            color_scheme="green", variant="surface", size="3",
         ),
-        spacing="4", align="stretch", width="100%",
+        rx.foreach(state.modules, module_card),
+        glossary_table(state.glossary),
+        direction="column", spacing="4", width="100%",
     )
 
 
 def active_course() -> rx.Component:
     """Görüşmenin, ilerlemenin veya hazır kursun geçerli görünümünü seçer."""
     state = CourseState
-    return rx.vstack(
-        rx.link("Başka bir kurs başlat", href=COURSE_PATH, size="2"),
-        rx.cond(
-            (state.progress != "") | (state.status == "designing") | (state.status == "ingesting"),
-            rx.flex(
-                rx.cond((state.status == "designing") | (state.status == "ingesting"), rx.spinner()),
-                rx.text(
-                    rx.cond(
-                        state.progress, state.progress,
-                        rx.cond(state.status == "designing", "Kurs tasarlanıyor", "Belgeler yükleniyor"),
-                    ),
-                    size="2", role="status",
-                ),
-                gap="2", align="center",
-            ),
-        ),
+    return rx.flex(
+        stage_tracker(),
         rx.match(
             state.status,
             ("question", question_card()),
             ("proposal", proposal_view()),
-            ("ready", rx.vstack(
-                rx.heading(state.title, size="6"),
-                rx.badge("Hazır", color_scheme="green"),
-                rx.link("Kursa git", href=f"/kurs/{state.course_id}"),
-                rx.foreach(state.modules, module_card),
-                glossary_table(state.glossary),
-                width="100%", align="stretch", spacing="4",
+            ("ready", ready_view()),
+            ("resuming", empty_state(
+                "history", "Görüşme yarıda kaldı", "Kaydedilen cevabınla kaldığın yerden devam edebilirsin.",
+                rx.cond(state.saved_answer, rx.blockquote(state.saved_answer, size="2")),
+                rx.button(rx.icon("play", size=14), "Görüşmeye devam et", on_click=state.recover,
+                          disabled=state.busy),
             )),
-            ("resuming", rx.vstack(
-                rx.cond(state.saved_answer, rx.vstack(rx.text("Kaydedilen cevap", size="2"), rx.text(state.saved_answer))),
-                rx.button("Görüşmeye devam et", on_click=state.recover, disabled=state.busy),
-            )),
-            ("error", "expired", rx.vstack(
-                rx.callout(state.step_message, color_scheme="red"),
+            ("error", "expired", rx.card(rx.flex(
+                alert(state.step_message),
                 rx.button(
+                    rx.icon("rotate-ccw", size=14),
                     rx.cond(state.is_design, "Yeniden başlat", "Görüşmeyi yeniden başlat"),
-                    on_click=state.recover, disabled=state.busy,
+                    on_click=state.recover, disabled=state.busy, width="fit-content",
                 ),
-            )),
+                direction="column", spacing="3",
+            ), size="2")),
+            ("designing", "ingesting", rx.card(skeleton_lines(4), size="3")),
             rx.fragment(),
         ),
-        align="stretch", spacing="4", width="100%",
+        rx.link(rx.flex(rx.icon("plus", size=14), "Başka bir kurs başlat", spacing="1", align="center"),
+                href=COURSE_PATH, size="2", width="fit-content"),
+        direction="column", spacing="5", width="100%",
     )
 
 
 def page() -> rx.Component:
     """Yeni kurs sayfasını doğrulanmamış beyanlar ve canlı ilerlemeyle sunar."""
-    return rx.vstack(
-        rx.heading("Yeni kurs", size="8", as_="h1"),
-        rx.cond(
-            CourseState.busy,
-            rx.flex(rx.spinner(), rx.text(CourseState.busy_text, size="2"), spacing="2", align="center", role="status"),
+    return page_container(
+        page_header(
+            "Yeni kurs",
+            "Hedefini yaz; kısa bir görüşme, kapsam raporu ve senin onayınla dokümandan kurs hazırlanır.",
+            "Kurs oluştur", "sparkles",
         ),
-        rx.cond(CourseState.warning, rx.callout(CourseState.warning, color_scheme="amber", role="alert")),
-        rx.cond(CourseState.error, rx.callout(CourseState.error, color_scheme="red", role="alert")),
+        rx.cond(CourseState.busy, busy_line(CourseState.busy_text)),
+        rx.cond(CourseState.warning, alert(CourseState.warning, tone="amber", icon="triangle-alert")),
+        rx.cond(CourseState.error, alert(CourseState.error)),
         rx.cond(
             CourseState.poll_failed,
             rx.button(
-                "Yeniden sorgula", variant="soft", width="fit-content", on_click=CourseState.load(False),
-                disabled=CourseState.busy,
+                rx.icon("refresh-cw", size=14), "Yeniden sorgula", variant="soft", width="fit-content",
+                on_click=CourseState.load(False), disabled=CourseState.busy,
             ),
         ),
         rx.cond(CourseState.course_id, active_course(), start_view()),
-        align="stretch", spacing="5", width="100%",
+        width="52rem",
     )

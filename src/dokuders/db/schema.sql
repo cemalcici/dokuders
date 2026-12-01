@@ -218,6 +218,12 @@ CREATE TABLE IF NOT EXISTS exercise_submissions (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS exercise_submissions_lesson_block_idx ON exercise_submissions (lesson_id, block_index);
+-- F10 öncesinde bekleyen cevaplar öğrenci isteğiyle yeniden değerlendirilebilir.
+ALTER TABLE exercise_submissions ADD COLUMN IF NOT EXISTS evaluation_status text NOT NULL DEFAULT 'failed'
+    CHECK (evaluation_status IN ('pending', 'done', 'failed'));
+UPDATE exercise_submissions SET evaluation_status = 'done'
+WHERE verdict IS NOT NULL AND evaluation_status <> 'done';
+ALTER TABLE exercise_submissions ALTER COLUMN evaluation_status SET DEFAULT 'pending';
 
 -- Öğrenme günlüğü yalnız eklenir. Repository'de bu tablo için UPDATE veya DELETE işlevi yoktur.
 -- Kurs veya ders silinse de olayın içeriği ve öğrenciye ait kanıt korunur.

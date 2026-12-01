@@ -1,0 +1,138 @@
+"""Ders sohbetinin kaynak araçlarını ve sunucunun seçtiği ipucu modunu kurar."""
+
+from pathlib import Path
+from typing import Literal, NotRequired
+
+from langchain.agents import create_agent
+from langchain.agents.middleware import AgentMiddleware, AgentState
+from langchain.tools import ToolRuntime, tool
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+
+from dokuders.agents.course.design import load_skill_prompt
+from dokuders.agents.lesson.tools import LessonRun, search_approved_pages
+from dokuders.config import DISTANCE_THRESHOLD
+from dokuders.lessons.schemas import LessonContent, public_view
+
+_SKILLS = Path(__file__).parent
+ChatMode = Literal["ipucu", "normal"]
+
+
+def lesson_chat_context(content: LessonContent, objective: str, glossary: list[dict], learner_model: str) -> dict:
+    """Cevap anahtarındaki alanlar olmadan ders özetini ve alıştırma sorusunu kurar."""
+    view = public_view(content)
+    summary_fields = {"explanation": "markdown", "quiz": "question", "code": "predict_prompt", "exercise": "prompt"}
+    return {
+        "title": view["title"], "objective": objective, "summary": view["summary"],
+        "blocks": [
+            {"type": block["type"], summary_fields[block["type"]]: block[summary_fields[block["type"]]]}
+            for block in view["blocks"]
+        ],
+        "glossary": [{key: entry[key] for key in ("term", "explanation", "source_url")} for entry in glossary],
+        "learner_model": learner_model,
+    }
+
+
+@tool
+def get_lesson_context(runtime: ToolRuntime[LessonRun]) -> dict:
+    """Ders özetini, alıştırmayı, sözlüğü, öğrenci modelini ve varsa gönderim sonucunu ver."""
+    return runtime.context.inputs
+
+
+@tool(response_format="content_and_artifact")
+def search_lesson_sources(query: str, runtime: ToolRuntime[LessonRun], k: int = 5) -> tuple[list[dict], list[dict]]:
+    """Önce geçerli modülde olmak üzere kursun onaylı doküman parçalarını ara."""
+    hits = [
+        {
+            "url": hit.url, "heading": hit.heading, "text": hit.text, "distance": hit.distance,
+            "relevant": hit.distance is not None and hit.distance <= DISTANCE_THRESHOLD,
+        }
+        for hit in search_approved_pages(runtime.context, query, k)
+    ]
+    return hits, [{"url": hit["url"], "heading": hit["heading"]} for hit in hits if hit["relevant"]]
+
+
+class ChatState(AgentState):
+    """Her model adımının sunucudan aldığı sohbet modunu taşır."""
+
+    chat_mode: NotRequired[ChatMode]
+
+
+class HintModeMiddleware(AgentMiddleware[ChatState]):
+    """İpucu yönergesini yalnız açık alıştırmada model girdisine ekler."""
+
+    state_schema = ChatState
+
+    def __init__(self, mode: ChatMode):
+        """Sunucunun belirlediği moda göre ipucu becerisini yükler."""
+        self.mode = mode
+        self.hint = SystemMessage(content=load_skill_prompt(_SKILLS / "ipucu" / "SKILL.md")) if mode == "ipucu" else None
+
+    def before_model(self, state, runtime):
+        """Checkpoint'teki eski mod yerine isteğin güncel modunu kaydeder."""
+        return {"chat_mode": self.mode}
+
+    def wrap_model_call(self, request, handler):
+        """Eski araç çağrılarını modelden çıkarır ve gerekirse ipucu mesajını ekler."""
+        start = _turn_start(request.messages)
+        history = [
+            message for message in request.messages[:start]
+            if isinstance(message, HumanMessage) or _completed_answer(message)
+        ]
+        messages = [*history, *request.messages[start:]]
+        if request.state["chat_mode"] == "ipucu":
+            # before_model durumu yazar. Geçici sistem mesajı checkpoint'e girmesin.
+            messages.insert(0, self.hint)
+        return handler(request.override(messages=messages))
+
+    def after_agent(self, state, runtime):
+        """Son cevaba yalnız bu turda bulunan ilgili kaynakları ve kullanılan modu bağlar."""
+        messages = state["messages"]
+        answer = messages[-1]
+        if not isinstance(answer, AIMessage) or answer.tool_calls:
+            return None
+        start = _turn_start(messages)
+        refs = {
+            (source["url"], source["heading"]): source
+            for message in messages[start + 1:]
+            if isinstance(message, ToolMessage) and message.name == "search_lesson_sources"
+            for source in message.artifact or []
+        }
+        return {"messages": [answer.model_copy(update={"response_metadata": {
+            **answer.response_metadata, "chat_mode": state["chat_mode"], "sources": list(refs.values()),
+        }})]}
+
+
+def _turn_start(messages) -> int:
+    """Geçmişi mevcut turun öğrenci mesajından ayırır."""
+    return max(index for index, message in enumerate(messages) if isinstance(message, HumanMessage))
+
+
+def _completed_answer(message) -> bool:
+    """Araç çağrısı içermeyen, tamamlanmış bir öğrenci cevabını tanır."""
+    return isinstance(message, AIMessage) and "chat_mode" in message.response_metadata and bool(message.text)
+
+
+def build_chat_agent(model, checkpointer, mode: ChatMode):
+    """Dosya araçları olmadan ders bağlamı ve kaynak araması sunan ajanı kurar."""
+    return create_agent(
+        model=model, tools=[search_lesson_sources, get_lesson_context],
+        system_prompt=load_skill_prompt(_SKILLS / "ders-sohbeti" / "SKILL.md"),
+        middleware=[HintModeMiddleware(mode)], checkpointer=checkpointer, context_schema=LessonRun,
+    )
+
+
+def chat_messages(messages) -> list[dict]:
+    """Checkpoint'ten yalnız öğrenci metnini ve tamamlanmış ajan cevaplarını gösterir."""
+    turns = []
+    for message in messages:
+        if isinstance(message, HumanMessage):
+            turns.append({
+                "role": "user", "content": message.text,
+                "sources": [], "mode": message.additional_kwargs.get("chat_mode", "normal"),
+            })
+        elif _completed_answer(message):
+            turns.append({
+                "role": "assistant", "content": message.text, "sources": message.response_metadata["sources"],
+                "mode": message.response_metadata["chat_mode"],
+            })
+    return turns

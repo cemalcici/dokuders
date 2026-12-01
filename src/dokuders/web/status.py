@@ -7,6 +7,7 @@ import reflex as rx
 
 from dokuders import config
 from dokuders.api.main import database_health
+from dokuders.web.ui import page_container, page_header
 
 
 async def probe(url: str) -> str:
@@ -39,30 +40,42 @@ class StatusState(rx.State):
         self.database = database["db"]
 
 
-def status_card(name: str, value: rx.Var[str]) -> rx.Component:
-    """Bir servisin adını ve son sağlık sonucunu gösterir."""
+def status_card(name: str, icon: str, description: str, value: rx.Var[str]) -> rx.Component:
+    """Bir servisin adını, görevini ve son sağlık sonucunu gösterir."""
+    ok = value == "ok"
+    waiting = value == "Sorgulanıyor…"
     return rx.card(
-        rx.vstack(
-            rx.text(name, weight="bold"),
-            rx.badge(
-                rx.cond(value == "ok", "Hazır", value),
-                color_scheme=rx.cond(value == "ok", "green", "gray"),
+        rx.flex(
+            rx.center(rx.icon(icon, size=18, aria_hidden="true"), width="2.5rem", height="2.5rem", flex_shrink="0",
+                      border_radius="var(--radius-3)", background="var(--accent-a3)", color="var(--accent-11)"),
+            rx.flex(
+                rx.text(name, weight="bold"),
+                rx.text(description, size="1", color_scheme="gray"),
+                direction="column", spacing="1", flex="1", min_width="0",
             ),
-            spacing="2", align="start",
+            rx.badge(
+                rx.cond(waiting, rx.spinner(size="1"), rx.icon(rx.cond(ok, "circle-check", "circle-x"), size=12)),
+                rx.cond(ok, "Hazır", value),
+                color_scheme=rx.cond(ok, "green", rx.cond(waiting, "gray", "red")), radius="full", size="2",
+            ),
+            spacing="3", align="center",
         ),
+        size="2",
     )
 
 
 def page() -> rx.Component:
     """Durum başlığıyla dört sağlık sonucunu gösterir."""
-    return rx.vstack(
-        rx.heading("Durum", size="8", as_="h1"),
+    return page_container(
+        page_header("Durum", "Uygulamanın bağlı olduğu servislerin anlık sağlık sonucu.", "Sistem", "activity"),
         rx.grid(
-            status_card("API", StatusState.api),
-            status_card("Veritabanı", StatusState.database),
-            status_card("MCP", StatusState.mcp),
-            status_card("Phoenix", StatusState.phoenix),
-            columns=rx.breakpoints(initial="1", xs="2"), gap="3", width="100%",
+            status_card("API", "server", "FastAPI rotaları", StatusState.api),
+            status_card("Veritabanı", "database", "PostgreSQL", StatusState.database),
+            status_card("MCP", "plug", "Doküman araçları · get_toc, fetch_page", StatusState.mcp),
+            status_card("Phoenix", "chart-line", "Trace ve değerlendirme", StatusState.phoenix),
+            columns=rx.breakpoints(initial="1", sm="2"), spacing="3", width="100%",
         ),
-        align="stretch", spacing="5", width="100%",
+        rx.flex(
+            rx.button(rx.icon("refresh-cw", size=14), "Yeniden sorgula", variant="soft", on_click=StatusState.load),
+        ),
     )

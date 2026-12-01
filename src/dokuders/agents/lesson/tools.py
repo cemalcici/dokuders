@@ -12,8 +12,8 @@ from langchain_core.messages import ToolMessage
 from langchain_postgres import PGVector
 
 from dokuders.config import EMBEDDING_MODEL
-from dokuders.lessons.schemas import CodeBlock, ExerciseBlock, LessonContent, QuizBlock
-from dokuders.rag.search import vector_search
+from dokuders.lessons.schemas import CodeBlock, ExerciseBlock, LessonContent, QuizBlock, rubric_lines
+from dokuders.rag.search import Hit, vector_search
 from dokuders.rag.store import get_vectorstore
 
 _BACKTICK_FENCE = re.compile(r"^[ \t]*`{3,}[^`\n]*$", re.MULTILINE)
@@ -26,7 +26,7 @@ class LessonRun:
 
     inputs: dict
     module_urls: list[str]
-    earlier_urls: list[str]
+    fallback_urls: list[str]
     api_key: str = field(repr=False)
     model: str = EMBEDDING_MODEL
     progress: Callable[[], None] | None = None
@@ -48,6 +48,16 @@ def search_docs(query: str, runtime: ToolRuntime[LessonRun], k: int = 6) -> list
     Bir modül kaynağında has_code doğruysa derse en az bir kod bloğu ekle.
     """
     run = runtime.context
+    results = [
+        {"url": hit.url, "heading": hit.heading, "text": hit.text, "has_code": bool(_BACKTICK_FENCE.search(hit.text))}
+        for hit in search_approved_pages(run, query, k)
+    ]
+    run.seen.extend(results)
+    return results
+
+
+def search_approved_pages(run: LessonRun, query: str, k: int) -> list[Hit]:
+    """Sorguyu bir kez vektörleştirir ve önce geçerli modülün izinli sayfalarını arar."""
     if k < 1:
         return []
     # shortcut: Bir çağrı en çok 20 parça döndürür, daha geniş tarama için ayrı sorgular kullanılır.
@@ -55,25 +65,20 @@ def search_docs(query: str, runtime: ToolRuntime[LessonRun], k: int = 6) -> list
     if run.progress:
         run.progress()
     current = list(dict.fromkeys(run.module_urls))
-    earlier = list(dict.fromkeys(url for url in run.earlier_urls if url not in current))
-    if not current and not earlier:
+    fallback = list(dict.fromkeys(url for url in run.fallback_urls if url not in current))
+    if not current and not fallback:
         return []
     with run.store_lock:
         if run.store is None:
             run.store = get_vectorstore(run.model, run.model, api_key=run.api_key)
     vector = run.store.embeddings.embed_query(query)
     results = []
-    for urls in (current, earlier):
+    for urls in (current, fallback):
         remaining = k - len(results)
         if urls and remaining:
-            hits = vector_search(
+            results.extend(vector_search(
                 query, remaining, metadata_filter={"url": {"$in": urls}}, query_vector=vector, store=run.store,
-            )
-            results.extend({
-                "url": hit.url, "heading": hit.heading, "text": hit.text,
-                "has_code": bool(_BACKTICK_FENCE.search(hit.text)),
-            } for hit in hits)
-    run.seen.extend(results)
+            ))
     return results
 
 
@@ -137,8 +142,7 @@ def submit_lesson(content: LessonContent, runtime: ToolRuntime[LessonRun]) -> st
             ):
                 return f"{index}. quiz için 3–4 farklı seçenek, tek doğru indeks ve her şık için Türkçe gerekçe yaz."
         if isinstance(block, ExerciseBlock):
-            points = [line for line in block.rubric.splitlines() if re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip()]
-            if not 2 <= len(points) <= 4:
+            if not 2 <= len(rubric_lines(block.rubric)) <= 4:
                 return f"{index}. blokta rubrik için ayrı satırlarda 2–4 kısa Türkçe ölçüt yaz."
     if sum(len(block.markdown.split()) for block in content.blocks if block.type == "explanation") > 600:
         return "Anlatım bloklarının toplamını 600 kelimeye indir."

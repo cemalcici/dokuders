@@ -20,6 +20,9 @@ description: Ders hedefini doküman parçalarına dayanan birkaç somut adımla 
 - Adım adım anlat: ne yapılıyor, neden, nasıl. Dokümandaki adları (fonksiyon, sınıf, parametre)
   aynen kullan; sözlük terimlerini `glossary`'deki yazımıyla yaz.
 - En çok bir kısa Türkçe benzetme, yalnız kavramı netleştiriyorsa. Benzetme teknik bilgi taşımaz.
+- Tırnak yalnız bir parçadan harfi harfine kopyalanan, özgün İngilizcesiyle kalan metin içindir.
+  Türkçe açıklama ve çeviri tırnaksız aktarılır ("doküman ... diyor ki" + kendi cümlen olur);
+  dayanağı `sources`'tadır. Bölüm ve sayfa adları ad olarak tırnakta kalabilir.
 - Uzun kod yazma; satır içi `ad` yeter. Kod göstermek kod bloğunun işidir (`kod-blogu`).
 - **Önceki dersler:** `previous_lessons`'ta öğretileni yeniden anlatma; tek cümleyle bağla
   ("Önceki derste SparkSession kurmuştuk; şimdi onu testte kullanıyoruz").

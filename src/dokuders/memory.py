@@ -270,10 +270,10 @@ def delete_learner_memory(store: BaseStore, learner_id: int) -> None:
 
 
 def delete_learner_threads(checkpointer: BaseCheckpointSaver, thread_ids: list[str]) -> None:
-    """Silinen kursların thread kimliklerine ait checkpoint kayıtlarını temizler."""
+    """Silinen kursların görüşme, tasarım ve ders sohbeti checkpoint kayıtlarını temizler."""
     for thread_id in thread_ids:
         checkpointer.delete_thread(thread_id)
-        if ":design" not in thread_id:
+        if ":design" not in thread_id and ":chat:" not in thread_id:
             checkpointer.delete_thread(design_thread_id(thread_id))
 
 

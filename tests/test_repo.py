@@ -422,6 +422,7 @@ def test_event_payloads_and_ordering(conn, learner_id, course_id, lesson_id, cip
         }),
         ("exercise_feedback", lesson_id, {
             "block_index": 2, "verdict": "partial", "concepts": ["Fixture"], "submission_id": submission_id,
+            "misconception": None,
         }),
         ("chat_question", lesson_id, {"question": "Fixture ne işe yarar?"}),
         ("lesson_completed", lesson_id, {}),
@@ -752,7 +753,13 @@ def test_delete_learner_cascades_and_refuses_owner(conn, learner_id, course_id, 
 
     # Olayın hem kurs hem ders yabancı anahtarı doluyken cascade yolunu çalıştır.
     thread_ids = conn.execute("SELECT thread_id FROM courses WHERE learner_id = %s", (learner_id,)).fetchall()
-    assert sorted(repo.delete_learner(conn, learner_id)) == sorted(row["thread_id"] for row in thread_ids)
+    lesson_threads = conn.execute(
+        """SELECT courses.thread_id, lessons.id FROM courses JOIN modules ON modules.course_id = courses.id
+           JOIN lessons ON lessons.module_id = modules.id WHERE courses.learner_id = %s""", (learner_id,),
+    ).fetchall()
+    assert set(repo.delete_learner(conn, learner_id)) == {row["thread_id"] for row in thread_ids} | {
+        f"{row['thread_id']}:chat:{row['id']}" for row in lesson_threads
+    }
     with pytest.raises(LookupError):
         repo.delete_learner(conn, learner_id)
     conn.execute("SET CONSTRAINTS ALL IMMEDIATE")
@@ -1098,7 +1105,10 @@ def test_encrypted_visitor_flow_matches_plaintext_owner(committed_learner_events
             repo.save_lesson_content(conn, learner_id, lesson_id, content, marker, cipher=cipher)
             quiz = [repo.record_quiz_attempt(conn, learner_id, lesson_id, 1, choice, cipher=cipher) for choice in (1, 0)]
             submission = repo.add_exercise_submission(conn, learner_id, lesson_id, 2, marker, cipher=cipher)
-            repo.save_exercise_feedback(conn, learner_id, submission, "partial", marker, cipher=cipher)
+            misconception = f"{marker}_YANILGI"
+            repo.save_exercise_feedback(
+                conn, learner_id, submission, "partial", marker, misconception=misconception, cipher=cipher,
+            )
             chat = repo.record_chat_question(conn, learner_id, lesson_id, marker, cipher=cipher)
             if kind == "visitor":
                 repo.record_background_import(conn, learner_id, background, cipher=cipher)
@@ -1119,6 +1129,13 @@ def test_encrypted_visitor_flow_matches_plaintext_owner(committed_learner_events
             assert repo.get_lesson_content(conn, learner_id, lesson_id, cipher=cipher) == content
             events = repo.events_since(conn, learner_id, chat - 1, cipher=cipher)
             assert events[0]["payload"] == {"question": marker}
+            feedback_event = next(
+                event for event in repo.events_since(conn, learner_id, baseline if kind == "owner" else 0, cipher=cipher)
+                if event["kind"] == "exercise_feedback" and event["lesson_id"] == lesson_id
+            )
+            assert feedback_event["payload"]["misconception"] == misconception
+            evaluated = repo.get_exercise_evaluations(conn, learner_id, lesson_id, cipher=cipher)
+            assert evaluated[2] == {"submitted": True, "evaluation": "done", "verdict": "partial", "feedback": marker}
             assert get_learner_model(conn, store, learner_id, cipher=cipher) == model
             raw_store = store.get(("learner", str(learner_id)), "model").value
             rows = _learner_row_dump(conn, learner_id)
@@ -1380,6 +1397,9 @@ def test_f09_visitor_interactions_in_postgres(conn, learner_id, course_id, lesso
 
     ctx = LearnerContext(learner_id, "visitor", cipher, "test-model", "test-key")
     monkeypatch.setattr(lessons, "learner_connection", lambda ctx: nullcontext(conn))
+    # Test tek bağlantıyı paylaştırır; arka plan değerlendirme thread'i aynı bağlantıyı eşzamanlı kullanamaz.
+    started_evaluations = []
+    monkeypatch.setattr(lessons, "_start_evaluation", lambda *args: started_evaluations.append(args[1:]) or True)
     refreshed = []
     monkeypatch.setattr(lessons.memory, "get_store", lambda: None)
     monkeypatch.setattr(lessons.memory, "refresh_learner_model", lambda *a, **kw: refreshed.append(a[2]))

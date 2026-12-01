@@ -447,6 +447,8 @@ def test_lesson_routes_and_completion(runtime_db, monkeypatch):
     monkeypatch.setattr(lessons.repo, "set_progress", lambda *a, **kw: progress_writes.append(a[-1]))
     monkeypatch.setattr(lessons.memory, "refresh_learner_model", lambda *a, **kw: refreshed.append(a[2]))
     monkeypatch.setattr(lessons.repo, "add_exercise_submission", lambda *a, **kw: submitted.add(a[-2]))
+    monkeypatch.setattr(lessons.repo, "get_exercise_evaluations", lambda *a, **kw: {})
+    monkeypatch.setattr(lessons, "_start_evaluation", lambda *a: lessons._release_background_job(("evaluation", 18, 3)))
     monkeypatch.setattr(lessons.repo, "log_event", lambda *a, **kw: events.append((a[-2], a[-1], kw)))
     monkeypatch.setattr(lessons.repo, "has_code_prediction", lambda *a, **kw: bool(events), raising=False)
 
@@ -469,7 +471,9 @@ def test_lesson_routes_and_completion(runtime_db, monkeypatch):
     path = "/courses/7/lessons/18"
     loaded = client.get(path).json()
     assert loaded["progress"] == "in_progress" and loaded["next_lesson_id"] == 4
-    assert loaded["attempts"] == {"1": []} and loaded["exercise"] == {"3": False}
+    assert loaded["attempts"] == {"1": []} and loaded["exercise"] == {
+        "3": {"submitted": False, "evaluation": "none", "verdict": None, "feedback": None},
+    }
     assert all(key not in str(loaded["content"]) for key in ("correct_option", "rubric", "Sonuç saklanır."))
     assert client.post(f"{path}/code-reveal", json={"block_index": 2, "prediction": "  "}).status_code == 422
     assert not events
@@ -510,11 +514,14 @@ def test_reflex_load_keeps_answers_out_of_state(monkeypatch):
     content = LessonContent.model_validate(lesson_data())
     payload = {
         "status": "ready", "title": "Fixture", "module_title": "Test verisi", "objective": "Veri hazırla",
-        "content": content.model_dump(), "attempts": {1: []}, "exercise": {3: False}, "progress": "in_progress",
+        "content": content.model_dump(), "attempts": {1: []}, "exercise": {3: {"submitted": False, "evaluation": "none", "verdict": None, "feedback": None}}, "progress": "in_progress",
     }
 
-    def get(identity, operation, *args):
+    def get(identity, operation, *args, **kwargs):
         """Dinamik yoldaki kimlikleri doğrular ve fazla alan içeren sahte yanıtı döndürür."""
+        if operation is learning.service.chat_history:
+            assert kwargs == {"course_id": 7, "lesson_id": 18}
+            return []
         assert operation is learning.service.get_lesson and args == (7, 18)
         return payload
 
@@ -644,3 +651,19 @@ def test_reflex_ignores_answer_from_previous_lesson(monkeypatch):
         assert state.view_status == "ready" and not state.working and state.view_error == ""
 
     asyncio.run(choose())
+
+
+def test_reflex_option_marks_follow_own_attempts():
+    """Şık işaretleri yalnız öğrencinin denemelerinden gelir; çözülmeden doğru şık işaretlenmez."""
+    from dokuders.web import learning
+
+    state = learning.LearningState(_reflex_internal_init=True)
+    content = LessonContent.model_validate(lesson_data()).model_dump()
+    wrong = {"attempt_no": 1, "chosen_option": 2, "is_correct": False}
+    payload = {"status": "ready", "title": "Fixture", "module_title": "Test", "objective": "Hazırla",
+               "content": content, "attempts": {1: [wrong]}, "exercise": {3: {"submitted": False, "evaluation": "none", "verdict": None, "feedback": None}}, "progress": "in_progress"}
+    state._show_lesson(payload)
+    assert [option.mark for option in state.blocks[1].options] == ["", "", "yanlis"]
+    payload["attempts"] = {1: [wrong, {"attempt_no": 2, "chosen_option": 0, "is_correct": True}]}
+    state._show_lesson(payload)
+    assert [option.mark for option in state.blocks[1].options] == ["dogru", "", "yanlis"]

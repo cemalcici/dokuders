@@ -18,6 +18,7 @@ import re
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import timedelta
+from typing import Literal
 
 from psycopg import Connection
 from psycopg.rows import dict_row
@@ -749,6 +750,11 @@ def design_thread_id(thread_id: str, attempt: int = 0) -> str:
     return f"{thread_id}:design:{attempt}" if attempt else f"{thread_id}:design"
 
 
+def chat_thread_id(thread_id: str, lesson_id: int) -> str:
+    """Kurs thread kimliğinden ders sohbetinin kimliğini türetir."""
+    return f"{thread_id}:chat:{lesson_id}"
+
+
 def restart_course_design(conn: Connection, learner_id: int, course_id: int) -> None:
     """İstek kilidi altında sonraki tasarım çalışmasının sıra numarasını ayırır."""
     conn.execute(
@@ -1200,6 +1206,89 @@ def add_exercise_submission(conn: Connection, learner_id: int, lesson_id: int, b
         return row["id"]
 
 
+def get_exercise_evaluations(
+    conn: Connection, learner_id: int, lesson_id: int, *, cipher: LearnerCipher | None = None,
+) -> dict[int, dict]:
+    """Her bloğun son cevabından yalnız öğrenciye gösterilecek değerlendirme alanlarını okur."""
+    lesson = _owned_lesson(conn, learner_id, lesson_id)
+    require_cipher(lesson["learner_kind"], learner_id, cipher, writing=False)
+    with conn.cursor(row_factory=dict_row) as cursor:
+        rows = cursor.execute(
+            """
+            SELECT DISTINCT ON (block_index) block_index, evaluation_status AS evaluation, verdict, feedback
+            FROM exercise_submissions WHERE lesson_id = %s ORDER BY block_index, id DESC
+            """, (lesson_id,),
+        ).fetchall()
+    return {
+        row["block_index"]: {
+            "submitted": True, "evaluation": row["evaluation"], "verdict": row["verdict"],
+            "feedback": cipher.open_text(row["feedback"], "exercise_submissions.feedback")
+            if cipher and row["feedback"] is not None else row["feedback"],
+        }
+        for row in rows
+    }
+
+
+def get_exercise_submission(
+    conn: Connection, learner_id: int, lesson_id: int, block_index: int, *, cipher: LearnerCipher | None = None,
+) -> dict | None:
+    """Son cevabı ve yalnız tamamlanmış değerlendirme sonucunu sohbet için okur."""
+    lesson = _owned_lesson(conn, learner_id, lesson_id)
+    require_cipher(lesson["learner_kind"], learner_id, cipher, writing=False)
+    with conn.cursor(row_factory=dict_row) as cursor:
+        row = cursor.execute(
+            """
+            SELECT answer, evaluation_status AS evaluation, verdict, feedback FROM exercise_submissions
+            WHERE lesson_id = %s AND block_index = %s ORDER BY id DESC LIMIT 1
+            """, (lesson_id, block_index),
+        ).fetchone()
+    if row is None:
+        return None
+    answer = cipher.open_text(row["answer"], "exercise_submissions.answer") if cipher else row["answer"]
+    if row["evaluation"] != "done":
+        return {"answer": answer, "verdict": None, "feedback": None, "evaluation": row["evaluation"]}
+    feedback = row["feedback"]
+    if cipher and feedback is not None:
+        feedback = cipher.open_text(feedback, "exercise_submissions.feedback")
+    return {"answer": answer, "verdict": row["verdict"], "feedback": feedback, "evaluation": row["evaluation"]}
+
+
+def get_pending_exercise_answer(
+    conn: Connection, learner_id: int, lesson_id: int, block_index: int, *, cipher: LearnerCipher | None = None,
+) -> tuple[int, str] | None:
+    """Son gönderim değerlendirme bekliyorsa kimliğini ve açılmış cevabını döndürür."""
+    lesson = _owned_lesson(conn, learner_id, lesson_id)
+    require_cipher(lesson["learner_kind"], learner_id, cipher, writing=False)
+    with conn.cursor(row_factory=dict_row) as cursor:
+        row = cursor.execute(
+            """
+            SELECT id, answer, evaluation_status FROM exercise_submissions
+            WHERE lesson_id = %s AND block_index = %s ORDER BY id DESC LIMIT 1
+            """, (lesson_id, block_index),
+        ).fetchone()
+    if row is None or row["evaluation_status"] != "pending":
+        return None
+    answer = row["answer"]
+    return row["id"], cipher.open_text(answer, "exercise_submissions.answer") if cipher else answer
+
+
+def set_exercise_evaluation(
+    conn: Connection, learner_id: int, lesson_id: int, block_index: int, status: Literal["pending", "failed"],
+    *, cipher: LearnerCipher | None = None,
+) -> bool:
+    """Kilitli ders işleminde son cevabı bekleyen ve başarısız durumları arasında geçirir."""
+    lesson = _owned_lesson(conn, learner_id, lesson_id, lock=True)
+    require_cipher(lesson["learner_kind"], learner_id, cipher, writing=True)
+    previous = {"pending": "failed", "failed": "pending"}[status]
+    return conn.execute(
+        """
+        UPDATE exercise_submissions SET evaluation_status = %s
+        WHERE id = (SELECT max(id) FROM exercise_submissions WHERE lesson_id = %s AND block_index = %s)
+          AND evaluation_status = %s
+        """, (status, lesson_id, block_index, previous),
+    ).rowcount == 1
+
+
 def _touch_submission_course(conn: Connection, learner_id: int, submission_id: int) -> None:
     """Cevabın kursunu aynı yazıda öğrenciye göre doğrular ve kilitler.
 
@@ -1230,7 +1319,10 @@ def _touch_submission_course(conn: Connection, learner_id: int, submission_id: i
         raise LookupError(f"Alıştırma cevabı bulunamadı: {submission_id}")
 
 
-def save_exercise_feedback(conn: Connection, learner_id: int, submission_id: int, verdict: str, feedback: str, *, cipher: LearnerCipher | None = None) -> None:
+def save_exercise_feedback(
+    conn: Connection, learner_id: int, submission_id: int, verdict: str, feedback: str, *,
+    misconception: str | None = None, cipher: LearnerCipher | None = None,
+) -> None:
     """Alıştırmanın değerlendirme sonucunu, geri bildirimini ve zamanını kaydeder.
 
     Sonuç var olan cevaba eklenir. Bu sayede değerlendirme tamamlanmadan da
@@ -1242,6 +1334,7 @@ def save_exercise_feedback(conn: Connection, learner_id: int, submission_id: int
         submission_id: Değerlendirilen cevabın kimliği.
         verdict: Değerlendiricinin sonucu.
         feedback: Öğrenciye yönelik geri bildirim.
+        misconception: Yalnız öğrenme olayına yazılan somut yanılgı.
         cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Raises:
@@ -1260,9 +1353,11 @@ def save_exercise_feedback(conn: Connection, learner_id: int, submission_id: int
         with conn.cursor(row_factory=dict_row) as cursor:
             row = cursor.execute(
                 """
-                UPDATE exercise_submissions SET verdict = %s, feedback = %s, evaluated_at = clock_timestamp()
+                UPDATE exercise_submissions
+                SET verdict = %s, feedback = %s, evaluated_at = clock_timestamp(), evaluation_status = 'done'
                 FROM lessons JOIN modules ON modules.id = lessons.module_id
                 WHERE exercise_submissions.id = %s AND lessons.id = exercise_submissions.lesson_id
+                  AND exercise_submissions.evaluation_status <> 'done'
                 RETURNING lesson_id, block_index, modules.course_id, lessons.content
                 """,
                 (verdict, _seal_text(feedback, cipher, "exercise_submissions.feedback"), submission_id),
@@ -1276,6 +1371,7 @@ def save_exercise_feedback(conn: Connection, learner_id: int, submission_id: int
         # Değerlendirme ve ona dayanan olay birlikte commit edilir.
         log_event(conn, learner_id, "exercise_feedback", {
             "block_index": row["block_index"], "verdict": verdict, "concepts": block.concepts, "submission_id": submission_id,
+            "misconception": misconception,
         }, course_id=row["course_id"], lesson_id=row["lesson_id"], cipher=cipher)
 
 
@@ -1527,9 +1623,21 @@ def delete_learner(conn: Connection, learner_id: int) -> list[str]:
                 raise ValueError("Sahip öğrenci silinemez.")
             raise LookupError("Öğrenci bulunamadı.")
         rows = cursor.execute("SELECT thread_id, design_attempt FROM courses WHERE learner_id = %s", (learner_id,)).fetchall()
+        # shortcut: Sohbet thread'leri öğrenci silinirken temizlenir. save_curriculum etkin ve tamamlanmış
+        # kursları reddettiği için yeniden tasarım onaylı dersleri silip sohbetleri sahipsiz bırakamaz.
+        chats = cursor.execute(
+            """
+            SELECT courses.thread_id, lessons.id AS lesson_id
+            FROM courses JOIN modules ON modules.course_id = courses.id
+            JOIN lessons ON lessons.module_id = modules.id
+            WHERE courses.learner_id = %s
+            """, (learner_id,),
+        ).fetchall()
         cursor.execute("DELETE FROM learners WHERE id = %s AND kind = 'visitor'", (learner_id,))
     return [row["thread_id"] for row in rows] + [
         design_thread_id(row["thread_id"], row["design_attempt"]) for row in rows if row["design_attempt"]
+    ] + [
+        chat_thread_id(row["thread_id"], row["lesson_id"]) for row in chats
     ]
 
 
