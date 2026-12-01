@@ -1,0 +1,206 @@
+"""Müfredat ve ders üretimi için Pydantic yapısal çıktı modellerini tanımlar.
+
+OpenRouter üzerinden Claude'a gönderilen JSON Schema sınırlı anahtar desteğine
+sahiptir. Sayı ve uzunluk kuralları Python validator'larında çalışır. Düz
+Union ve Literal alanları, oneOf ve discriminator üretimini önler. Türkçe
+alan açıklamaları, modelin her alanda ne yazacağını belirtir.
+"""
+
+from typing import Literal, Self, Union
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+class SourceRef(BaseModel):
+    """Bir iddiayı dayandığı doküman bölümüne bağlar."""
+
+    url: str = Field(description="İddiayı destekleyen doküman sayfasının URL'si.")
+    heading: str = Field(description="İddianın dayandığı bölümün tam başlık yolu.")
+
+
+class ExplanationBlock(BaseModel):
+    """Kaynaklara dayanan ders anlatımını taşır."""
+
+    type: Literal["explanation"] = Field(description="Anlatım bloğunun türü: explanation.")
+    markdown: str = Field(description="Türkçe anlatım metni. Teknik terimleri İngilizce yaz.")
+    sources: list[SourceRef] = Field(description="Anlatımdaki iddiaları destekleyen en az bir doküman bölümü.")
+
+
+class QuizOption(BaseModel):
+    """Bir quiz seçeneğini ve deneme sonrasında gösterilecek gerekçesini taşır."""
+
+    text: str = Field(description="Quiz seçeneğinin öğrenciye gösterilecek metni.")
+    explanation: str = Field(description="Bu seçeneğin neden doğru veya yanlış olduğu. Denemeden sonra gösterilir.")
+
+
+class QuizBlock(BaseModel):
+    """Tek doğru seçenekli, kaynaklı bir quiz sorusunu taşır."""
+
+    type: Literal["quiz"] = Field(description="Quiz bloğunun türü: quiz.")
+    question: str = Field(description="Öğrenciye sorulacak tek seçimli soru.")
+    options: list[QuizOption] = Field(description="İki ile beş arasında quiz seçeneği.")
+    correct_option: int = Field(description="Doğru seçeneğin sıfırdan başlayan indeksi.")
+    sources: list[SourceRef] = Field(description="Soruyu ve doğru cevabı destekleyen en az bir doküman bölümü.")
+
+    @model_validator(mode="after")
+    def validate_options(self) -> Self:
+        """Seçenek sayısını ve doğru seçeneğin indeksini doğrular.
+
+        İndeks seçenek sayısına bağlıdır. İki kural birlikte doğrulanınca
+        sonraki quiz işlemleri her zaman geçerli bir doğru seçeneğe erişir.
+
+        Returns:
+            Doğrulanmış quiz bloğu.
+
+        Raises:
+            ValueError: Seçenek sayısı veya doğru seçenek indeksi geçersizse.
+        """
+        # Önce seçenek sayısını, sonra o listenin geçerli indekslerini denetle.
+        if not 2 <= len(self.options) <= 5:
+            raise ValueError("Quiz iki ile beş seçenek içermeli.")
+        if not 0 <= self.correct_option < len(self.options):
+            raise ValueError("Doğru seçenek indeksi seçeneklerin aralığında olmalı.")
+        return self
+
+
+class CodeBlock(BaseModel):
+    """Öğrencinin çalıştırmadan sonucunu tahmin edeceği kodu taşır."""
+
+    type: Literal["code"] = Field(description="Kod bloğunun türü: code.")
+    language: str = Field(description="Örnek kodun programlama dili.")
+    code: str = Field(description="Öğrencinin okuyacağı örnek kod. Uygulama bu kodu çalıştırmaz.")
+    predict_prompt: str = Field(description="Kod çalıştırılmadan önce öğrenciye sorulacak tahmin sorusu.")
+    explanation: str = Field(description="Kodun yaptığı iş ve beklenen sonuç. Tahminden sonra gösterilir.")
+    sources: list[SourceRef] = Field(description="Kod ve açıklamayı destekleyen en az bir doküman bölümü.")
+
+
+class ExerciseBlock(BaseModel):
+    """Açık uçlu alıştırmayı ve değerlendiriciye özel ölçütleri taşır."""
+
+    type: Literal["exercise"] = Field(description="Alıştırma bloğunun türü: exercise.")
+    prompt: str = Field(description="Öğrencinin açık uçlu olarak cevaplayacağı alıştırma.")
+    rubric: str = Field(description="İyi bir cevabın içermesi gerekenler. Yalnız değerlendiriciye verilir.")
+    sources: list[SourceRef] = Field(description="Alıştırmayı ve değerlendirme ölçütlerini destekleyen en az bir doküman bölümü.")
+
+
+Block = Union[ExplanationBlock, QuizBlock, CodeBlock, ExerciseBlock]
+
+
+class LessonContent(BaseModel):
+    """Üretilen dersin başlığını, özetini ve sıralı bloklarını taşır."""
+
+    title: str = Field(description="Dersin başlığı.")
+    summary: str = Field(description="Dersin öğrenciye yönelik kısa özeti.")
+    blocks: list[Block] = Field(description="Anlatımla başlayan, her biri kaynaklı en az bir ders bloğu.")
+
+    @field_validator("blocks")
+    @classmethod
+    def validate_blocks(cls, blocks: list[Block]) -> list[Block]:
+        """Dersin anlatımla başladığını ve her bloğun kaynak içerdiğini doğrular.
+
+        Öğrenci sorulara geçmeden önce bağlamı görür ve her bloğun dayandığı
+        doküman bölümüne ulaşabilir.
+
+        Args:
+            blocks: Dersin gösterim sırasındaki blokları.
+
+        Returns:
+            Doğrulanmış blok listesi.
+
+        Raises:
+            ValueError: Bloklar boşsa, anlatımla başlamıyorsa veya kaynak eksikse.
+        """
+        # İlk bloğu ancak listenin boş olmadığını doğruladıktan sonra denetle.
+        if not blocks or not isinstance(blocks[0], ExplanationBlock):
+            raise ValueError("Ders en az bir blok içermeli ve anlatımla başlamalı.")
+
+        # Her blokta en az bir doküman bölümü bulunmalı.
+        if any(not block.sources for block in blocks):
+            raise ValueError("Her ders bloğu en az bir kaynak içermeli.")
+        return blocks
+
+
+class LessonPlan(BaseModel):
+    """Müfredattaki bir dersin başlığını ve öğrenme hedefini taşır."""
+
+    title: str = Field(description="Planlanan dersin başlığı.")
+    objective: str = Field(description="Ders sonunda öğrencinin yapabilmesi beklenen iş.")
+
+
+class ModulePlan(BaseModel):
+    """Modülün kapsamını, sayfalarını ve öğrenme sırasındaki derslerini taşır."""
+
+    title: str = Field(description="Modülün başlığı.")
+    summary: str = Field(description="Modülün kapsadığı konuların kısa özeti.")
+    page_urls: list[str] = Field(description="Onaydan sonra bu modül için çekilecek doküman sayfalarının URL'leri.")
+    lessons: list[LessonPlan] = Field(description="Öğrenme sırasına göre en az bir ders planı.")
+
+    @field_validator("lessons")
+    @classmethod
+    def require_lessons(cls, lessons: list[LessonPlan]) -> list[LessonPlan]:
+        """Ders planı bulunmayan modülü reddeder."""
+        if not lessons:
+            raise ValueError("Modül en az bir ders içermeli.")
+        return lessons
+
+
+class GlossaryEntry(BaseModel):
+    """Kurs boyunca kullanılan bir İngilizce teknik terimi açıklar."""
+
+    term: str = Field(description="İngilizce teknik terim.")
+    explanation: str = Field(description="Terimin Türkçe açıklaması.")
+    source_url: str | None = Field(description="Terimin dokümandaki URL'si. Bilinmiyorsa null yaz.")
+
+
+class Curriculum(BaseModel):
+    """Onaya sunulacak sıralı modülleri ve kurs sözlüğünü taşır."""
+
+    modules: list[ModulePlan] = Field(description="Öğrenme sırasına göre en az bir modül planı.")
+    glossary: list[GlossaryEntry] = Field(description="Kurs boyunca tutarlı kullanılacak teknik terimler.")
+
+    @field_validator("modules")
+    @classmethod
+    def require_modules(cls, modules: list[ModulePlan]) -> list[ModulePlan]:
+        """Modül planı bulunmayan müfredatı reddeder."""
+        if not modules:
+            raise ValueError("Müfredat en az bir modül içermeli.")
+        return modules
+
+    @field_validator("glossary")
+    @classmethod
+    def require_unique_terms(cls, glossary: list[GlossaryEntry]) -> list[GlossaryEntry]:
+        """Yinelenen sözlük terimlerini büyük küçük harf ayrımı yapmadan reddeder."""
+        seen = set()
+        for entry in glossary:
+            term = entry.term.casefold()
+            if term in seen:
+                raise ValueError(f"Sözlükte yinelenen terim: {entry.term}")
+            seen.add(term)
+        return glossary
+
+
+def public_view(content: LessonContent) -> dict:
+    """Dersin cevap alanları çıkarılmış öğrenci görünümünü döndürür.
+
+    Arayüz ve sohbet aynı görünümü kullanabildiğinde cevap anahtarı,
+    seçenek gerekçeleri, tahmin sonucu ve değerlendirme ölçütleri saklı kalır.
+
+    Args:
+        content: Cevapları da içeren doğrulanmış ders.
+
+    Returns:
+        Cevap vermeden önce öğrenciye gösterilebilecek ders sözlüğü.
+    """
+    # Ayrı bir sözlük üzerinde çalışarak değerlendirme için kullanılan modeli koru.
+    view = content.model_dump(mode="json")
+    # Cevap alanlarını ilgili bloklardan ve quiz seçeneklerinden çıkar.
+    for block in view["blocks"]:
+        if block["type"] == "quiz":
+            del block["correct_option"]
+            for option in block["options"]:
+                del option["explanation"]
+        elif block["type"] == "code":
+            del block["explanation"]
+        elif block["type"] == "exercise":
+            del block["rubric"]
+    return view

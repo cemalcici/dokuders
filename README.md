@@ -89,3 +89,21 @@ Komutları Compose projesinin kökünde çalıştırın. API konteyneri OpenRout
    ```
 
    Hybrid ölçümünde seçime göre `--variant prefix` veya `--parent` kullanın. Phoenix'e de kaydedilecek ölçümlere `--phoenix` ekleyin. Yerel sonuçlar `evals/results/`, karşılaştırma tablosu `evals/results/summary.md` altında yazılır.
+
+## Veri modeli (F06)
+
+- `courses` öğrencinin hedefini, kaynak ve embedding modelini, thread kimliğini, kapsam raporunu ve kurs durumunu saklar.
+- `modules` sıralı modülleri ve onaydan sonra çekilecek sayfaları saklar.
+- `lessons` sıralı ders planlarını, üretilen blokları ve uyarlama notunu saklar.
+- `glossary` kursun İngilizce teknik terimlerini ve Türkçe açıklamalarını saklar.
+- `progress` öğrencinin her dersteki ilerleme durumunu ve zamanlarını saklar.
+- `quiz_attempts` quiz seçeneklerini, sonuçları ve deneme sırasını saklar.
+- `exercise_submissions` açık uçlu cevapları ve değerlendirme sonuçlarını saklar.
+
+Öğrenci profili aynı PostgreSQL veritabanındaki LangGraph Store'da, `("courses", str(course_id))` namespace'i ve `"profile"` anahtarı altında tutulur.
+
+Compose PostgreSQL servisi çalışırken repository testlerini aşağıdaki komutla çalıştırın.
+
+```bash
+TEST_PG_DSN=postgresql://postgres:postgres@localhost:5432/dokuders uv run pytest tests/test_repo.py
+```

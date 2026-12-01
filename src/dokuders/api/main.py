@@ -14,6 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from dokuders.config import EMBEDDING_MODEL, get_pg_dsn
 from dokuders.db import apply_schema
+from dokuders.memory import setup_store
 from dokuders.rag.answer import answer
 from dokuders.rag.ingest import fetch_page_via_mcp, ingest_markdown
 from dokuders.rag.search import ensure_fts
@@ -25,8 +26,8 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     """Başlangıçta event loop'u bekletmeden veritabanı şemasını uygular.
 
-    F02 kaynak tablosunu API başlarken hazırlar. Bağlantı veya yapılandırma
-    hatasında uyarı kaydedip API'yi başlatır. Böylece F01 healthcheck'i
+    API başlarken veritabanı şemasını ve öğrenci profili Store'unu hazırlar.
+    Hazırlık hatasında uyarı kaydeder ve API'yi başlatır. Böylece healthcheck
     veritabanının durumunu bildirebilir.
 
     Args:
@@ -42,6 +43,12 @@ async def lifespan(app: FastAPI):
         # Hazırlık hatasında API'nin /health üzerinden durum bildirmesine izin ver.
         logger.warning("Could not apply database schema (%s)", type(error).__name__)
     else:
+        # Profil tabloları kurulamazsa diğer API işlemleri çalışmaya devam eder.
+        try:
+            await run_in_threadpool(setup_store)
+        except Exception as error:
+            logger.warning("Could not prepare learner profile store (%s)", type(error).__name__)
+
         # F05 index'i kurulamazsa vektör araması ve API çalışmaya devam eder.
         try:
             await run_in_threadpool(ensure_fts)
