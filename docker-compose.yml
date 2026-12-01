@@ -32,12 +32,13 @@ services:
   # FastAPI, sayfa yükleme ve dokümanlara dayalı soru yanıtlama isteklerini karşılar.
   api:
     <<: *app
-    command: ["uvicorn", "dokuders.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    command: ["uvicorn", "dokuders.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
     env_file:
       - path: .env
         # .env yoksa Compose servisi yine de başlatabilir.
         required: false
     environment:
+      DOKUDERS_LOCAL_OWNER: ${DOKUDERS_LOCAL_OWNER:-0}
       PG_DSN: ${PG_DSN:-postgresql://postgres:postgres@postgres:5432/dokuders}
       MCP_URL: ${MCP_URL:-http://mcp:8001/mcp}
       PHOENIX_URL: ${PHOENIX_URL:-http://phoenix:6006}

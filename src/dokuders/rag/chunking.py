@@ -12,7 +12,8 @@ _CHUNK_SIZE = 1500
 _CHUNK_OVERLAP = 200
 # Kapanış fence'i en az açılış kadar uzun olmalı. Kapanış yoksa kod dosya sonuna kadar sürer.
 _FENCED_CODE = re.compile(
-    r"^[ \t]*(`{3,})[^`\n]*(?:\n|\Z).*?(?:^[ \t]*\1`*[ \t]*\r?$|\Z)",
+    r"^[ \t]*(`{3,})[^`\n]*(?:\n|\Z).*?(?:^[ \t]*\1`*[ \t]*\r?$|\Z)"
+    r"|^[ \t]*(~{3,})[^\n]*(?:\n|\Z).*?(?:^[ \t]*\2~*[ \t]*\r?$|\Z)",
     re.MULTILINE | re.DOTALL,
 )
 

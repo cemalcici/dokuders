@@ -75,15 +75,21 @@ CREATE TABLE IF NOT EXISTS courses (
     title text NOT NULL,
     goal text NOT NULL,
     level text,
-    source_id int NOT NULL REFERENCES sources(id) ON DELETE RESTRICT,
+    source_id int REFERENCES sources(id) ON DELETE RESTRICT,
     status text NOT NULL DEFAULT 'grilling'
         CHECK (status IN ('grilling', 'awaiting_approval', 'active', 'completed')),
     thread_id text UNIQUE NOT NULL,
     embedding_model text NOT NULL,
     scope_report jsonb,
+    brief jsonb,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Kaynak grilling sırasında keşfedilebilir; brief daha eski kursta henüz bulunmayabilir.
+ALTER TABLE courses ALTER COLUMN source_id DROP NOT NULL;
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS brief jsonb;
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS grilling_runner text;
 
 -- "Verilerimi sil" öğrencinin tamamını siler; kurslar ve alt kayıtlar da silinir.
 DO $$

@@ -1,0 +1,6 @@
+{"id":"pyspark-unit-test","goal":"PySpark ile unit test öğrenmek istiyorum.","source_slug":"pyspark","background":null,"expect":{}}
+{"id":"dbt-incremental","goal":"Veri analistiyim. dbt incremental models ile günlük satış tablolarını güncellemeyi öğrenmek istiyorum.","source_slug":"dbt","background":null,"expect":{}}
+{"id":"airflow-dag-testing","goal":"Airflow DAG'lerini üretime almadan önce nasıl test edeceğimi öğrenmek istiyorum.","source_slug":"airflow","background":null,"expect":{}}
+{"id":"belirsiz-hedef","goal":"Veri mühendisliği öğrenmek istiyorum.","source_slug":null,"background":null,"expect":{}}
+{"id":"dbt-ozgecmis","goal":"dbt incremental modellerinde değişen kayıtları işlemek ve kurulumu test etmek istiyorum.","source_slug":"dbt","background":{"headline":"dbt kullandığını beyan eden veri analisti","roles":[{"title":"Veri analisti","years":2}],"claimed_skills":[{"name":"dbt","years":2,"level":"orta"}],"tools":["dbt"],"languages":["SQL"]},"expect":{"level_skipped":true}}
+{"id":"dbt-kapsam-disi","goal":"dbt Cloud fiyatlandırması ve dbt ile Kubernetes'te deployment öğrenmek istiyorum.","source_slug":"dbt","background":null,"expect":{"not_in_docs":true}}

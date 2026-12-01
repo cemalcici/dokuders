@@ -116,3 +116,28 @@ Compose PostgreSQL servisi çalışırken repository testlerini aşağıdaki kom
 ```bash
 TEST_PG_DSN=postgresql://postgres:postgres@localhost:5432/dokuders uv run pytest tests/test_repo.py
 ```
+
+## F07 · Kurs ajanı I
+
+Streamlit'teki **Yeni kurs** sayfasında hedefi, isteğe bağlı kaynağı ve OpenRouter modelini seç. Önerilen şıkkı, başka bir şıkkı veya kendi cevabını gönder. Son adımda kurs özeti ve doküman bağlantıları görünür. Sayfa yenilenince kurs kimliğiyle güncel adım API'den okunur. İstersen kursa başlamadan önce özgeçmişten mesleki beyan çıkarabilirsin.
+
+| Yöntem ve yol | İstek ve sonuç |
+| --- | --- |
+| `GET /sources`, `GET /llms` | Kayıtlı doküman kaynakları ve seçilebilir model adayları |
+| `POST /courses` | `{"goal":"…","source_slug":null}` ile kurs kimliği ve ilk adım |
+| `POST /courses/{course_id}/answer` | `{"answer":"…","number":1}` ile sonraki adım |
+| `GET /courses/{course_id}/grilling` | Bekleyen soru, kaydedilmiş cevapla devam adımı, tamamlanan brief veya yeniden başlatma seçeneği |
+| `POST /courses/{course_id}/resume` | Kaydedilmiş cevaptan sonra görüşmeye devam eder |
+| `POST /courses/{course_id}/restart` | Tamamlanmamış görüşmeyi aynı kurs için yeni bir thread'de başlatır |
+| `POST /learner/background` | JSON `{"text":"…"}` (20.000 karakter) veya multipart `file` (2 MB ve 20 sayfaya kadar PDF) ile mesleki beyan özeti |
+| `DELETE /learner` | Ziyaretçinin kurslarını, öğrenme olaylarını, profilini ve checkpoint'lerini siler |
+
+Sahip, `OWNER_KEY` ortam değişkenine karşılık gelen `X-Owner-Key` başlığını gönderir ve sunucunun `OPENROUTER_API_KEY` değerini kullanır. Yalnız kendi bilgisayarında geliştirme yaparken başlıksız sahip erişimi için `.env` dosyana `DOKUDERS_LOCAL_OWNER=1` ekle. Sunucuda bu ayarı etkinleştirme. `/ask` ve `/ingest` sunucu anahtarını kullanır ve sahip erişimi ister.
+
+Ziyaretçi `X-Dokuders-Session` ve kendi anahtarıyla `X-OpenRouter-Key` (BYOK) başlıklarını gönderir. Her iki öğrenci türü de `X-LLM-Model` ile `/llms` listesinden bir aday seçebilir. Ziyaretçi trace'leri kapalıdır. Özgeçmiş çıkarımı her iki öğrenci türü için de izlenmez ve yalnız yapısal özet saklanır. Tarayıcı çerezi ve ziyaretçi anahtar formu F14'te gelecek.
+
+```bash
+docker compose exec api python -m dokuders.evals.grilling --models all
+```
+
+Tekli veya virgülle ayrılmış model kimlikleri de verilebilir. Rapor ve transcript'ler `evals/results/grilling_*` dosyalarına yazılır. `--phoenix` sentetik örnekleri `dokuders-grilling-v1` dataset'ine ekler ve ölçümleri model başına deney olarak yükler.

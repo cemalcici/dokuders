@@ -15,10 +15,10 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from dokuders import db
-from dokuders.crypto import DecryptError, LearnerCipher, derive_keys, new_session_token
+from dokuders.crypto import DecryptError, LearnerCipher, derive_keys, is_sealed, new_session_token
 from dokuders.db import repo
 from dokuders.learners import BackgroundSummary
-from dokuders.lessons.schemas import Curriculum, LessonContent
+from dokuders.lessons.schemas import CourseBrief, Curriculum, LessonContent
 from dokuders.memory import (
     LearnerModel, ProfileUpdate, checkpointer_for, context_for_prompt, delete_learner_memory,
     get_learner_model, put_learner_model, refresh_learner_model,
@@ -884,7 +884,7 @@ def test_refresh_imports_background_claims_and_preserves_locks(committed_learner
 
 
 @pytest.mark.parametrize("operation", [
-    "create_course", "save_curriculum", "approve_course", "save_lesson_content",
+    "create_course", "save_course_brief", "save_curriculum", "approve_course", "save_lesson_content",
     "set_lesson_status", "record_quiz_attempt", "add_exercise_submission",
     "save_exercise_feedback", "record_grilling_answer", "record_chat_question",
     "record_background_import", "log_event", "set_progress",
@@ -899,6 +899,11 @@ def test_visitor_writes_require_cipher(conn, learner_id, course_id, lesson_id, c
             "title": "Başlık", "goal": "Hedef", "source_slug": "dbt",
             "thread_id": f"f06-required-{uuid4()}", "embedding_model": "test-model",
         }),
+        "save_course_brief": ((course_id, CourseBrief(
+            title="Test", goal="Birim testleri", source_slug="dbt", level="orta", level_basis="asked",
+            scope_include=[{"section": "Testler", "title": "Birim testleri", "url": "https://docs.example.org/tests"}],
+            scope_exclude=[], not_in_docs=[], answers=[],
+        )), {}),
         "save_curriculum": ((course_id, curriculum), {}),
         "approve_course": ((course_id,), {}),
         "save_lesson_content": ((lesson_id, content), {}),
@@ -1020,6 +1025,11 @@ def test_encrypted_visitor_flow_matches_plaintext_owner(committed_learner_events
         }],
         "glossary": [{"term": marker, "explanation": marker, "source_url": url}],
     })
+    brief = CourseBrief(
+        title=marker, goal=marker, level="orta", level_basis="asked", source_slug="dbt",
+        scope_include=[{"section": marker, "title": marker, "url": url}],
+        scope_exclude=[marker], not_in_docs=[marker], answers=[{"question": marker, "answer": marker}],
+    )
     sources = [{"url": url, "heading": marker}]
     content = LessonContent.model_validate({
         "title": marker, "summary": marker, "blocks": [
@@ -1048,6 +1058,12 @@ def test_encrypted_visitor_flow_matches_plaintext_owner(committed_learner_events
             )
             if kind == "owner":
                 owner_course = course_id
+            # Brief ayrı bir AAD konumunda saklanır ve tamamlanma aşaması yerinde kalır.
+            repo.save_course_brief(conn, learner_id, course_id, brief, cipher=cipher)
+            grilling = repo.get_course_grilling(conn, learner_id, course_id, cipher=cipher)
+            assert grilling["status"] == "grilling" and grilling["brief"] == brief.model_dump()
+            raw_brief = conn.execute("SELECT brief FROM courses WHERE id = %s", (course_id,)).fetchone()["brief"]
+            assert is_sealed(raw_brief) == (kind == "visitor")
             repo.save_curriculum(conn, learner_id, course_id, curriculum, cipher=cipher)
             repo.approve_course(conn, learner_id, course_id, cipher=cipher)
             tree = repo.get_course_tree(conn, learner_id, course_id, cipher=cipher)
@@ -1065,8 +1081,9 @@ def test_encrypted_visitor_flow_matches_plaintext_owner(committed_learner_events
 
             # Aynı işaret açık okumalarda ve yalnız sahibin ham içerik satırlarında görünür.
             assert (tree["title"], tree["goal"], tree["level"], tree["scope_report"]) == (
-                marker, marker, marker, {"report": marker},
+                marker, marker, "orta", {"report": marker},
             )
+            assert tree["brief"] == brief.model_dump()
             assert (module["title"], module["summary"], module["page_urls"], module["lessons"][0]["title"]) == (
                 marker, marker, [url], marker,
             )
@@ -1152,3 +1169,98 @@ def test_invalid_background_event_hides_content(committed_learner_events):
     assert str(error.value) == "ziyaretçi içeriği doğrulanamadı"
     assert marker not in str(error.value)
     assert error.value.__suppress_context__
+
+
+def test_f07_discovers_source_and_reuses_recorded_answer(committed_learner_events):
+    """Otomatik kaynak bağlamasını ve tekrarlanan cevabın tek olay olmasını sınar."""
+    conn, learner_id, _, _, cipher = committed_learner_events
+    thread_id = str(uuid4())
+    course_id = repo.create_course(
+        conn, learner_id, title="Yeni kurs", goal="Birim testi öğrenmek", source_slug=None,
+        thread_id=thread_id, embedding_model="test", cipher=cipher,
+    )
+
+    # Aynı soru numarası aynı cevabı yeniden yazmaz, farklı cevabı reddeder.
+    kwargs = {"cipher": cipher, "number": 1, "thread_id": thread_id}
+    first = repo.record_grilling_answer(conn, learner_id, course_id, "Seviye?", "Orta", **kwargs)
+    assert repo.record_grilling_answer(conn, learner_id, course_id, "Seviye?", "Orta", **kwargs) == first
+    with pytest.raises(ValueError, match="zaten kaydedildi"):
+        repo.record_grilling_answer(conn, learner_id, course_id, "Seviye?", "İleri", **kwargs)
+
+    # Başka bir bağlantı çalışmayı görür; bağlantı kapanınca işaret kendiliğinden geçersiz olur.
+    new_thread = str(uuid4())
+    with psycopg.connect(os.environ["TEST_PG_DSN"], autocommit=True, connect_timeout=2) as runner:
+        repo.set_grilling_runner(runner, learner_id, course_id, thread_id, running=True, restart_thread=new_thread)
+        assert repo.get_course_grilling(conn, learner_id, course_id, cipher=cipher)["running"]
+    restarted = repo.get_course_grilling(conn, learner_id, course_id, cipher=cipher)
+    assert restarted["thread_id"] == new_thread and not restarted["running"]
+    assert repo.grilling_answers(conn, learner_id, course_id, new_thread, cipher=cipher) == []
+    assert repo.grilling_answers(conn, learner_id, course_id, thread_id, cipher=cipher)[0]["id"] == first
+    assert repo.record_grilling_answer(
+        conn, learner_id, course_id, "Seviye?", "İleri", **(kwargs | {"thread_id": new_thread}),
+    ) != first
+
+    # Kaynaksız başlayan kurs, yalnız kayıtlı kaynak içeren brief ile bağlanır.
+    assert repo.get_course_tree(conn, learner_id, course_id, cipher=cipher)["source_id"] is None
+    brief = CourseBrief(
+        title="Birim testi", goal="Birim testi öğrenmek", source_slug="dbt", level="orta", level_basis="asked",
+        scope_include=[{"section": "Testler", "title": "Birim testleri", "url": "https://docs.example.org/tests"}],
+        scope_exclude=[], not_in_docs=[], answers=[{"question": "Seviye?", "answer": "İleri"}],
+    )
+    repo.save_course_brief(conn, learner_id, course_id, brief, cipher=cipher)
+    tree = repo.get_course_tree(conn, learner_id, course_id, cipher=cipher)
+    assert tree["source_id"] == conn.execute("SELECT id FROM sources WHERE slug = 'dbt'").fetchone()["id"]
+    assert tree["status"] == "grilling" and tree["brief"] == brief.model_dump()
+
+
+def test_background_endpoint_only_persists_sealed_summary(monkeypatch, committed_learner_events, caplog):
+    """Özgeçmiş yüklemesinde gerçek DB satırları ve Store'da ham metin bulunmadığını sınar."""
+    from fastapi.testclient import TestClient
+
+    from dokuders.api import background, courses, learner, main
+    from dokuders.config import ALLOWED_LLMS
+
+    conn, learner_id, _, store, cipher = committed_learner_events
+    ctx = learner.LearnerContext(learner_id, "visitor", cipher, ALLOWED_LLMS[0], "test-byo")
+    raw_marker = "HAM_OZGECMIS_ISARETI"
+    summary_marker = "BEYAN_OZET_ISARETI"
+    summary = BackgroundSummary(
+        headline=summary_marker, roles=[{"title": summary_marker, "years": 2}],
+        claimed_skills=[], tools=[], languages=[],
+    )
+
+    class FakeModel:
+        """Gerçek özet şemasıyla çağrılan çevrimdışı modeldir."""
+
+        def with_structured_output(self, schema, method):
+            """İsteğin sağlayıcıya yapılandırılmış çıktı istediğini doğrular."""
+            assert schema is BackgroundSummary and method == "json_schema"
+            return self
+
+        def invoke(self, messages):
+            """Ham işareti okuyup yalnız ayrı özet işaretini döndürür."""
+            assert raw_marker in messages[-1][1]
+            return summary
+
+    # HTTP ve bellek akışı gerçek, yalnız LLM ve bağlantı edinimi sahtedir.
+    monkeypatch.setitem(main.app.dependency_overrides, learner.get_learner_context, lambda: ctx)
+    monkeypatch.setattr(courses, "learner_connection", lambda ctx: nullcontext(conn))
+    monkeypatch.setattr(courses.memory, "get_store", lambda: store)
+    monkeypatch.setattr(background, "make_llm", lambda ctx: FakeModel())
+    response = TestClient(main.app).post("/learner/background", json={"text": raw_marker})
+    assert response.status_code == 200 and response.json() == summary.model_dump()
+    assert raw_marker not in response.text and raw_marker not in caplog.text
+
+    # Ham satırlar yalnız şifreli özet taşır; doğru anahtarla özet geri okunur.
+    rows = _learner_row_dump(conn, learner_id)
+    assert all(raw_marker not in row["data"] and summary_marker not in row["data"] for row in rows)
+    event = conn.execute(
+        "SELECT payload FROM learning_events WHERE learner_id = %s AND kind = 'background_imported'", (learner_id,),
+    ).fetchone()
+    assert is_sealed(event["payload"])
+    assert cipher.open_json(event["payload"], "learning_events.payload") == summary.model_dump()
+    item = store.get(("learner", str(learner_id)), "model")
+    assert is_sealed(item.value) and raw_marker not in repr(item.value)
+    model = get_learner_model(conn, store, learner_id, cipher=cipher)
+    assert any(summary_marker in value.text for value in model.observations)
+    assert raw_marker not in model.model_dump_json()

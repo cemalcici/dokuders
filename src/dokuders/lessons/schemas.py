@@ -7,6 +7,7 @@ alan açıklamaları, modelin her alanda ne yazacağını belirtir.
 """
 
 from typing import Annotated, Literal, Self, Union
+from urllib.parse import urlsplit
 
 from pydantic import AfterValidator, BaseModel, Field, ValidationInfo, field_validator, model_validator
 
@@ -235,3 +236,66 @@ def public_view(content: LessonContent) -> dict:
         elif block["type"] == "exercise":
             del block["rubric"]
     return view
+
+
+def _brief_text(value: str) -> str:
+    """Brief alanının boş kalmasını önler ve dış boşluğunu temizler."""
+    value = value.strip()
+    if not value:
+        raise ValueError("Brief alanı boş olamaz.")
+    return value
+
+
+BriefText = Annotated[str, AfterValidator(_brief_text)]
+
+
+class CourseScopeEntry(BaseModel):
+    """Dokümanın içindekiler listesinden alınan bir kapsam maddesini taşır."""
+
+    section: str = Field(description="TOC bölüm yolu. Kök sayfalar için boş olabilir.")
+    title: BriefText
+    url: BriefText
+
+    @field_validator("section")
+    @classmethod
+    def normalize_section(cls, value: str) -> str:
+        """TOC bölüm yolunu kırpar ve kök bölümün boş değerini korur."""
+        return value.strip()
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, value: str) -> str:
+        """Doküman bağlantısını mutlak HTTP veya HTTPS adresleriyle sınırlar."""
+        parsed = urlsplit(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
+            raise ValueError("Kapsam maddesi bir doküman URL'si içermeli.")
+        return value
+
+
+class GrillingAnswer(BaseModel):
+    """Grilling sırasında sorulan soruyu ve öğrencinin cevabını taşır."""
+
+    question: BriefText
+    answer: BriefText
+
+
+class CourseBrief(BaseModel):
+    """Grilling sonunda kaynaklı kapsamı ve seviyenin dayanağını taşır."""
+
+    title: BriefText = Field(description="Kısa Türkçe kurs başlığı.")
+    goal: BriefText = Field(description="Öğrencinin isteğinin bir veya iki Türkçe cümleyle ifadesi.")
+    level: Literal["başlangıç", "orta", "ileri"]
+    level_basis: Literal["asked", "background_claim", "learner_model"]
+    source_slug: BriefText = Field(description="Kayıtlı doküman kaynağının slug değeri.")
+    scope_include: list[CourseScopeEntry] = Field(description="get_toc ile gerçekten görülen en az bir bölüm, başlık ve URL.")
+    scope_exclude: list[BriefText] = Field(description="Öğrencinin kapsam dışında bıraktığı konular.")
+    not_in_docs: list[BriefText] = Field(description="Öğrencinin istediği ancak dokümanda bulunmayan konular.")
+    answers: list[GrillingAnswer] = Field(description="Grilling soruları ve öğrencinin verdiği cevaplar.")
+
+    @field_validator("scope_include")
+    @classmethod
+    def require_scope(cls, value: list[CourseScopeEntry]) -> list[CourseScopeEntry]:
+        """Sağlayıcı şemasına minItems eklemeden en az bir kapsam maddesi ister."""
+        if not value:
+            raise ValueError("Kurs kapsamına en az bir doküman maddesi ekle.")
+        return value

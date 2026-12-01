@@ -24,6 +24,10 @@ def test_health_returns_503_on_database_error(monkeypatch, caplog, error_type):
         raise error_type("Database error")
 
     # Bağlantının kendisini bozarak eksik yapılandırma yolundan geçilmesini önle.
+    def skip_tracing():
+        """Healthcheck testinde ağa iz gönderilmesini önler."""
+
+    monkeypatch.setattr("dokuders.api.main.setup_tracing", skip_tracing)
     monkeypatch.setenv("PG_DSN", "postgresql://postgres/dokuders")
     monkeypatch.setattr(psycopg, "connect", unavailable)
 

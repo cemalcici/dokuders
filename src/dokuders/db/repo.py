@@ -26,7 +26,7 @@ from pydantic import ValidationError
 
 from dokuders.crypto import LearnerCipher, derive_keys, require_cipher
 from dokuders.learners import BackgroundSummary
-from dokuders.lessons.schemas import Block, Curriculum, ExerciseBlock, LessonContent, QuizBlock, public_view
+from dokuders.lessons.schemas import Block, CourseBrief, Curriculum, ExerciseBlock, LessonContent, QuizBlock, public_view
 
 
 logger = logging.getLogger(__name__)
@@ -358,9 +358,78 @@ def _owned_lesson(conn: Connection, learner_id: int, lesson_id: int, *, lock: bo
     return row
 
 
-def record_grilling_answer(conn: Connection, learner_id: int, course_id: int, question: str, answer: str, *, cipher: LearnerCipher | None = None) -> int:
-    """Grilling sorusunu ve öğrencinin cevabını kursa bağlı bir olay olarak kaydeder."""
-    return log_event(conn, learner_id, "grilling_answer", {"question": question, "answer": answer}, course_id=course_id, cipher=cipher)
+def record_grilling_answer(
+    conn: Connection, learner_id: int, course_id: int, question: str, answer: str, *,
+    cipher: LearnerCipher | None = None, number: int | None = None, thread_id: str | None = None,
+) -> int:
+    """Grilling cevabını kaydeder ve numaralı bir sorunun yeniden gönderimini tanır.
+
+    Cevap checkpoint ilerlemeden yazılır. Sağlayıcı çağrısı kesilirse aynı
+    cevabın yinelenmesi öğrenci günlüğünde ikinci bir olay üretmemeli.
+
+    Args:
+        conn: Açık PostgreSQL bağlantısı.
+        learner_id: Kursun sahibi.
+        course_id: Grilling kursunun kimliği.
+        question: Gösterilen soru.
+        answer: Öğrencinin cevabı.
+        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
+        number: Yeniden gönderim için oturumdaki soru numarası.
+        thread_id: Yeniden başlatılan görüşmelerde soru numarasının ait olduğu thread.
+
+    Returns:
+        Yeni veya önceden kaydedilmiş cevabın olay kimliği.
+
+    Raises:
+        ValueError: Başka bir cevap zaten kaydedilmişse veya şifreleyici uygun değilse.
+        LookupError: Kurs veya öğrenci bulunamazsa.
+    """
+    payload = {"question": question, "answer": answer}
+    if number is None:
+        return log_event(conn, learner_id, "grilling_answer", payload, course_id=course_id, cipher=cipher)
+
+    # Olay kilidi içinde aynı kursun cevaplarını denetle.
+    payload["number"] = number
+    if thread_id is not None:
+        payload["thread_id"] = thread_id
+    with _event_transaction(conn, learner_id, cipher):
+        course = _owned_course(conn, learner_id, course_id, lock=True)
+        if thread_id is not None and (course["thread_id"] != thread_id or course["brief"] is not None):
+            raise ValueError("Kurs görüşmesi değişti.")
+        rows = grilling_answers(conn, learner_id, course_id, thread_id, cipher=cipher)
+        sanitized = _sanitize_event_payload(payload)
+        for row in rows:
+            stored = row["payload"]
+            if stored.get("number") == number:
+                if stored != sanitized:
+                    raise ValueError("Bu soru için bir cevap zaten kaydedildi.")
+                return row["id"]
+
+        # İlk cevap normal olay yolundan geçerek şifrelenir.
+        return log_event(conn, learner_id, "grilling_answer", payload, course_id=course_id, cipher=cipher)
+
+
+def grilling_answers(
+    conn: Connection, learner_id: int, course_id: int, thread_id: str | None, *,
+    cipher: LearnerCipher | None = None,
+) -> list[dict]:
+    """Yalnız istenen görüşme thread'ine ait soru olaylarını açar."""
+    course = _owned_course(conn, learner_id, course_id)
+    require_cipher(course["learner_kind"], learner_id, cipher, writing=False)
+    with conn.cursor(row_factory=dict_row) as cursor:
+        rows = cursor.execute(
+            """
+            SELECT id, payload FROM learning_events
+            WHERE learner_id = %s AND course_id = %s AND kind = 'grilling_answer'
+            """,
+            (learner_id, course_id),
+        ).fetchall()
+    matches = []
+    for row in rows:
+        payload = cipher.open_json(row["payload"], "learning_events.payload") if cipher else row["payload"]
+        if isinstance(payload, dict) and payload.get("thread_id") == thread_id:
+            matches.append({"id": row["id"], "payload": payload})
+    return matches
 
 
 def record_chat_question(conn: Connection, learner_id: int, lesson_id: int, question: str, *, cipher: LearnerCipher | None = None) -> int:
@@ -394,7 +463,7 @@ def create_course(
     *,
     title: str,
     goal: str,
-    source_slug: str,
+    source_slug: str | None,
     thread_id: str,
     embedding_model: str,
     llm_model: str | None = None,
@@ -412,7 +481,7 @@ def create_course(
         learner_id: Verinin ait olduğu öğrencinin kimliği.
         title: Kursun başlığı.
         goal: Öğrencinin kendi sözleriyle hedefi.
-        source_slug: Kayıtlı doküman kaynağının slug değeri.
+        source_slug: Kayıtlı kaynağın slug değeri veya grilling sırasında seçilecekse None.
         thread_id: Kurs ajanının LangGraph thread kimliği. Ziyaretçiler için
             rastgele olmalı. F07 bu alana uuid4 ile üretilen kimliği verir.
         embedding_model: Kursun arayacağı koleksiyonun embedding modeli.
@@ -432,12 +501,15 @@ def create_course(
         # İçerik alanlarını SQL'e vermeden önce şifrele.
         if cipher and scope_report is not None:
             scope_report = cipher.seal_json(scope_report, "courses.scope_report")
-        # Kaynağı aynı sorguda çözerek yalnız var olan kaynağa kurs bağla.
+        # Kaynak seçildiyse katalogdan çöz, seçilmediyse NULL olarak bırak.
         with conn.cursor(row_factory=dict_row) as cursor:
             row = cursor.execute(
                 """
                 INSERT INTO courses (learner_id, title, goal, source_id, thread_id, embedding_model, llm_model, level, scope_report, updated_at)
-                SELECT %s, %s, %s, id, %s, %s, %s, %s, %s, clock_timestamp() FROM sources WHERE slug = %s
+                SELECT %s, %s, %s, sources.id, %s, %s, %s, %s, %s, clock_timestamp()
+                FROM (VALUES (%s::text)) AS selected(slug)
+                LEFT JOIN sources ON sources.slug = selected.slug
+                WHERE selected.slug IS NULL OR sources.id IS NOT NULL
                 RETURNING id
                 """,
                 (
@@ -453,6 +525,133 @@ def create_course(
         # Kurs isteğini kurs kaydıyla birlikte sakla.
         log_event(conn, learner_id, "course_requested", {"goal": goal, "level": level, "source_slug": source_slug}, course_id=row["id"], cipher=cipher)
     return row["id"]
+
+
+def discard_failed_course_start(
+    conn: Connection, learner_id: int, course_id: int, *, cipher: LearnerCipher | None = None,
+) -> None:
+    """İlk adımı dönmeden hata veren kursu ve açılış olayını birlikte kaldırır.
+
+    İstemci bu kursun kimliğini öğrenmedi. Başlangıcı tekrar denediğinde
+    başarısız açılıştan kalan kurs ve öğrenme olayıyla karşılaşmamalı.
+
+    Args:
+        conn: Açık PostgreSQL bağlantısı.
+        learner_id: Başarısız isteğin öğrencisi.
+        course_id: İlk adımı gösterilemeyen kurs.
+        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
+
+    Raises:
+        ValueError: Kurs tamamlanmışsa veya şifreleyici öğrenciye uygun değilse.
+        LookupError: Kurs öğrenciye ait değilse veya bulunamazsa.
+    """
+    with _event_transaction(conn, learner_id, cipher):
+        # Tamamlanan veya F08'e geçmiş kurs silme yoluna giremez.
+        course = _owned_course(conn, learner_id, course_id, lock=True)
+        if course["status"] != "grilling" or course["brief"] is not None:
+            raise ValueError("Bu kursun başlangıç kaydı kaldırılamaz.")
+
+        # Olay genel günlüğe açık bir referans olarak kalmamalı.
+        conn.execute(
+            "DELETE FROM learning_events WHERE learner_id = %s AND course_id = %s", (learner_id, course_id),
+        )
+        conn.execute("DELETE FROM courses WHERE learner_id = %s AND id = %s", (learner_id, course_id))
+
+
+def save_course_brief(
+    conn: Connection, learner_id: int, course_id: int, brief: CourseBrief, *,
+    cipher: LearnerCipher | None = None,
+) -> None:
+    """Doğrulanmış brief'i ve kursun üst bilgilerini birlikte kaydeder.
+
+    Kurs satırı kilitliyken sahiplik ve şifreleme denetimi, ziyaretçi
+    içeriğinin anahtarsız yazılmasını önler. F08'e kadar durum grilling kalır.
+
+    Args:
+        conn: Açık PostgreSQL bağlantısı.
+        learner_id: Kursun sahibi.
+        course_id: Güncellenecek kursun kimliği.
+        brief: Görüşme sonunda oluşturulan kurs özeti.
+        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
+
+    Raises:
+        ValueError: Şifreleyici, kaynak veya kurs durumu uygun değilse.
+        LookupError: Kurs öğrenciye ait değilse veya bulunamazsa.
+    """
+    # Satır kilidini ve güncellemeyi aynı transaction'da tut.
+    with conn.transaction():
+        course = _owned_course(conn, learner_id, course_id, lock=True)
+        require_cipher(course["learner_kind"], learner_id, cipher, writing=True)
+        if course["status"] != "grilling":
+            raise ValueError("Kurs artık grilling aşamasında değil.")
+
+        # Türetilmiş başlık ve seviye de brief ile aynı gizlilik kuralına tabi.
+        data = brief.model_dump(mode="json")
+        if cipher:
+            data = cipher.seal_json(data, "courses.brief")
+        result = conn.execute(
+            """
+            UPDATE courses SET title = %s, level = %s, brief = %s,
+                source_id = sources.id, updated_at = clock_timestamp()
+            FROM sources WHERE courses.id = %s AND courses.learner_id = %s AND sources.slug = %s
+                AND (courses.source_id IS NULL OR courses.source_id = sources.id)
+            """,
+            (
+                _seal_text(brief.title, cipher, "courses.title"),
+                _seal_text(brief.level, cipher, "courses.level"), Jsonb(data),
+                course_id, learner_id, brief.source_slug,
+            ),
+        )
+        if not result.rowcount:
+            raise ValueError("Brief için geçerli bir kurs kaynağı bulunamadı.")
+
+
+def get_course_grilling(
+    conn: Connection, learner_id: int, course_id: int, *, cipher: LearnerCipher | None = None,
+) -> dict:
+    """Kursa ait checkpoint bilgilerini ve varsa açılmış brief'i döndürür."""
+    course = _owned_course(conn, learner_id, course_id)
+    require_cipher(course["learner_kind"], learner_id, cipher, writing=False)
+    with conn.cursor(row_factory=dict_row) as cursor:
+        source = cursor.execute("SELECT slug FROM sources WHERE id = %s", (course["source_id"],)).fetchone()
+    running = conn.execute(
+        """
+        SELECT 1 FROM pg_stat_activity
+        WHERE pid::text || '/' || extract(epoch FROM backend_start)::text = %s
+        """,
+        (course["grilling_runner"],),
+    ).fetchone()
+    return {key: course[key] for key in ("thread_id", "llm_model", "status")} | {
+        "brief": _read_course_brief(course, cipher),
+        "goal": cipher.open_text(course["goal"], "courses.goal") if cipher else course["goal"],
+        "source_slug": source["slug"] if source else None,
+        "running": running is not None,
+    }
+
+
+def set_grilling_runner(
+    conn: Connection, learner_id: int, course_id: int, thread_id: str, *,
+    running: bool, restart_thread: str | None = None,
+) -> None:
+    """Kısa istek kilidi altında çalışan bağlantıyı işaretler veya işaretini kaldırır."""
+    # Bağlantı kopunca işaret geçersizleşir; başlangıç saati yeniden kullanılan PID'yi ayırır.
+    conn.execute(
+        """
+        UPDATE courses SET thread_id = COALESCE(%s, thread_id),
+            grilling_runner = CASE WHEN %s THEN (
+                SELECT pid::text || '/' || extract(epoch FROM backend_start)::text
+                FROM pg_stat_activity WHERE pid = pg_backend_pid()
+            ) ELSE NULL END
+        WHERE id = %s AND learner_id = %s AND thread_id = %s
+        """,
+        (restart_thread, running, course_id, learner_id, thread_id),
+    )
+
+
+def _read_course_brief(course: dict, cipher: LearnerCipher | None) -> dict | None:
+    """Kaydedilmiş brief'i ziyaretçi için doğru sütun bağlamıyla açar."""
+    brief = course["brief"]
+    return cipher.open_json(brief, "courses.brief") if cipher and brief is not None else brief
 
 
 def save_curriculum(conn: Connection, learner_id: int, course_id: int, curriculum: Curriculum, *, cipher: LearnerCipher | None = None) -> None:
@@ -1052,6 +1251,7 @@ def get_course_tree(conn: Connection, learner_id: int, course_id: int, *, cipher
                 if entry[field] is not None:
                     entry[field] = cipher.open_text(entry[field], f"glossary.{field}")
         glossary.sort(key=lambda entry: entry["term"].lower())
+    course["brief"] = _read_course_brief(course, cipher)
     return {**course, "modules": modules, "glossary": glossary}
 
 

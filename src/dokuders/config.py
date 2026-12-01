@@ -30,6 +30,31 @@ EMBEDDING_PREFIXES = {
     "openai/text-embedding-3-small": ("", ""),
 }
 LLM_MODEL = os.getenv("LLM_MODEL", "anthropic/claude-haiku-5.5")
+# F07 grilling ölçümünde (evals/results/grilling_summary.md) adaylar.
+LLM_CANDIDATES = [
+    "anthropic/claude-sonnet-5.5",
+    "anthropic/claude-haiku-5.5",
+    "openai/gpt-5.6-luna",
+    "google/gemini-3.5-flash-lite",
+    "deepseek/deepseek-v4.1-flash",
+]
+# Ölçümde bütün kalite kontrollerini geçenler, hıza göre sıralı. Haiku seviye dayanağını
+# (özgeçmiş yokken "beyan") yanlış yazdı, Gemini kapsam sorusunu atladı; ikisi seçilemez.
+ALLOWED_LLMS = [
+    "anthropic/claude-sonnet-5.5",
+    "openai/gpt-5.6-luna",
+    "deepseek/deepseek-v4.1-flash",
+]
+# Sahibin kurs ajanı modeli: ölçümde en hızlı kusursuz model.
+COURSE_LLM_MODEL = os.getenv("COURSE_LLM_MODEL", ALLOWED_LLMS[0])
+# OpenRouter fiyatları, 2026-12-01
+LLM_PRICES = {
+    "anthropic/claude-sonnet-5.5": (2.00, 10.00),
+    "anthropic/claude-haiku-5.5": (0.10, 0.50),
+    "openai/gpt-5.6-luna": (0.20, 1.20),
+    "google/gemini-3.5-flash-lite": (0.30, 2.50),
+    "deepseek/deepseek-v4.1-flash": (0.05, 0.57),
+}
 # Varsayılan adres Compose servis adını kullanır, yerel çalışma adresi ortamdan verilebilir.
 MCP_URL = os.getenv("MCP_URL", "http://mcp:8001/mcp")
 PHOENIX_URL = os.getenv("PHOENIX_URL", "http://phoenix:6006")

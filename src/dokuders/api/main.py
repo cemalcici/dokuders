@@ -5,16 +5,20 @@ Sayfayı MCP üzerinden çeker ve yükleme ile yanıtlama işini RAG katmanına 
 
 import logging
 from contextlib import asynccontextmanager
+from typing import Annotated
 
 import psycopg
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from dokuders.api.courses import model_errors, router
+from dokuders.api.learner import LearnerContext, owner_only
 from dokuders.config import EMBEDDING_MODEL, get_pg_dsn
 from dokuders.db import apply_schema
 from dokuders.memory import setup_store
+from dokuders.observability import setup_tracing, traced_for
 from dokuders.rag.answer import answer
 from dokuders.rag.ingest import fetch_page_via_mcp, ingest_markdown
 from dokuders.rag.search import ensure_fts
@@ -36,6 +40,7 @@ async def lifespan(app: FastAPI):
     Yields:
         Şema denemesi tamamlandığında uygulamanın çalışacağı bağlam.
     """
+    await run_in_threadpool(setup_tracing)
     # Senkron PostgreSQL işlemi event loop'u bekletmesin.
     try:
         await run_in_threadpool(apply_schema, get_pg_dsn())
@@ -58,6 +63,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+app.include_router(router)
+Owner = Annotated[LearnerContext, Depends(owner_only)]
 
 
 class IngestRequest(BaseModel):
@@ -75,7 +82,7 @@ class AskRequest(BaseModel):
 
 
 @app.post("/ingest")
-async def ingest_page(request: IngestRequest):
+async def ingest_page(request: IngestRequest, ctx: Owner):
     """Sayfayı MCP üzerinden çekip aramada kullanılmak üzere RAG dizinine ekler.
 
     F03, sayfa erişimini MCP'ye bırakır ve senkron embedding ile veritabanı
@@ -83,6 +90,7 @@ async def ingest_page(request: IngestRequest):
 
     Args:
         request: Sayfa URL'si ve kaynak adını içeren yükleme isteği.
+        ctx: Sahip istek bağlamı.
 
     Returns:
         Sayfa URL'si, kaydedilen chunk sayısı ve embedding modeli.
@@ -101,14 +109,16 @@ async def ingest_page(request: IngestRequest):
         raise HTTPException(status_code=502, detail=str(cause) or type(cause).__name__) from error
 
     # Embedding ve PostgreSQL işlemleri tamamlanınca yüklenen chunk sayısını bildir.
-    chunks = await run_in_threadpool(ingest_markdown, text, request.url, request.source)
+    with traced_for(ctx), model_errors():
+        chunks = await run_in_threadpool(ingest_markdown, text, request.url, request.source)
     return {"url": request.url, "chunks": chunks, "embedding_model": EMBEDDING_MODEL}
 
 
 @app.post("/ask")
-def ask(request: AskRequest):
+def ask(request: AskRequest, ctx: Owner):
     """Yüklenen dokümanlara dayanan yanıtı kaynaklarıyla birlikte döndürür."""
-    return answer(request.question, request.k)
+    with traced_for(ctx), model_errors():
+        return answer(request.question, request.k)
 
 
 @app.get("/health")

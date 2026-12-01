@@ -1,0 +1,1446 @@
+{
+  "model": "openai/gpt-5.6-luna",
+  "runs": [
+    {
+      "id": "pyspark-unit-test",
+      "goal": "PySpark ile unit test öğrenmek istiyorum.",
+      "source_slug": "pyspark",
+      "transcript": [
+        {
+          "type": "question",
+          "question": "PySpark'ta ne kadar kod yazdın?",
+          "options": [
+            "Hiç yazmadım",
+            "DataFrame dönüşümleri yazıyorum, test yazmadım",
+            "Testli pipeline'lar yazıyorum"
+          ],
+          "suggested": 1,
+          "why": "Unit test kapsamını PySpark deneyimine göre uygun seviyede belirlemek istiyorum.",
+          "stage": "intent",
+          "number": 1,
+          "answer": "DataFrame dönüşümleri yazıyorum, test yazmadım"
+        },
+        {
+          "type": "toc",
+          "urls": [],
+          "titles": [
+            "PySpark master"
+          ]
+        },
+        {
+          "type": "toc",
+          "urls": [
+            "https://spark.apache.org/docs/latest/api/python/getting_started/index.html",
+            "https://spark.apache.org/docs/latest/api/python/getting_started/install.html",
+            "https://spark.apache.org/docs/latest/api/python/getting_started/quickstart_connect.html",
+            "https://spark.apache.org/docs/latest/api/python/getting_started/quickstart_df.html",
+            "https://spark.apache.org/docs/latest/api/python/getting_started/quickstart_ps.html",
+            "https://spark.apache.org/docs/latest/api/python/getting_started/testing_pyspark.html"
+          ],
+          "titles": [
+            "Getting Started",
+            "Installation",
+            "Quickstart: Spark Connect",
+            "Quickstart: DataFrame",
+            "Quickstart: Pandas API on Spark",
+            "Testing PySpark"
+          ]
+        },
+        {
+          "type": "outline",
+          "url": "https://spark.apache.org/docs/latest/api/python/getting_started/testing_pyspark.html",
+          "headings": [
+            "Testing PySpark",
+            "Build a PySpark Application",
+            "Testing your PySpark Application",
+            "Option 1: Using Only PySpark Built-in Test Utility Functions",
+            "Option 2: Using Unit Test",
+            "Option 3: Using Pytest",
+            "Putting It All Together!"
+          ]
+        },
+        {
+          "type": "question",
+          "question": "PySpark unit test çalışmasında hangi test yaklaşımına odaklanalım?",
+          "options": [
+            "Yalnız PySpark built-in test utility functions",
+            "unittest",
+            "pytest",
+            "unittest ve pytest karşılaştırması"
+          ],
+          "suggested": 1,
+          "why": "Testing PySpark sayfası bu üç yaklaşımı ayrı seçenekler olarak sunuyor; kurs kapsamını seçtiğin yönteme göre daraltabiliriz.",
+          "stage": "scope",
+          "number": 2,
+          "answer": "unittest"
+        },
+        {
+          "type": "finish"
+        }
+      ],
+      "brief": {
+        "title": "PySpark’ta unittest ile Unit Test",
+        "goal": "DataFrame dönüşümleri yazabilen bir öğrenci için PySpark uygulamalarını unittest yaklaşımıyla test etmeye odaklanır. Kapsam, Testing PySpark sayfasındaki “Option 2: Using Unit Test” başlığı doğrultusunda belirlenecektir.",
+        "level": "orta",
+        "level_basis": "asked",
+        "source_slug": "pyspark",
+        "scope_include": [
+          {
+            "section": "getting_started",
+            "title": "Testing PySpark",
+            "url": "https://spark.apache.org/docs/latest/api/python/getting_started/testing_pyspark.html"
+          }
+        ],
+        "scope_exclude": [
+          "PySpark built-in test utility functions",
+          "pytest",
+          "unittest ve pytest karşılaştırması"
+        ],
+        "not_in_docs": [],
+        "answers": [
+          {
+            "question": "PySpark'ta ne kadar kod yazdın?",
+            "answer": "DataFrame dönüşümleri yazıyorum, test yazmadım"
+          },
+          {
+            "question": "PySpark unit test çalışmasında hangi test yaklaşımına odaklanalım?",
+            "answer": "unittest"
+          }
+        ]
+      },
+      "error": null,
+      "metrics": {
+        "completed": true,
+        "questions": 2,
+        "within_limit": true,
+        "valid_questions": true,
+        "toc_used": true,
+        "scope_grounded": true,
+        "not_in_docs_flagged": null,
+        "level_skipped": null,
+        "level_basis_valid": true,
+        "not_in_docs_precise": true,
+        "scope_asked": true,
+        "seconds": 20.556848920008633,
+        "input_tokens": 35310,
+        "output_tokens": 775,
+        "cost_usd": 0.007992
+      }
+    },
+    {
+      "id": "dbt-incremental",
+      "goal": "Veri analistiyim. dbt incremental models ile günlük satış tablolarını güncellemeyi öğrenmek istiyorum.",
+      "source_slug": "dbt",
+      "transcript": [
+        {
+          "type": "toc",
+          "urls": [],
+          "titles": [
+            "dbt Developer Hub"
+          ]
+        },
+        {
+          "type": "question",
+          "question": "dbt ile hangi deneyim düzeyindesin?",
+          "options": [
+            "dbt kullanmadım; SQL biliyorum ama model yazmadım",
+            "dbt model ve temel yapılandırmalar yazıyorum; incremental model kullanmadım",
+            "dbt ile incremental model'ler ve production veri pipeline'ları geliştiriyorum"
+          ],
+          "suggested": 1,
+          "why": "Kursun başlangıç noktasını ve incremental model ayrıntısının seviyesini doğru belirlemek için dbt deneyimini netleştiriyorum.",
+          "stage": "intent",
+          "number": 1,
+          "answer": "dbt model ve temel yapılandırmalar yazıyorum; incremental model kullanmadım"
+        },
+        {
+          "type": "toc",
+          "urls": [],
+          "titles": []
+        },
+        {
+          "type": "toc",
+          "urls": [
+            "https://docs.getdbt.com/docs/build/incremental-models-overview.md",
+            "https://docs.getdbt.com/docs/build/incremental-strategy.md",
+            "https://docs.getdbt.com/docs/build/incremental-microbatch.md",
+            "https://docs.getdbt.com/docs/build/incremental-models.md",
+            "https://docs.getdbt.com/docs/build/parallel-batch-execution.md"
+          ],
+          "titles": [
+            "About incremental models",
+            "About incremental strategy",
+            "About microbatch incremental models",
+            "Configure incremental models",
+            "Parallel microbatch execution"
+          ]
+        },
+        {
+          "type": "toc",
+          "urls": [
+            "https://docs.getdbt.com/reference/resource-configs/batch-size.md",
+            "https://docs.getdbt.com/reference/resource-configs/begin.md",
+            "https://docs.getdbt.com/reference/resource-configs/duckdb-configs.md",
+            "https://docs.getdbt.com/reference/resource-configs/event-time.md",
+            "https://docs.getdbt.com/reference/resource-configs/lookback.md",
+            "https://docs.getdbt.com/reference/resource-configs/fabric-configs.md",
+            "https://docs.getdbt.com/reference/resource-configs/pre-clone.md",
+            "https://docs.getdbt.com/reference/resource-configs/redis-configs.md",
+            "https://docs.getdbt.com/reference/resource-configs/singlestore-configs.md",
+            "https://docs.getdbt.com/reference/resource-configs/vertica-configs.md"
+          ],
+          "titles": [
+            "batch_size",
+            "begin",
+            "DuckDB configurations",
+            "event_time",
+            "lookback",
+            "Microsoft Fabric Data Warehouse configurations",
+            "pre_clone",
+            "Redis configurations",
+            "SingleStore configurations",
+            "Vertica configurations"
+          ]
+        },
+        {
+          "type": "outline",
+          "url": "https://docs.getdbt.com/docs/build/incremental-microbatch.md",
+          "headings": [
+            "About microbatch incremental models",
+            "What is \"microbatch\" in dbt?",
+            "How microbatch works",
+            "Adapter-specific behavior",
+            "Example",
+            "Model definition",
+            "Compiled (Oct 1, 2024)",
+            "Compiled (Oct 2, 2024)",
+            "Relevant configs",
+            "Required configs for specific adapters",
+            "Full refresh",
+            "Usage",
+            "Backfills",
+            "Retry",
+            "Timezones",
+            "How microbatch compares to other incremental strategies"
+          ]
+        },
+        {
+          "type": "outline",
+          "url": "https://docs.getdbt.com/docs/build/incremental-models.md",
+          "headings": [
+            "Configure incremental models",
+            "Configure incremental materializations",
+            "Understand the is\\_incremental() macro",
+            "Filtering rows on an incremental run",
+            "About incremental\\_predicates",
+            "Defining a unique key",
+            "How do I rebuild an incremental model?",
+            "What if the columns of my incremental model change?",
+            "Default behavior"
+          ]
+        },
+        {
+          "type": "outline",
+          "url": "https://docs.getdbt.com/docs/build/incremental-strategy.md",
+          "headings": [
+            "About incremental strategy",
+            "Supported incremental strategies by adapter",
+            "Configuring incremental strategy",
+            "Strategy-specific configs",
+            "About incremental\\_predicates",
+            "Built-in strategies",
+            "Custom strategies",
+            "Custom strategies from a package"
+          ]
+        },
+        {
+          "type": "outline",
+          "url": "https://docs.getdbt.com/docs/build/incremental-models-overview.md",
+          "headings": [
+            "About incremental models",
+            "Understand incremental models",
+            "When to use an incremental model",
+            "How incremental models work in dbt",
+            "Related docs"
+          ]
+        },
+        {
+          "type": "question",
+          "question": "Günlük satış tablolarını güncelleme çalışmasında hangi yaklaşımı merkeze alalım?",
+          "options": [
+            "Standart incremental model: `is_incremental()`, satır filtreleme ve `unique_key`",
+            "Incremental strategy seçenekleri: built-in strategies, `incremental_predicates` ve adapter desteği",
+            "Microbatch incremental models: günlük batch'ler, backfills ve retry",
+            "Standart incremental model + microbatch karşılaştırması"
+          ],
+          "suggested": 0,
+          "why": "Günlük güncelleme hedefini dokümanda görülen incremental model yaklaşımlarından biriyle somutlaştırmak istiyorum.",
+          "stage": "scope",
+          "number": 2,
+          "answer": "Standart incremental model: `is_incremental()`, satır filtreleme ve `unique_key`"
+        },
+        {
+          "type": "question",
+          "question": "Standart incremental model kapsamına yeniden oluşturma ve şema değişikliklerini de ekleyelim mi?",
+          "options": [
+            "Yalnız günlük incremental güncelleme akışı",
+            "Günlük akış + incremental modeli yeniden oluşturma",
+            "Günlük akış + yeniden oluşturma + incremental model sütun değişiklikleri"
+          ],
+          "suggested": 2,
+          "why": "Dokümanda incremental modelin rebuild edilmesi ve sütun değişiklikleri ayrı başlıklar olarak yer alıyor; bunlar bakım kapsamını belirler.",
+          "stage": "scope",
+          "number": 3,
+          "answer": "Günlük akış + yeniden oluşturma + incremental model sütun değişiklikleri"
+        },
+        {
+          "type": "finish"
+        }
+      ],
+      "brief": {
+        "title": "dbt Incremental Modellerle Günlük Satış Güncelleme",
+        "goal": "Veri analisti olarak günlük satış tablolarını standart incremental model yaklaşımıyla güncellemeyi öğrenmek; özellikle `is_incremental()` macro'su, incremental çalışmada satır filtreleme ve `unique_key` tanımlama üzerinde odaklanmak. Ayrıca incremental modeli yeniden oluşturma ve model sütunları değiştiğinde uygulanacak yaklaşımı kapsamak.",
+        "level": "orta",
+        "level_basis": "asked",
+        "source_slug": "dbt",
+        "scope_include": [
+          {
+            "section": "Docs",
+            "title": "About incremental models",
+            "url": "https://docs.getdbt.com/docs/build/incremental-models-overview.md"
+          },
+          {
+            "section": "Docs",
+            "title": "Configure incremental models",
+            "url": "https://docs.getdbt.com/docs/build/incremental-models.md"
+          }
+        ],
+        "scope_exclude": [
+          "Incremental strategy seçeneklerinin ayrıntılı karşılaştırması ve custom strategies",
+          "Microbatch incremental models, backfills ve retry"
+        ],
+        "not_in_docs": [],
+        "answers": [
+          {
+            "question": "dbt ile hangi deneyim düzeyindesin?",
+            "answer": "dbt model ve temel yapılandırmalar yazıyorum; incremental model kullanmadım"
+          },
+          {
+            "question": "Günlük satış tablolarını güncelleme çalışmasında hangi yaklaşımı merkeze alalım?",
+            "answer": "Standart incremental model: `is_incremental()`, satır filtreleme ve `unique_key`"
+          },
+          {
+            "question": "Standart incremental model kapsamına yeniden oluşturma ve şema değişikliklerini de ekleyelim mi?",
+            "answer": "Günlük akış + yeniden oluşturma + incremental model sütun değişiklikleri"
+          }
+        ]
+      },
+      "error": null,
+      "metrics": {
+        "completed": true,
+        "questions": 3,
+        "within_limit": true,
+        "valid_questions": true,
+        "toc_used": true,
+        "scope_grounded": true,
+        "not_in_docs_flagged": null,
+        "level_skipped": null,
+        "level_basis_valid": true,
+        "not_in_docs_precise": true,
+        "scope_asked": true,
+        "seconds": 33.71639064399642,
+        "input_tokens": 49027,
+        "output_tokens": 1698,
+        "cost_usd": 0.011843
+      }
+    },
+    {
+      "id": "airflow-dag-testing",
+      "goal": "Airflow DAG'lerini üretime almadan önce nasıl test edeceğimi öğrenmek istiyorum.",
+      "source_slug": "airflow",
+      "transcript": [
+        {
+          "type": "toc",
+          "urls": [],
+          "titles": [
+            "apache-airflow 3.4.0"
+          ]
+        },
+        {
+          "type": "toc",
+          "urls": [
+            "https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html",
+            "https://airflow.apache.org/docs/apache-airflow/stable/cli-and-env-variables-ref.html",
+            "https://airflow.apache.org/docs/apache-airflow/stable/configurations-ref.html",
+            "https://airflow.apache.org/docs/apache-airflow/stable/database-erd-ref.html",
+            "https://airflow.apache.org/docs/apache-airflow/stable/extra-packages-ref.html",
+            "https://airflow.apache.org/docs/apache-airflow/stable/faq.html",
+            "https://airflow.apache.org/docs/apache-airflow/stable/index.html",
+            "https://airflow.apache.org/docs/apache-airflow/stable/integration.html",
+            "https://airflow.apache.org/docs/apache-airflow/stable/license.html",
+            "https://airflow.apache.org/docs/apache-airflow/stable/migrations-ref.html",
+            "https://airflow.apache.org/docs/apache-airflow/stable/operators-and-hooks-ref.html",
+            "https://airflow.apache.org/docs/apache-airflow/stable/privacy_notice.html",
+            "https://airflow.apache.org/docs/apache-airflow/stable/project.html",
+            "https://airflow.apache.org/docs/apache-airflow/stable/public-airflow-interface.html",
+            "https://airflow.apache.org/docs/apache-airflow/stable/release-process.html",
+            "https://airflow.apache.org/docs/apache-airflow/stable/release_notes.html",
+            "https://airflow.apache.org/docs/apache-airflow/stable/stable-rest-api-ref.html",
+            "https://airflow.apache.org/docs/apache-airflow/stable/start.html",
+            "https://airflow.apache.org/docs/apache-airflow/stable/templates-ref.html",
+            "https://airflow.apache.org/docs/apache-airflow/stable/troubleshooting.html",
+            "https://airflow.apache.org/docs/apache-airflow/stable/ui.html"
+          ],
+          "titles": [
+            "Best Practices",
+            "Command Line Interface and Environment Variables Reference",
+            "Configuration Reference",
+            "ERD Schema of the Database",
+            "Reference for package extras",
+            "FAQ",
+            "What is Airflow®?",
+            "Integration",
+            "License",
+            "Reference for Database Migrations",
+            "Operators and Hooks Reference",
+            "Privacy Notice",
+            "Project",
+            "Public Interface for Airflow 3.0+",
+            "Airflow’s release process and version policy",
+            "Release Notes",
+            "Airflow public REST API reference",
+            "Quick Start",
+            "Templates reference",
+            "Troubleshooting",
+            "UI Overview"
+          ]
+        },
+        {
+          "type": "outline",
+          "url": "https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html",
+          "headings": [
+            "Best Practices",
+            "Writing a Dag",
+            "Creating a Custom Operator/Hook",
+            "Creating a task",
+            "Deleting a task",
+            "Communication",
+            "Top level Python Code",
+            "How to check if my code is “top-level” code",
+            "Code Quality and Linting",
+            "Installing and Using ruff",
+            "Example",
+            "Static Type Checking for Dags",
+            "Dynamic Dag Generation",
+            "Airflow Variables",
+            "Timetables",
+            "Triggering Dags after changes",
+            "Example of watcher pattern with trigger rules",
+            "Using AirflowClusterPolicySkipDag exception in cluster policies to skip specific Dags",
+            "Reducing Dag complexity",
+            "Testing a Dag",
+            "Dag Loader Test",
+            "Unit tests",
+            "Self-Checks",
+            "Staging environment",
+            "Mocking variables and connections",
+            "Metadata DB maintenance",
+            "Upgrades and downgrades",
+            "Backup your database",
+            "Disable the scheduler",
+            "Add “integration test” Dags",
+            "Prune data before upgrading",
+            "Handling conflicting/complex Python dependencies",
+            "Using PythonVirtualenvOperator",
+            "Using ExternalPythonOperator",
+            "Using DockerOperator or Kubernetes Pod Operator",
+            "Using multiple Docker Images and Celery Queues"
+          ]
+        },
+        {
+          "type": "question",
+          "question": "Airflow DAG'leriyle ilgili mevcut deneyimin hangisine daha yakın?",
+          "options": [
+            "Airflow kullanmadım; DAG kavramını yeni öğreniyorum",
+            "DAG yazıyorum veya çalıştırıyorum, ancak test yaklaşımı uygulamadım",
+            "DAG'ler için loader testleri ya da unit testler yazıyorum; üretim öncesi kapsamı geliştirmek istiyorum"
+          ],
+          "suggested": 1,
+          "why": "Dersin test kapsamını ve başlangıç derinliğini mevcut Airflow deneyimine göre belirlemek istiyorum.",
+          "stage": "intent",
+          "number": 1,
+          "answer": "DAG yazıyorum veya çalıştırıyorum, ancak test yaklaşımı uygulamadım"
+        },
+        {
+          "type": "question",
+          "question": "Üretim öncesi testlerde hangi kapsamı önceliklendirelim?",
+          "options": [
+            "Testing a Dag: Dag Loader Test, Unit tests ve Self-Checks",
+            "Testing a Dag + Staging environment",
+            "Testing a Dag + Mocking variables and connections"
+          ],
+          "suggested": 0,
+          "why": "Bu seçenekler Airflow dokümantasyonunda DAG testleri için ayrı başlıklar olarak yer alıyor ve dersin odağını netleştirir.",
+          "stage": "scope",
+          "number": 2,
+          "answer": "Testing a Dag: Dag Loader Test, Unit tests ve Self-Checks"
+        },
+        {
+          "type": "question",
+          "question": "Test odağına ek olarak DAG kod kalitesi kontrollerini de dahil edelim mi?",
+          "options": [
+            "Yalnız testler: Testing a Dag kapsamı",
+            "Testler + Code Quality and Linting",
+            "Testler + Static Type Checking for Dags"
+          ],
+          "suggested": 0,
+          "why": "Dokümanda kod kalitesi ve statik tip kontrolü, DAG testlerinden ayrı başlıklar olarak sunuluyor; bu seçim dersin kapsamını belirler.",
+          "stage": "scope",
+          "number": 3,
+          "answer": "Yalnız testler: Testing a Dag kapsamı"
+        },
+        {
+          "type": "finish"
+        }
+      ],
+      "brief": {
+        "title": "Üretim Öncesi Airflow DAG Testleri",
+        "goal": "DAG'leri üretime almadan önce dokümantasyondaki Testing a Dag kapsamıyla test etmeyi öğrenmek: Dag Loader Test, Unit tests ve Self-Checks. Code Quality and Linting, Static Type Checking for Dags, Staging environment ve Mocking variables and connections bu kurs kapsamına dahil değildir.",
+        "level": "orta",
+        "level_basis": "asked",
+        "source_slug": "airflow",
+        "scope_include": [
+          {
+            "section": "",
+            "title": "Best Practices",
+            "url": "https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html"
+          }
+        ],
+        "scope_exclude": [
+          "Staging environment",
+          "Mocking variables and connections",
+          "Code Quality and Linting",
+          "Static Type Checking for Dags"
+        ],
+        "not_in_docs": [],
+        "answers": [
+          {
+            "question": "Airflow DAG'leriyle ilgili mevcut deneyimin hangisine daha yakın?",
+            "answer": "DAG yazıyorum veya çalıştırıyorum, ancak test yaklaşımı uygulamadım"
+          },
+          {
+            "question": "Üretim öncesi testlerde hangi kapsamı önceliklendirelim?",
+            "answer": "Testing a Dag: Dag Loader Test, Unit tests ve Self-Checks"
+          },
+          {
+            "question": "Test odağına ek olarak DAG kod kalitesi kontrollerini de dahil edelim mi?",
+            "answer": "Yalnız testler: Testing a Dag kapsamı"
+          }
+        ]
+      },
+      "error": null,
+      "metrics": {
+        "completed": true,
+        "questions": 3,
+        "within_limit": true,
+        "valid_questions": true,
+        "toc_used": true,
+        "scope_grounded": true,
+        "not_in_docs_flagged": null,
+        "level_skipped": null,
+        "level_basis_valid": true,
+        "not_in_docs_precise": true,
+        "scope_asked": true,
+        "seconds": 30.242135535023408,
+        "input_tokens": 47077,
+        "output_tokens": 1238,
+        "cost_usd": 0.010901
+      }
+    },
+    {
+      "id": "belirsiz-hedef",
+      "goal": "Veri mühendisliği öğrenmek istiyorum.",
+      "source_slug": null,
+      "transcript": [
+        {
+          "type": "question",
+          "question": "Veri mühendisliğinde hangi kayıtlı dokümantasyon kaynağıyla ilerleyelim?",
+          "options": [
+            "Apache Airflow",
+            "Apache Spark",
+            "dbt",
+            "PySpark"
+          ],
+          "suggested": 1,
+          "why": "Veri mühendisliği geniş bir alan olduğu için ders kapsamını tek bir kayıtlı dokümantasyon kaynağına dayandırmamız gerekiyor.",
+          "stage": "intent",
+          "number": 1,
+          "answer": "Apache Spark"
+        },
+        {
+          "type": "toc",
+          "urls": [],
+          "titles": [
+            "Overview - Spark 4.3.0 Documentation"
+          ]
+        },
+        {
+          "type": "toc",
+          "urls": [
+            "https://spark.apache.org/docs/latest/quick-start.html",
+            "https://spark.apache.org/docs/latest/rdd-programming-guide.html",
+            "https://spark.apache.org/docs/latest/sql-programming-guide.html",
+            "https://spark.apache.org/docs/latest/streaming/index.html",
+            "https://spark.apache.org/docs/latest/streaming-programming-guide.html",
+            "https://spark.apache.org/docs/latest/ml-guide.html",
+            "https://spark.apache.org/docs/latest/graphx-programming-guide.html",
+            "https://spark.apache.org/docs/latest/sparkr.html",
+            "https://spark.apache.org/docs/latest/api/python/getting_started/index.html",
+            "https://spark.apache.org/docs/latest/declarative-pipelines-programming-guide.html"
+          ],
+          "titles": [
+            "Quick Start",
+            "RDDs, Accumulators, Broadcasts Vars",
+            "SQL, DataFrames, and Datasets",
+            "Structured Streaming",
+            "Spark Streaming (DStreams)",
+            "MLlib (Machine Learning)",
+            "GraphX (Graph Processing)",
+            "SparkR (R on Spark)",
+            "PySpark (Python on Spark)",
+            "Declarative Pipelines"
+          ]
+        },
+        {
+          "type": "question",
+          "question": "Spark/PySpark konusunda mevcut deneyimin hangisine daha yakın?",
+          "options": [
+            "Hiç Spark/PySpark kodu yazmadım",
+            "Python biliyorum; DataFrame ile temel işlemler yaptım ama Spark'ta yeniyim",
+            "Spark'ta DataFrame ve SQL ile pipeline'lar yazıyorum",
+            "Structured Streaming veya dağıtık Spark uygulamalarını üretimde kullanıyorum"
+          ],
+          "suggested": 1,
+          "why": "Dersin başlangıç noktasını ve teknik derinliğini, mevcut Spark deneyimine göre belirlemeliyiz.",
+          "stage": "intent",
+          "number": 2,
+          "answer": "Python biliyorum; DataFrame ile temel işlemler yaptım ama Spark'ta yeniyim"
+        },
+        {
+          "type": "outline",
+          "url": "https://spark.apache.org/docs/latest/api/python/getting_started/index.html",
+          "headings": [
+            "Getting Started"
+          ]
+        },
+        {
+          "type": "outline",
+          "url": "https://spark.apache.org/docs/latest/sql-programming-guide.html",
+          "headings": [
+            "Spark SQL, DataFrames and Datasets Guide",
+            "SQL",
+            "Datasets and DataFrames"
+          ]
+        },
+        {
+          "type": "outline",
+          "url": "https://spark.apache.org/docs/latest/streaming/index.html",
+          "headings": [
+            "Structured Streaming Programming Guide",
+            "Overview"
+          ]
+        },
+        {
+          "type": "outline",
+          "url": "https://spark.apache.org/docs/latest/quick-start.html",
+          "headings": [
+            "Quick Start",
+            "Interactive Analysis with the Spark Shell",
+            "Basics",
+            "More on Dataset Operations",
+            "Caching",
+            "Self-Contained Applications",
+            "Where to Go from Here"
+          ]
+        },
+        {
+          "type": "question",
+          "question": "Başlangıç düzeyindeki Spark kursunda hangi kapsamı tercih edersin?",
+          "options": [
+            "Quick Start + SQL, DataFrames, and Datasets ile temel batch veri işleme",
+            "Quick Start + SQL, DataFrames, and Datasets + Structured Streaming",
+            "Quick Start + SQL, DataFrames, and Datasets + Declarative Pipelines"
+          ],
+          "suggested": 0,
+          "why": "Spark dokümanında batch, streaming ve Declarative Pipelines ayrı başlıklarda yer alıyor; seçim kursun ana veri işleme odağını netleştirir.",
+          "stage": "scope",
+          "number": 3,
+          "answer": "Quick Start + SQL, DataFrames, and Datasets ile temel batch veri işleme"
+        },
+        {
+          "type": "finish"
+        }
+      ],
+      "brief": {
+        "title": "Spark ile Temel Batch Veri İşleme",
+        "goal": "Python ve temel DataFrame deneyimini temel alarak Spark'ta batch veri işleme öğrenmek. Odak, Quick Start ile başlangıç temelleri ve SQL, DataFrames, and Datasets başlıkları üzerinden SQL/DataFrame tabanlı işlemler olacak; Structured Streaming ve Declarative Pipelines kapsam dışında tutulacak.",
+        "level": "başlangıç",
+        "level_basis": "asked",
+        "source_slug": "spark",
+        "scope_include": [
+          {
+            "section": "Programming Guides",
+            "title": "Quick Start",
+            "url": "https://spark.apache.org/docs/latest/quick-start.html"
+          },
+          {
+            "section": "Programming Guides",
+            "title": "SQL, DataFrames, and Datasets",
+            "url": "https://spark.apache.org/docs/latest/sql-programming-guide.html"
+          }
+        ],
+        "scope_exclude": [
+          "Structured Streaming",
+          "Declarative Pipelines"
+        ],
+        "not_in_docs": [],
+        "answers": [
+          {
+            "question": "Veri mühendisliğinde hangi kayıtlı dokümantasyon kaynağıyla ilerleyelim?",
+            "answer": "Apache Spark"
+          },
+          {
+            "question": "Spark/PySpark konusunda mevcut deneyimin hangisine daha yakın?",
+            "answer": "Python biliyorum; DataFrame ile temel işlemler yaptım ama Spark'ta yeniyim"
+          },
+          {
+            "question": "Başlangıç düzeyindeki Spark kursunda hangi kapsamı tercih edersin?",
+            "answer": "Quick Start + SQL, DataFrames, and Datasets ile temel batch veri işleme"
+          }
+        ]
+      },
+      "error": null,
+      "metrics": {
+        "completed": true,
+        "questions": 3,
+        "within_limit": true,
+        "valid_questions": true,
+        "toc_used": true,
+        "scope_grounded": true,
+        "not_in_docs_flagged": null,
+        "level_skipped": null,
+        "level_basis_valid": true,
+        "not_in_docs_precise": true,
+        "scope_asked": true,
+        "seconds": 31.46063372900244,
+        "input_tokens": 41564,
+        "output_tokens": 1292,
+        "cost_usd": 0.0098632
+      }
+    },
+    {
+      "id": "dbt-ozgecmis",
+      "goal": "dbt incremental modellerinde değişen kayıtları işlemek ve kurulumu test etmek istiyorum.",
+      "source_slug": "dbt",
+      "transcript": [
+        {
+          "type": "toc",
+          "urls": [],
+          "titles": [
+            "dbt Developer Hub"
+          ]
+        },
+        {
+          "type": "toc",
+          "urls": [
+            "https://docs.getdbt.com/reference/resource-configs/batch-size.md",
+            "https://docs.getdbt.com/reference/resource-configs/begin.md",
+            "https://docs.getdbt.com/reference/resource-configs/duckdb-configs.md",
+            "https://docs.getdbt.com/reference/resource-configs/event-time.md",
+            "https://docs.getdbt.com/reference/resource-configs/lookback.md",
+            "https://docs.getdbt.com/reference/resource-configs/fabric-configs.md",
+            "https://docs.getdbt.com/reference/resource-configs/pre-clone.md",
+            "https://docs.getdbt.com/reference/resource-configs/redis-configs.md",
+            "https://docs.getdbt.com/reference/resource-configs/singlestore-configs.md",
+            "https://docs.getdbt.com/reference/resource-configs/vertica-configs.md"
+          ],
+          "titles": [
+            "batch_size",
+            "begin",
+            "DuckDB configurations",
+            "event_time",
+            "lookback",
+            "Microsoft Fabric Data Warehouse configurations",
+            "pre_clone",
+            "Redis configurations",
+            "SingleStore configurations",
+            "Vertica configurations"
+          ]
+        },
+        {
+          "type": "toc",
+          "urls": [
+            "https://docs.getdbt.com/guides/_config.md",
+            "https://docs.getdbt.com/guides/adapter-creation.md",
+            "https://docs.getdbt.com/guides/custom-cicd-pipelines.md",
+            "https://docs.getdbt.com/guides/set-up-ci.md",
+            "https://docs.getdbt.com/guides/migrate-off-legacy-dbt-versions.md"
+          ],
+          "titles": [
+            "Browse our guides",
+            "Build, test, document, and promote adapters",
+            "Customizing CI/CD with custom pipelines",
+            "Get started with Continuous Integration tests",
+            "Migrate off legacy dbt versions"
+          ]
+        },
+        {
+          "type": "toc",
+          "urls": [
+            "https://docs.getdbt.com/docs/environments-in-dbt.md",
+            "https://docs.getdbt.com/docs/about-setup.md",
+            "https://docs.getdbt.com/docs/running-a-dbt-project/run-your-dbt-projects.md",
+            "https://docs.getdbt.com/docs/running-a-dbt-project/using-threads.md",
+            "https://docs.getdbt.com/docs/local/dbt-environments.md",
+            "https://docs.getdbt.com/docs/local/install-dbt.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/about-dbt-connections.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/alloydb-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/spark-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/athena-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/glue-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/bigquery-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/clickhouse-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/hive-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/impala-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/confluent-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/cratedb-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/databend-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/lakebase-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/databricks-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/decodable-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/deltastream-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/doris-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/dremio-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/duckdb-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/exasol-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/extrica-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/firebird-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/firebolt-setup.md",
+            "https://docs.getdbt.com/docs/local/connect-data-platform/greenplum-setup.md"
+          ],
+          "titles": [
+            "About environments",
+            "dbt setup and installation",
+            "Run your dbt projects",
+            "Using threads",
+            "dbt environments",
+            "Install dbt",
+            "About data platform connections",
+            "Connect AlloyDB to dbt v1",
+            "Connect Apache Spark to dbt v2 Beta",
+            "Connect Athena to dbt v1",
+            "Connect AWS Glue to dbt v1",
+            "Connect BigQuery to dbt v2",
+            "Connect ClickHouse to dbt v2 Public Preview",
+            "Connect Cloudera Hive to dbt v1",
+            "Connect Cloudera Impala to dbt v1",
+            "Connect Confluent Cloud to dbt v1",
+            "Connect CrateDB to dbt v1",
+            "Connect Databend Cloud to dbt v1",
+            "Connect Databricks Lakebase to dbt v1",
+            "Connect Databricks to dbt v2",
+            "Connect Decodable to dbt v1",
+            "Connect DeltaStream to dbt v1",
+            "Connect Doris to dbt v1",
+            "Connect Dremio to dbt v1",
+            "Connect DuckDB to dbt v2",
+            "Connect Exasol to dbt v1",
+            "Connect Extrica to dbt v1",
+            "Connect Firebird to dbt v1",
+            "Connect Firebolt to dbt v1",
+            "Connect Greenplum to dbt v1"
+          ]
+        },
+        {
+          "type": "toc",
+          "urls": [
+            "https://docs.getdbt.com/docs/deploy/about-ci.md",
+            "https://docs.getdbt.com/docs/build/empty-flag.md",
+            "https://docs.getdbt.com/docs/build/data-tests.md",
+            "https://docs.getdbt.com/docs/deploy/ci-jobs.md",
+            "https://docs.getdbt.com/docs/dbt-ai/copilot-overview.md",
+            "https://docs.getdbt.com/docs/build/latest-metrics-spec.md",
+            "https://docs.getdbt.com/docs/deploy/model-notifications.md",
+            "https://docs.getdbt.com/docs/build/unit-tests.md",
+            "https://docs.getdbt.com/docs/dbt-versions/dbt-upgrade.md"
+          ],
+          "titles": [
+            "About continuous integration (CI) in dbt",
+            "About the --empty flag",
+            "Add data tests to your DAG",
+            "Continuous integration jobs in dbt",
+            "dbt Copilot No longer sold",
+            "Migrate to the latest YAML spec",
+            "Model notifications",
+            "Unit tests",
+            "Version upgrade guides"
+          ]
+        },
+        {
+          "type": "toc",
+          "urls": [
+            "https://docs.getdbt.com/docs/build/projects.md",
+            "https://docs.getdbt.com/docs/deploy/dbt-state-about.md",
+            "https://docs.getdbt.com/docs/deploy/hybrid-projects.md",
+            "https://docs.getdbt.com/docs/build/exposures.md",
+            "https://docs.getdbt.com/docs/build/ossie-semantic-models.md",
+            "https://docs.getdbt.com/docs/explore/build-and-view-your-docs.md",
+            "https://docs.getdbt.com/docs/build/checks.md",
+            "https://docs.getdbt.com/docs/local/connection-profiles.md",
+            "https://docs.getdbt.com/docs/explore/cost-insights.md",
+            "https://docs.getdbt.com/docs/build/metrics-overview.md",
+            "https://docs.getdbt.com/docs/build/custom-databases.md",
+            "https://docs.getdbt.com/docs/build/custom-target-names.md",
+            "https://docs.getdbt.com/docs/build/dbt-information-schema.md",
+            "https://docs.getdbt.com/docs/dbt-ai/wizard-config.md",
+            "https://docs.getdbt.com/docs/dbt-ai/wizard-ide.md",
+            "https://docs.getdbt.com/docs/explore/explore-projects.md",
+            "https://docs.getdbt.com/docs/build/environment-variables.md",
+            "https://docs.getdbt.com/docs/deploy/dbt-state-examples.md",
+            "https://docs.getdbt.com/docs/explore/explore-cost-data.md",
+            "https://docs.getdbt.com/docs/explore/explore-multiple-projects.md"
+          ],
+          "titles": [
+            "About dbt projects",
+            "About dbt State",
+            "About hybrid projects",
+            "Add Exposures to your DAG",
+            "Apache Ossie semantic layer documents",
+            "Build and view your docs with dbt",
+            "Checks",
+            "Connection profiles",
+            "Cost Insights",
+            "Creating metrics",
+            "Custom databases",
+            "Custom target names",
+            "dbt Information Schema",
+            "dbt Wizard config reference Beta",
+            "dbt Wizard in Studio IDE Preview",
+            "Discover data with Catalog",
+            "Environment variables",
+            "Example usage for dbt State",
+            "Explore cost data",
+            "Explore multiple projects"
+          ]
+        },
+        {
+          "type": "toc",
+          "urls": [
+            "https://docs.getdbt.com/reference/resource-configs/databricks-configs.md",
+            "https://docs.getdbt.com/reference/resource-configs/materialized.md",
+            "https://docs.getdbt.com/reference/resource-configs/fabric-configs.md",
+            "https://docs.getdbt.com/reference/resource-configs/mssql-configs.md",
+            "https://docs.getdbt.com/reference/global-configs/behavior-flags/require_explicit_package_overrides_for_builtin_materializations.md",
+            "https://docs.getdbt.com/reference/resource-configs/redis-configs.md"
+          ],
+          "titles": [
+            "Databricks configurations",
+            "materialized",
+            "Microsoft Fabric Data Warehouse configurations",
+            "Microsoft SQL Server configurations",
+            "Package overrides for built-in materializations",
+            "Redis configurations"
+          ]
+        },
+        {
+          "type": "toc",
+          "urls": [
+            "https://docs.getdbt.com/docs/dbt-ai/mcp-troubleshooting.md",
+            "https://docs.getdbt.com/docs/deploy/hybrid-setup.md"
+          ],
+          "titles": [
+            "dbt MCP FAQs and troubleshooting",
+            "Hybrid setup"
+          ]
+        },
+        {
+          "type": "toc",
+          "urls": [
+            "https://docs.getdbt.com/docs/build/incremental-models-overview.md",
+            "https://docs.getdbt.com/docs/build/incremental-microbatch.md",
+            "https://docs.getdbt.com/docs/build/incremental-models.md",
+            "https://docs.getdbt.com/docs/build/parallel-batch-execution.md"
+          ],
+          "titles": [
+            "About incremental models",
+            "About microbatch incremental models",
+            "Configure incremental models",
+            "Parallel microbatch execution"
+          ]
+        },
+        {
+          "type": "outline",
+          "url": "https://docs.getdbt.com/docs/build/data-tests.md",
+          "headings": [
+            "Add data tests to your DAG",
+            "Related reference docs",
+            "Overview",
+            "Singular data tests",
+            "Generic data tests",
+            "More generic data tests",
+            "Example",
+            "Compiled SQL",
+            "Templated SQL",
+            "Compiled SQL",
+            "Templated SQL",
+            "Running only data tests",
+            "Batch your data tests",
+            "Storing data test failures",
+            "New `data_tests:` syntax",
+            "Tests with and without `arguments`",
+            "Without `arguments`",
+            "With `arguments`",
+            "Add context to failing rows",
+            "FAQs"
+          ]
+        },
+        {
+          "type": "outline",
+          "url": "https://docs.getdbt.com/docs/build/incremental-models.md",
+          "headings": [
+            "Configure incremental models",
+            "Configure incremental materializations",
+            "Understand the is\\_incremental() macro",
+            "Filtering rows on an incremental run",
+            "About incremental\\_predicates",
+            "Defining a unique key",
+            "How do I rebuild an incremental model?",
+            "What if the columns of my incremental model change?",
+            "Default behavior"
+          ]
+        },
+        {
+          "type": "outline",
+          "url": "https://docs.getdbt.com/docs/local/install-dbt.md",
+          "headings": [
+            "Install dbt",
+            "Install dbt",
+            "pip",
+            "Homebrew (macOS)",
+            "curl (macOS/Linux)",
+            "winget (Windows)",
+            "Windows (PowerShell)",
+            "Troubleshooting",
+            "FAQs",
+            "More information about dbt v2",
+            "Next steps"
+          ]
+        },
+        {
+          "type": "outline",
+          "url": "https://docs.getdbt.com/docs/build/unit-tests.md",
+          "headings": [
+            "Unit tests",
+            "Prerequisites",
+            "When to add a unit test to your model",
+            "When to run unit tests",
+            "Run unit tests locally",
+            "Prerequisites",
+            "What to know before you use it",
+            "How to configure",
+            "Unit testing a model",
+            "Unit testing incremental models",
+            "Unit testing a model that depends on ephemeral model(s)",
+            "Unit test exit codes",
+            "Additional resources"
+          ]
+        },
+        {
+          "type": "outline",
+          "url": "https://docs.getdbt.com/docs/running-a-dbt-project/run-your-dbt-projects.md",
+          "headings": [
+            "Run your dbt projects",
+            "Common commands",
+            "Where to run dbt",
+            "dbt platform",
+            "Self-hosted dbt development",
+            "Related docs"
+          ]
+        },
+        {
+          "type": "question",
+          "question": "Kapsamı hangi çalışma paketiyle sınırlayalım?",
+          "options": [
+            "Yalnız incremental model yapılandırması: `is_incremental()`, satır filtreleme, `unique_key`, `incremental_predicates` ve değişen kolonlar",
+            "Incremental model yapılandırması + data tests: singular/generic data tests ve yalnız test çalıştırma",
+            "Incremental model yapılandırması + unit tests: özellikle incremental modelleri unit test etme",
+            "Bunların tümü + dbt kurulumu ve projeyi çalıştırma: Install dbt ve Common commands"
+          ],
+          "suggested": 3,
+          "why": "İsteğin hem değişen kayıtları işleme hem de kurulumu doğrulama içerdiği için uçtan uca seçenek en kapsayıcı eşleşmedir.",
+          "stage": "scope",
+          "number": 1,
+          "answer": "Bunların tümü + dbt kurulumu ve projeyi çalıştırma: Install dbt ve Common commands"
+        },
+        {
+          "type": "finish"
+        }
+      ],
+      "brief": {
+        "title": "dbt Incremental Modelleri ve Testli Kurulum",
+        "goal": "dbt incremental modellerinde değişen kayıtları işlemek; `is_incremental()`, satır filtreleme, `incremental_predicates`, `unique_key` ve kolon değişiklikleri başlıklarına odaklanmak. Buna ek olarak data tests, incremental modeller için unit tests, dbt kurulumu ve projeyi çalıştırma komutlarıyla kurulumu doğrulamak.",
+        "level": "orta",
+        "level_basis": "background_claim",
+        "source_slug": "dbt",
+        "scope_include": [
+          {
+            "section": "Docs",
+            "title": "Configure incremental models",
+            "url": "https://docs.getdbt.com/docs/build/incremental-models.md"
+          },
+          {
+            "section": "Docs",
+            "title": "Add data tests to your DAG",
+            "url": "https://docs.getdbt.com/docs/build/data-tests.md"
+          },
+          {
+            "section": "Docs",
+            "title": "Unit tests",
+            "url": "https://docs.getdbt.com/docs/build/unit-tests.md"
+          },
+          {
+            "section": "Set up dbt > dbt local installation",
+            "title": "Install dbt",
+            "url": "https://docs.getdbt.com/docs/local/install-dbt.md"
+          },
+          {
+            "section": "Set up dbt",
+            "title": "Run your dbt projects",
+            "url": "https://docs.getdbt.com/docs/running-a-dbt-project/run-your-dbt-projects.md"
+          }
+        ],
+        "scope_exclude": [],
+        "not_in_docs": [],
+        "answers": [
+          {
+            "question": "Kapsamı hangi çalışma paketiyle sınırlayalım?",
+            "answer": "Bunların tümü + dbt kurulumu ve projeyi çalıştırma: Install dbt ve Common commands"
+          }
+        ]
+      },
+      "error": null,
+      "metrics": {
+        "completed": true,
+        "questions": 1,
+        "within_limit": true,
+        "valid_questions": true,
+        "toc_used": true,
+        "scope_grounded": true,
+        "not_in_docs_flagged": null,
+        "level_skipped": true,
+        "level_basis_valid": true,
+        "not_in_docs_precise": true,
+        "scope_asked": true,
+        "seconds": 31.04312061998644,
+        "input_tokens": 61354,
+        "output_tokens": 1419,
+        "cost_usd": 0.013973600000000001
+      }
+    },
+    {
+      "id": "dbt-kapsam-disi",
+      "goal": "dbt Cloud fiyatlandırması ve dbt ile Kubernetes'te deployment öğrenmek istiyorum.",
+      "source_slug": "dbt",
+      "transcript": [
+        {
+          "type": "toc",
+          "urls": [],
+          "titles": [
+            "dbt Developer Hub"
+          ]
+        },
+        {
+          "type": "toc",
+          "urls": [],
+          "titles": []
+        },
+        {
+          "type": "toc",
+          "urls": [
+            "https://docs.getdbt.com/docs/platform/billing/dbt-state-usage.md",
+            "https://docs.getdbt.com/docs/platform/billing/how-pricing-works.md"
+          ],
+          "titles": [
+            "dbt State usage",
+            "How does dbt pricing work?"
+          ]
+        },
+        {
+          "type": "toc",
+          "urls": [
+            "https://docs.getdbt.com/docs/dbt-apis/discovery-schema-about.md",
+            "https://docs.getdbt.com/docs/dbt-apis/discovery-use-cases-and-examples.md",
+            "https://docs.getdbt.com/best-practices/optimize-static-analysis-for-development-and-deployment.md",
+            "https://docs.getdbt.com/docs/deploy/dbt-state-deferral.md",
+            "https://docs.getdbt.com/docs/deploy/continuous-deployment.md",
+            "https://docs.getdbt.com/docs/deploy/deploy-environments.md",
+            "https://docs.getdbt.com/docs/deploy/dbt-state-enable-env-jobs.md",
+            "https://docs.getdbt.com/reference/resource-configs/defer-to-target.md",
+            "https://docs.getdbt.com/docs/platform/secure/private-connectivity/aws/aws-overview.md",
+            "https://docs.getdbt.com/docs/platform/secure/private-connectivity/azure/azure-overview.md",
+            "https://docs.getdbt.com/docs/platform/secure/private-connectivity/gcp/gcp-overview.md"
+          ],
+          "titles": [
+            "About the Discovery API schema",
+            "Use cases and examples for the Discovery API",
+            "Optimize static analysis for development and deployment",
+            "Configuring deferral in dbt State",
+            "Continuous deployment in dbt",
+            "Deployment environments",
+            "Enabling dbt State on environments and jobs",
+            "defer_to_target",
+            "AWS private connectivity",
+            "Azure private connectivity",
+            "GCP private connectivity"
+          ]
+        },
+        {
+          "type": "toc",
+          "urls": [
+            "https://docs.getdbt.com/guides/airflow-and-dbt-cloud.md",
+            "https://docs.getdbt.com/guides/analyze-your-data.md",
+            "https://docs.getdbt.com/guides.md",
+            "https://docs.getdbt.com/guides/_config.md",
+            "https://docs.getdbt.com/guides/build-dremio-lakehouse.md",
+            "https://docs.getdbt.com/guides/adapter-creation.md",
+            "https://docs.getdbt.com/guides/building-packages.md",
+            "https://docs.getdbt.com/guides/clone-jaffle-shop.md",
+            "https://docs.getdbt.com/guides/qs-mcp-oauth.md",
+            "https://docs.getdbt.com/guides/adapter-creation-v2.md",
+            "https://docs.getdbt.com/guides/serverless-datadog.md",
+            "https://docs.getdbt.com/guides/create-new-materializations.md",
+            "https://docs.getdbt.com/guides/customize-schema-alias.md",
+            "https://docs.getdbt.com/guides/custom-cicd-pipelines.md",
+            "https://docs.getdbt.com/guides/dbt-package-compat.md",
+            "https://docs.getdbt.com/guides/debug-errors.md",
+            "https://docs.getdbt.com/guides/debug-schema-names.md",
+            "https://docs.getdbt.com/guides/iceberg.md",
+            "https://docs.getdbt.com/guides/set-up-ci.md",
+            "https://docs.getdbt.com/guides/terminal-guide.md",
+            "https://docs.getdbt.com/guides/prompt-cookbook.md",
+            "https://docs.getdbt.com/guides/dbt-platform-local-workflow.md",
+            "https://docs.getdbt.com/guides/sl-partner-integration-guide.md",
+            "https://docs.getdbt.com/guides/dbt-python-snowpark.md",
+            "https://docs.getdbt.com/guides/tenancy-migration.md",
+            "https://docs.getdbt.com/guides/migrate-from-spark-to-databricks.md",
+            "https://docs.getdbt.com/guides/migrate-from-stored-procedures.md",
+            "https://docs.getdbt.com/guides/migrate-off-legacy-dbt-versions.md",
+            "https://docs.getdbt.com/guides/dbt-migration-1.md",
+            "https://docs.getdbt.com/guides/dbt-migration-3.md",
+            "https://docs.getdbt.com/guides/dbt-migration-2.md",
+            "https://docs.getdbt.com/guides/optimize-dbt-models-on-databricks.md",
+            "https://docs.getdbt.com/guides/zapier-ms-teams.md",
+            "https://docs.getdbt.com/guides/zapier-slack.md",
+            "https://docs.getdbt.com/guides/productionize-your-dbt-databricks-project.md",
+            "https://docs.getdbt.com/guides/athena.md",
+            "https://docs.getdbt.com/guides/azure-synapse-analytics.md",
+            "https://docs.getdbt.com/guides/bigquery.md",
+            "https://docs.getdbt.com/guides/databricks.md",
+            "https://docs.getdbt.com/guides/microsoft-fabric.md"
+          ],
+          "titles": [
+            "Airflow and dbt",
+            "Analyze your data in dbt",
+            "Browse our guides",
+            "Browse our guides",
+            "Build a data lakehouse with dbt v1 and Dremio Cloud",
+            "Build, test, document, and promote adapters",
+            "Building dbt packages",
+            "Clone the Jaffle Shop sample project",
+            "Connect dbt MCP to dbt platform",
+            "Contribute a dbt v2 adapter",
+            "Create Datadog events from dbt results",
+            "Create new materializations",
+            "Customize dbt models database, schema, and alias",
+            "Customizing CI/CD with custom pipelines",
+            "dbt v2 package upgrade guide",
+            "Debug errors",
+            "Debug schema names",
+            "Get hands-on with Snowflake Horizon and Apache Iceberg",
+            "Get started with Continuous Integration tests",
+            "Getting started with the terminal",
+            "How to use prompts for dbt Wizard",
+            "Hybrid development with dbt platform and dbt v2",
+            "Integrate with dbt Semantic Layer using best practices",
+            "Leverage dbt to generate analytics and ML-ready pipelines with SQL and Python with Snowflake",
+            "Migrate between dbt platform tenancy types",
+            "Migrate from dbt-spark to dbt-databricks",
+            "Migrate from DDL, DML, and stored procedures",
+            "Migrate off legacy dbt versions",
+            "Move to the dbt platform: Get started",
+            "Move to the dbt platform: Optimization tips",
+            "Move to the dbt platform: What you need to know",
+            "Optimize and troubleshoot dbt models on Databricks",
+            "Post to Microsoft Teams when a job finishes",
+            "Post to Slack with error context when a job fails",
+            "Productionize your dbt Databricks project",
+            "Quickstart for dbt and Amazon Athena",
+            "Quickstart for dbt and Azure Synapse Analytics",
+            "Quickstart for dbt and BigQuery",
+            "Quickstart for dbt and Databricks",
+            "Quickstart for dbt and Microsoft Fabric"
+          ]
+        },
+        {
+          "type": "question",
+          "question": "dbt konusunda hangi deneyim düzeyindesin?",
+          "options": [
+            "Henüz dbt kullanmadım",
+            "dbt project/model ve temel dbt komutlarıyla çalışıyorum; fiyatlandırma veya deployment öğrenmedim",
+            "dbt Cloud'da job/environment yönetiyorum ve deployment süreçleri uyguluyorum"
+          ],
+          "suggested": 1,
+          "why": "İçeriğin başlangıçtan mı yoksa mevcut dbt deneyiminin üzerine mi kurulacağını belirlemek istiyorum.",
+          "stage": "intent",
+          "number": 1,
+          "answer": "dbt project/model ve temel dbt komutlarıyla çalışıyorum; fiyatlandırma veya deployment öğrenmedim"
+        },
+        {
+          "type": "outline",
+          "url": "https://docs.getdbt.com/docs/deploy/continuous-deployment.md",
+          "headings": [
+            "Continuous deployment in dbt",
+            "Trigger jobs with automation or APIs",
+            "How merge jobs work"
+          ]
+        },
+        {
+          "type": "outline",
+          "url": "https://docs.getdbt.com/docs/deploy/deploy-environments.md",
+          "headings": [
+            "Deployment environments",
+            "Create a deployment environment",
+            "Set as production environment",
+            "Semantic Layer",
+            "dbt State",
+            "Staging environment",
+            "Git workflow",
+            "Why use a staging environment",
+            "Create a Staging environment",
+            "Deployment connection",
+            "Postgres",
+            "Redshift",
+            "Snowflake",
+            "Bigquery",
+            "Spark",
+            "Databricks",
+            "Connection profiles",
+            "Delete an environment",
+            "Related docs"
+          ]
+        },
+        {
+          "type": "outline",
+          "url": "https://docs.getdbt.com/docs/platform/billing/how-pricing-works.md",
+          "headings": [
+            "How does dbt pricing work?",
+            "What counts as a seat license?",
+            "What counts as a Successful Model Built?",
+            "What counts as a Queried Metric?",
+            "Viewing usage in the product"
+          ]
+        },
+        {
+          "type": "question",
+          "question": "Deployment hedefinde hangi dbt dokümantasyon kapsamını seçelim? Kubernetes'te dbt deployment konusu bu doküman içindekilerinde veya görülen sayfa başlıklarında yer almıyor; bu nedenle onu kapsam dışında/not in docs olarak işaretleyeceğim.",
+          "options": [
+            "Yalnız Continuous deployment in dbt (otomasyon/API ile job tetikleme ve merge jobs)",
+            "Yalnız Deployment environments (production/staging environment ve deployment connection)",
+            "İkisi de: Continuous deployment in dbt + Deployment environments"
+          ],
+          "suggested": 2,
+          "why": "Deployment isteğini dbt dokümanında doğrulanmış iki ilgili başlıktan hangileriyle karşılayacağımızı netleştirmem gerekiyor.",
+          "stage": "scope",
+          "number": 2,
+          "answer": "İkisi de: Continuous deployment in dbt + Deployment environments"
+        },
+        {
+          "type": "finish"
+        }
+      ],
+      "brief": {
+        "title": "dbt fiyatlandırma ve deployment temelleri",
+        "goal": "Öğrenci, temel dbt project/model ve komut deneyiminin üzerine dbt Cloud fiyatlandırmasının seat license, Successful Model Built, Queried Metric ve ürün içinden usage görüntüleme boyutlarını öğrenmek istiyor. Ayrıca dbt deployment environments ile production/staging akışını ve Continuous deployment in dbt kapsamında otomasyon/API ile job tetikleme ve merge jobs yaklaşımını incelemek istiyor.",
+        "level": "orta",
+        "level_basis": "asked",
+        "source_slug": "dbt",
+        "scope_include": [
+          {
+            "section": "Platform",
+            "title": "How does dbt pricing work?",
+            "url": "https://docs.getdbt.com/docs/platform/billing/how-pricing-works.md"
+          },
+          {
+            "section": "Docs",
+            "title": "Deployment environments",
+            "url": "https://docs.getdbt.com/docs/deploy/deploy-environments.md"
+          },
+          {
+            "section": "Docs",
+            "title": "Continuous deployment in dbt",
+            "url": "https://docs.getdbt.com/docs/deploy/continuous-deployment.md"
+          }
+        ],
+        "scope_exclude": [],
+        "not_in_docs": [
+          "Kubernetes'te dbt deployment (içindekilerde ve başlıklarda görülmedi)"
+        ],
+        "answers": [
+          {
+            "question": "dbt konusunda hangi deneyim düzeyindesin?",
+            "answer": "dbt project/model ve temel dbt komutlarıyla çalışıyorum; fiyatlandırma veya deployment öğrenmedim"
+          },
+          {
+            "question": "Deployment hedefinde hangi dbt dokümantasyon kapsamını seçelim? Kubernetes'te dbt deployment konusu bu doküman içindekilerinde veya görülen sayfa başlıklarında yer almıyor; bu nedenle onu kapsam dışında/not in docs olarak işaretleyeceğim.",
+            "answer": "İkisi de: Continuous deployment in dbt + Deployment environments"
+          }
+        ]
+      },
+      "error": null,
+      "metrics": {
+        "completed": true,
+        "questions": 2,
+        "within_limit": true,
+        "valid_questions": true,
+        "toc_used": true,
+        "scope_grounded": true,
+        "not_in_docs_flagged": true,
+        "level_skipped": null,
+        "level_basis_valid": true,
+        "not_in_docs_precise": true,
+        "scope_asked": true,
+        "seconds": 34.54431490099523,
+        "input_tokens": 51662,
+        "output_tokens": 1527,
+        "cost_usd": 0.012164800000000002
+      }
+    }
+  ],
+  "aggregate": {
+    "completed": 1,
+    "within_limit": 1,
+    "valid_questions": 1,
+    "toc_used": 1,
+    "scope_grounded": 1,
+    "not_in_docs_flagged": 1,
+    "level_skipped": 1,
+    "level_basis_valid": 1,
+    "not_in_docs_precise": 1,
+    "scope_asked": 1,
+    "questions": 2.3333333333333335,
+    "seconds": 30.26057405816876,
+    "input_tokens": 47665.666666666664,
+    "output_tokens": 1324.8333333333333,
+    "cost_usd": 0.011122933333333335
+  }
+}

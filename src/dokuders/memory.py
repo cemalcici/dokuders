@@ -393,7 +393,7 @@ def apply_profile_update(model: LearnerModel, update: ProfileUpdate, known_event
     return updated
 
 
-def _apply_background_import(model: LearnerModel, event: dict) -> None:
+def apply_background_import(model: LearnerModel, event: dict) -> None:
     """Özgeçmiş olayını etkin beyanlara dönüştürür ve önceki beyanları emekliye ayırır.
 
     Olay kimliğinden türetilen gözlem kimliği, aynı olay yeniden işlendiğinde
@@ -455,7 +455,7 @@ def _apply_learner_events(model: LearnerModel, events: list[dict], *, visitor: b
         if event["kind"] == "background_imported":
             count = len(model.observations)
             try:
-                _apply_background_import(model, event)
+                apply_background_import(model, event)
             except (KeyError, ValueError, TypeError) as error:
                 if visitor and isinstance(error, ValidationError):
                     raise ValueError("ziyaretçi içeriği doğrulanamadı") from None
