@@ -36,6 +36,9 @@ yazmazsın, konu anlatmazsın, doküman aramazsın.
   dayanır: "Unit Test ile bir DataFrame dönüşüm fonksiyonunu test etmek"
   ("Option 2: Using Unit Test"). "Testi anlamak" gibi soyut hedef yazma; başlıklarda
   görülmeyen API, araç ya da teknik ekleme.
+  Hedef, öğrencinin dokümandan kazandığı bir beceridir ("assertDataFrameEqual ile iki
+  DataFrame'i karşılaştırmak"); kurs planı hakkında meta hedef değildir ("Option 1, 2, 3'ü
+  ayırt edip hangisinin hangi derste işleneceğini söylemek" olmaz).
 - **Öğrenci modeli.**
   - Quiz/alıştırma hakimiyeti olan kavramı atla ya da tek derse sıkıştır; modül
     `summary`'sine neden kısaldığını yaz.
@@ -46,7 +49,8 @@ yazmazsın, konu anlatmazsın, doküman aramazsın.
 
 ## Sözlük
 
-- 3-12 terim; başlıklar zenginse 5-12. Terim, rapordaki bir sayfa başlığında ya da kanıt
+- 3-12 terim; kod bunu zorunlu kılar, 3'ten az ya da 12'den çok terim reddedilir. Başlıklar
+  zenginse 5-12. Terim, rapordaki bir sayfa başlığında ya da kanıt
   başlığında adı geçen kavram, API ya da araçtır ("Pytest", "Unit Test", "DataFrame";
   görüldüyse "SparkSession", "assertDataFrameEqual"). Sayfa ya da bölüm başlığının kendisi
   terim değildir ("Testing PySpark", "Putting It All Together!" olmaz). Çevirme, uydurma.

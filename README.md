@@ -179,3 +179,24 @@ Görüşme bitince kaynak keşifçisi dokümanın içindekilerini ve başlıklar
 Onay, kapsam raporunu ve müfredatı tek veritabanı işlemiyle kaydeder. Arka plan işi modül sayfalarını sırayla yükler. Üretim collection'ında bulunan sayfalar paylaşılır. Yeni embedding'ler öğrencinin OpenRouter anahtarını kullanır. Bir sayfa yüklenemezse diğerleri işlenir. Yeniden deneme hazır sayfaları atlar.
 
 İlerleme satırları yalnız genel doküman başlıkları ve sayılar taşır, API sürecinin belleğinde kalır. Ziyaretçinin OpenRouter anahtarı ve oturumundan türetilen şifreleme anahtarı kendi başlattığı tasarım ve belge yükleme işleri boyunca yalnız bellekte tutulur ve hiçbir yere yazılmaz. Ziyaretçinin raporu, müfredatı ve karar olayları şifreli saklanır. Sahibin verisi şifresiz saklanır. API yeniden başlarsa ziyaretçi tasarımını yeniden başlatabilir. Sahibin bekleyen önerisi PostgreSQL checkpoint'inden okunabilir.
+
+## F09 · Ders yazarı
+
+Müfredatı onaylayınca belgeler yüklenir ve ilk modülün ilk dersi aynı arka plan işinde yazılır. **Hazır** ekranından **Kursa git** bağlantısıyla kapsamı, sıralı dersleri ve sözlüğü aç. Sonraki dersler için **Dersi hazırla** düğmesini kullan. Üretim başarısız olursa aynı düğmeyle yeniden dene.
+
+Ders yazarı dört beceri kullanır. Kaynak araması önce açık modülün onaylı sayfalarına, gerekirse önceki modüllere bakar. Ders anlatım, quiz, isteğe bağlı kod tahmini ve alıştırma bloklarından oluşur. Quiz gerekçesi seçimden sonra, kod açıklaması tahminden sonra görünür. Kod çalıştırılmaz. Tüm quizler doğru cevaplanınca ve alıştırma gönderilince ders tamamlanır. Alıştırma değerlendirmesi F10'da gelir.
+
+| Yöntem ve yol | İstek ve sonuç |
+| --- | --- |
+| `GET /courses/{course_id}` | Kurs hedefi, kapsam, müfredat, ders durumları ve sözlük |
+| `GET /courses/{course_id}/lessons/{lesson_id}` | Ders durumu, öğrenciye açık bloklar, deneme geçmişi ve ilerleme |
+| `POST …/generate` | Planlı veya hatalı ders için arka plan üretimini başlatır |
+| `POST …/quiz` | `{"block_index":1,"chosen_option":0}` ile seçilen şıkkı değerlendirir |
+| `POST …/code-reveal` | `{"block_index":2,"prediction":"…"}` ile tahmini kaydeder ve açıklamayı açar |
+| `POST …/exercise` | `{"block_index":3,"answer":"…"}` ile alıştırma cevabını kaydeder |
+
+Blok ve şık indeksleri sıfırdan başlar. Ziyaretçi ders içeriği, kod tahmini ve alıştırma cevabı şifreli kaydedilir. Üretim çağrıları ziyaretçiler için izlenmez, embedding sorgusu öğrencinin OpenRouter anahtarını kullanır.
+
+```bash
+UV_NO_CACHE=1 uv run --no-sync pytest -q
+```

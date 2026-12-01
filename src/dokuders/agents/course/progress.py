@@ -24,7 +24,7 @@ class ProgressBoard:
             # Ekranı kapanmış kursların geçici satırları bellekte süresiz birikmesin.
             if len(self._courses) > 256:
                 for identifier, (phase, _) in self._courses.items():
-                    if identifier != course_id and phase not in {"designing", "ingesting"}:
+                    if identifier != course_id and phase not in {"designing", "ingesting", "generating"}:
                         del self._courses[identifier]
                         break
 

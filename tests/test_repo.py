@@ -68,7 +68,10 @@ def curriculum():
             },
             {"title": "A modülü", "summary": "", "page_urls": [], "lessons": [{"title": "B dersi", "objective": ""}]},
         ],
-        "glossary": [{"term": "Fixture", "explanation": "Testin başlangıç verisi.", "source_url": None}],
+        "glossary": [
+            {"term": term, "explanation": "Test terimi.", "source_url": None}
+            for term in ("Fixture", "Mock", "Setup")
+        ],
     })
 
 
@@ -170,11 +173,14 @@ def test_save_and_replace_curriculum(conn, learner_id, course_id, curriculum, ci
 
     # Yeni taslak eski modül, ders ve sözlük satırlarını değiştirmeli.
     curriculum.modules.pop(0)
-    curriculum.glossary.clear()
+    curriculum.glossary = [
+        entry.model_copy(update={"term": term})
+        for entry, term in zip(curriculum.glossary, ("Assertion", "Input", "Output"), strict=True)
+    ]
     repo.save_curriculum(conn, learner_id, course_id, curriculum, cipher=cipher)
     tree = repo.get_course_tree(conn, learner_id, course_id, cipher=cipher)
     assert [module["title"] for module in tree["modules"]] == ["A modülü"]
-    assert tree["glossary"] == []
+    assert [entry["term"] for entry in tree["glossary"]] == ["Assertion", "Input", "Output"]
 
 
 def test_approve_creates_progress_and_preserves_curriculum(conn, learner_id, course_id, curriculum, cipher):
@@ -479,6 +485,23 @@ def committed_learner_events():
             yield conn, learner_id, course_id, InMemoryStore(), cipher
         finally:
             repo.delete_learner(conn, learner_id)
+
+
+def test_lesson_generation_claim_excludes_second_session(committed_learner_events, curriculum):
+    """Yalnız bir bağlantı dersi başlatır ve bağlantı kapanınca ders kurtarılabilir."""
+    contender, learner_id, course_id, _, cipher = committed_learner_events
+    repo.save_curriculum(contender, learner_id, course_id, curriculum, cipher=cipher)
+    lesson_id = repo.get_course_tree(contender, learner_id, course_id, cipher=cipher)["modules"][0]["lessons"][0]["id"]
+    with psycopg.connect(os.environ["TEST_PG_DSN"], autocommit=True, connect_timeout=2) as writer:
+        assert repo.claim_lesson_generation(writer, learner_id, lesson_id, cipher=cipher)
+        assert not repo.claim_lesson_generation(contender, learner_id, lesson_id, cipher=cipher)
+        assert not repo.recover_lesson_generation(contender, learner_id, lesson_id, cipher=cipher, error="Yarım kaldı.")
+        repo.set_lesson_status(writer, learner_id, lesson_id, "failed", cipher=cipher)
+        assert not repo.claim_lesson_generation(contender, learner_id, lesson_id, cipher=cipher)
+        repo.set_lesson_status(writer, learner_id, lesson_id, "generating", cipher=cipher)
+
+    assert repo.recover_lesson_generation(contender, learner_id, lesson_id, cipher=cipher, error="Yarım kaldı.")
+    assert repo.claim_lesson_generation(contender, learner_id, lesson_id, cipher=cipher)
 
 
 @pytest.mark.parametrize("failure", ["malformed_quiz", "missing_evidence", "none"])
@@ -1023,7 +1046,10 @@ def test_encrypted_visitor_flow_matches_plaintext_owner(committed_learner_events
             "title": marker, "summary": marker, "page_urls": [url],
             "lessons": [{"title": marker, "objective": marker}],
         }],
-        "glossary": [{"term": marker, "explanation": marker, "source_url": url}],
+        "glossary": [
+            {"term": term, "explanation": marker, "source_url": url}
+            for term in (marker, "Input", "Output")
+        ],
     })
     brief = CourseBrief(
         title=marker, goal=marker, level="orta", level_basis="asked", source_slug="dbt",
@@ -1345,3 +1371,47 @@ def test_f08_approval_transaction_and_sealing(monkeypatch, committed_learner_eve
         for worker in workers:
             worker.join(10)
         graph.checkpointer.delete_thread(run["configurable"]["thread_id"])
+
+
+def test_f09_visitor_interactions_in_postgres(conn, learner_id, course_id, lesson_id, cipher, monkeypatch):
+    """Şema göçünü, quiz kilidini ve ziyaretçi tahmininin gerçek DB kaydını sınar."""
+    from dokuders.api import lessons
+    from dokuders.api.learner import LearnerContext
+
+    ctx = LearnerContext(learner_id, "visitor", cipher, "test-model", "test-key")
+    monkeypatch.setattr(lessons, "learner_connection", lambda ctx: nullcontext(conn))
+    refreshed = []
+    monkeypatch.setattr(lessons.memory, "get_store", lambda: None)
+    monkeypatch.setattr(lessons.memory, "refresh_learner_model", lambda *a, **kw: refreshed.append(a[2]))
+    content = repo.get_lesson_content(conn, learner_id, lesson_id, cipher=cipher).model_dump()
+    marker = "TAHMİN_DB_İŞARETÇİSİ"
+    source = content["blocks"][0]["sources"]
+    content["blocks"].append({
+        "type": "code", "language": "python", "code": "x = 1", "predict_prompt": "x nedir?",
+        "explanation": "Sonuç bir.", "sources": source,
+    })
+    repo.save_lesson_content(conn, learner_id, lesson_id, LessonContent.model_validate(content), cipher=cipher)
+    assert lessons.get_lesson(course_id, lesson_id, ctx)["progress"] == "in_progress"
+    wrong = lessons.answer_quiz(course_id, lesson_id, lessons.QuizRequest(block_index=1, chosen_option=1), ctx)
+    assert wrong["is_correct"] is False and "correct_option" not in wrong
+    correct = lessons.answer_quiz(course_id, lesson_id, lessons.QuizRequest(block_index=1, chosen_option=0), ctx)
+    assert correct["is_correct"] and correct["attempt_no"] == 2
+    with pytest.raises(lessons.HTTPException) as error:
+        lessons.answer_quiz(course_id, lesson_id, lessons.QuizRequest(block_index=1, chosen_option=1), ctx)
+    assert error.value.status_code == 409
+    for _ in range(2):
+        lessons.submit_exercise(course_id, lesson_id, lessons.ExerciseRequest(block_index=2, answer="Bir test."), ctx)
+    assert refreshed == [learner_id]
+    assert lessons.get_lesson(course_id, lesson_id, ctx)["progress"] == "completed"
+    prediction = lessons.PredictionRequest(block_index=3, prediction=marker)
+    assert lessons.reveal_code(course_id, lesson_id, prediction, ctx) == {"explanation": "Sonuç bir."}
+    assert lessons.reveal_code(
+        course_id, lesson_id, prediction.model_copy(update={"prediction": "Sonraki tahmin"}), ctx,
+    ) == {"explanation": "Sonuç bir."}
+    row, = conn.execute(
+        "SELECT payload FROM learning_events WHERE lesson_id = %s AND kind = 'code_prediction'", (lesson_id,),
+    ).fetchall()
+    assert is_sealed(row["payload"]) and marker not in str(row["payload"])
+    assert cipher.open_json(row["payload"], "learning_events.payload") == prediction.model_dump()
+    events = repo.events_since(conn, learner_id, 0, cipher=cipher)
+    assert sum(event["kind"] == "lesson_completed" for event in events) == 1

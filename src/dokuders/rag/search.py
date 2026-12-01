@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 
 import psycopg
+from langchain_postgres import PGVector
 
 from dokuders.config import EMBEDDING_MODEL, get_pg_dsn
 from dokuders.rag.store import get_embeddings, get_vectorstore
@@ -58,7 +59,8 @@ def ensure_fts() -> None:
 
 
 def vector_search(question: str, k: int, model: str | None = None,
-                  collection: str | None = None) -> list[Hit]:
+                  collection: str | None = None, *, metadata_filter: dict | None = None,
+                  query_vector: list[float] | None = None, store: PGVector | None = None) -> list[Hit]:
     """PGVector'un cosine distance sırasını ortak Hit biçimine dönüştürür.
 
     Vektör aramasında üretimde kullanılan PGVector çağrısını kullanmak,
@@ -69,6 +71,9 @@ def vector_search(question: str, k: int, model: str | None = None,
         k: Döndürülecek en yüksek hit sayısı.
         model: Soru vektörünü üreten model.
         collection: Aranacak collection. Boşsa model adı kullanılır.
+        metadata_filter: Vektör sıralamasından önce uygulanan PGVector filtresi.
+        query_vector: Öğrencinin anahtarıyla ayrıca üretilmiş sorgu vektörü.
+        store: Varsa çağıranın bu çalışma için açtığı collection.
 
     Returns:
         Cosine distance sırasına göre birden başlayan sıralı hit'ler.
@@ -77,7 +82,14 @@ def vector_search(question: str, k: int, model: str | None = None,
         KeyError: Bağlantı ayarı veya hit metadata'sı eksikse.
     """
     # Vektör sırasını ve kimliğini ortak çıktı biçiminde koru.
-    hits = get_vectorstore(model, collection).similarity_search_with_score(question, k)
+    if store is None:
+        store = get_vectorstore(model, collection)
+    if query_vector is not None:
+        hits = store.similarity_search_with_score_by_vector(query_vector, k, filter=metadata_filter)
+    elif metadata_filter is not None:
+        hits = store.similarity_search_with_score(question, k, filter=metadata_filter)
+    else:
+        hits = store.similarity_search_with_score(question, k)
     return [
         Hit(doc.id, doc.metadata["url"], doc.metadata["heading"], doc.metadata["chunk_index"],
             doc.page_content, float(distance), rank)

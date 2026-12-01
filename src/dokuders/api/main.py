@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from dokuders.api.courses import model_errors, router
+from dokuders.api.lessons import router as lessons_router
 from dokuders.api.learner import LearnerContext, owner_only
 from dokuders.config import EMBEDDING_MODEL, get_pg_dsn
 from dokuders.db import apply_schema
@@ -154,6 +155,7 @@ def create_api(prefix: str = "") -> FastAPI:
     )
     api.include_router(router, prefix=prefix)
     api.include_router(routes, prefix=prefix)
+    api.include_router(lessons_router, prefix=prefix)
     return api
 
 

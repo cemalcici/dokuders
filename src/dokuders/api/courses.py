@@ -36,6 +36,7 @@ _COURSE_REQUEST_LOCK = 0x444F4B07
 _FINISH_NUDGE = "grilling-finish-nudge"
 design_progress = ProgressBoard()
 # shortcut: Dört iş sınırı süreç başına uygulanır. Birden çok worker gerekirse sınırı DB'de paylaş.
+_BACKGROUND_JOB_LIMIT = 4
 _design_workers = set()
 _design_workers_lock = Lock()
 
@@ -432,6 +433,17 @@ def run_design(ctx: LearnerContext, course_id: int, decision: dict | None, inges
                 # Onay aracı commit edildikten sonra işi aynı arka plan thread'i devralır.
                 design_progress.set_status(course_id, "ingesting")
                 ready = ingest_course_pages(ctx, course_id, lambda stage, text: design_progress.add(course_id, stage, text))
+                if ready:
+                    try:
+                        from dokuders.api.lessons import generate_lesson
+
+                        tree = repo.get_course_tree(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+                        if tree["modules"] and tree["modules"][0]["lessons"]:
+                            first = tree["modules"][0]["lessons"][0]
+                            design_progress.add(course_id, "lesson", "İlk ders yazılıyor…")
+                            generate_lesson(ctx, course_id, first["id"])
+                    except Exception as error:
+                        logger.warning("İlk ders işi tamamlanamadı (%s).", type(error).__name__)
                 design_progress.set_status(course_id, "done" if ready else "error")
         except Exception as error:
             logger.warning("Kurs tasarım işi tamamlanamadı (%s).", type(error).__name__)
@@ -460,7 +472,7 @@ def start_design(
         current, _ = design_progress.snapshot(course_id)
         if course_id in _design_workers or current in {"designing", "ingesting"}:
             return {"status": current or "designing"}
-        if len(_design_workers) >= 4:
+        if len(_design_workers) >= _BACKGROUND_JOB_LIMIT:
             raise HTTPException(429, "Sunucu meşgul, birazdan tekrar dene.")
         _design_workers.add(course_id)
 

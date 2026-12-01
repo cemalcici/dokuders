@@ -605,6 +605,7 @@ def active_course() -> rx.Component:
             ("ready", rx.vstack(
                 rx.heading(state.title, size="6"),
                 rx.badge("Hazır", color_scheme="green"),
+                rx.link("Kursa git", href=f"/kurs/{state.course_id}"),
                 rx.foreach(state.modules, module_card),
                 glossary_table(state.glossary),
                 width="100%", align="stretch", spacing="4",

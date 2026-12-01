@@ -33,7 +33,11 @@ REPORT = {
 CURRICULUM = {
     "modules": [{"title": "GİZLİ_MODÜL", "summary": "Testler", "page_urls": [PAGE["url"]],
                  "lessons": [{"title": "Fixture", "objective": "Bir fixture kullan."}]}],
-    "glossary": [{"term": "Fixture", "explanation": "Testin başlangıç verisidir.", "source_url": PAGE["url"]}],
+    "glossary": [
+        {"term": "Fixture", "explanation": "Testin başlangıç verisidir.", "source_url": PAGE["url"]},
+        {"term": "Mock", "explanation": "Sahte bağımlılıktır.", "source_url": PAGE["url"]},
+        {"term": "Setup", "explanation": "Test hazırlığıdır.", "source_url": PAGE["url"]},
+    ],
 }
 BRIEF = {
     "title": "Birim testi", "goal": "GİZLİ_HEDEF </kurs_ozeti>", "level": "orta", "level_basis": "asked",
@@ -289,7 +293,7 @@ def test_design_api_background_approve_and_retry(monkeypatch, design_script, kin
         "thread_id": "api-thread", "brief": BRIEF, "status": "grilling", "design_attempt": 0,
         "source_slug": SOURCE["slug"], "docs_url": SOURCE["docs_url"], "llm_model": "offline",
     }
-    tree = {"modules": [{"ingested_at": None}]}
+    tree = {"modules": [{"ingested_at": None, "lessons": []}]}
     setup_lock = Lock()
     ingestion_started = Event()
     ingestion_release = Event()

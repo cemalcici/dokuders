@@ -32,12 +32,13 @@ from dokuders.lessons.schemas import Block, CourseBrief, Curriculum, ExerciseBlo
 logger = logging.getLogger(__name__)
 _EVENT_KINDS = frozenset({
     "course_requested", "grilling_answer", "quiz_attempt", "exercise_feedback",
-    "chat_question", "lesson_completed", "learner_correction", "background_imported", "curriculum_decision",
+    "chat_question", "lesson_completed", "learner_correction", "background_imported", "curriculum_decision", "code_prediction",
 })
 _SECRET_KEY = re.compile(r"api[_-]?key|token|secret|passw|authorization|bearer|openrouter[_-]?key|credential", re.IGNORECASE)
 _SECRET_VALUE = re.compile(r"sk-or-[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9_-]{20,}|Bearer\s+\S{10,}")
 # Bu sabit olay kimliklerinin farklı transaction'larda ters sırayla commit edilmesini önler.
 _EVENT_WRITE_LOCK = 0x444F4B01
+_LESSON_GENERATION_LOCK = 0x444F4B09
 
 
 @contextmanager
@@ -345,7 +346,7 @@ def _owned_lesson(conn: Connection, learner_id: int, lesson_id: int, *, lock: bo
     with conn.cursor(row_factory=dict_row) as cursor:
         row = cursor.execute(
             """
-            SELECT courses.id AS course_id, lessons.content, learners.kind AS learner_kind
+            SELECT courses.id AS course_id, lessons.content, lessons.status, learners.kind AS learner_kind
             FROM courses JOIN modules ON modules.course_id = courses.id
             JOIN lessons ON lessons.module_id = modules.id
             JOIN learners ON learners.id = courses.learner_id
@@ -848,7 +849,7 @@ def save_lesson_content(
         # Yanıtlar blok indeksine bağlıdır. Denetimi ders kilidini aldıktan sonra yap.
         updated = conn.execute(
             """
-            UPDATE lessons SET content = %s, status = 'ready', adaptation_note = %s, generated_at = clock_timestamp()
+            UPDATE lessons SET content = %s, status = 'ready', generation_error = NULL, adaptation_note = %s, generated_at = clock_timestamp()
             WHERE id = %s
               AND NOT EXISTS (SELECT 1 FROM quiz_attempts WHERE lesson_id = lessons.id)
               AND NOT EXISTS (SELECT 1 FROM exercise_submissions WHERE lesson_id = lessons.id)
@@ -860,9 +861,49 @@ def save_lesson_content(
         _touch_course(conn, course_id)
 
 
-def set_lesson_status(conn: Connection, learner_id: int, lesson_id: int, status: str, *, cipher: LearnerCipher | None = None) -> None:
+def claim_lesson_generation(conn: Connection, learner_id: int, lesson_id: int, *, cipher: LearnerCipher | None = None) -> bool:
+    """Dersi üretime ayırır ve çağıranın üretim bağlantısı açıkken kilitli tutar."""
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cursor:
+        lesson = _owned_lesson(conn, learner_id, lesson_id, lock=True)
+        require_cipher(lesson["learner_kind"], learner_id, cipher, writing=True)
+        if lesson["status"] not in {"planned", "failed"}:
+            return False
+        # Bağlantı beklenmedik şekilde kapanırsa PostgreSQL oturum kilidini bırakır.
+        acquired = cursor.execute(
+            "SELECT pg_try_advisory_lock(%s, %s) AS acquired", (_LESSON_GENERATION_LOCK, lesson_id),
+        ).fetchone()["acquired"]
+        if not acquired:
+            return False
+        _touch_course(conn, lesson["course_id"])
+        conn.execute("UPDATE lessons SET status = 'generating', generation_error = NULL WHERE id = %s", (lesson_id,))
+        return True
+
+
+def recover_lesson_generation(
+    conn: Connection, learner_id: int, lesson_id: int, *, cipher: LearnerCipher | None = None, error: str,
+) -> bool:
+    """Açık bir üretim bağlantısı kalmamışsa yarım dersi tekrar denenebilir yapar."""
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cursor:
+        lesson = _owned_lesson(conn, learner_id, lesson_id, lock=True)
+        require_cipher(lesson["learner_kind"], learner_id, cipher, writing=True)
+        if lesson["status"] != "generating":
+            return False
+        acquired = cursor.execute(
+            "SELECT pg_try_advisory_xact_lock(%s, %s) AS acquired", (_LESSON_GENERATION_LOCK, lesson_id),
+        ).fetchone()["acquired"]
+        if not acquired:
+            return False
+        set_lesson_status(conn, learner_id, lesson_id, "failed", cipher=cipher, error=error)
+        return True
+
+
+def set_lesson_status(
+    conn: Connection, learner_id: int, lesson_id: int, status: str, *,
+    cipher: LearnerCipher | None = None, error: str | None = None,
+) -> None:
     """Dersin üretim durumunu ve bağlı kursun güncelleme zamanını değiştirir.
 
+    Varsa üretim hatası ziyaretçi için şifreli saklanır.
     Üretim başarısız olsa da durumun kaydedilebilmesi için bu işlem
     ders içeriğinden bağımsızdır.
 
@@ -872,6 +913,7 @@ def set_lesson_status(conn: Connection, learner_id: int, lesson_id: int, status:
         lesson_id: Güncellenecek dersin kimliği.
         status: Yeni üretim durumu.
         cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
+        error: Öğrenciye gösterilecek güvenli üretim hatası.
 
     Raises:
         LookupError: İstenen kayıt öğrenciye ait değilse veya bulunamazsa.
@@ -888,7 +930,10 @@ def set_lesson_status(conn: Connection, learner_id: int, lesson_id: int, status:
         course_id = lesson["course_id"]
         _touch_course(conn, course_id)
         # Üretim durumunu ders içeriğine dokunmadan yaz.
-        conn.execute("UPDATE lessons SET status = %s WHERE id = %s", (status, lesson_id))
+        conn.execute(
+            "UPDATE lessons SET status = %s, generation_error = %s WHERE id = %s",
+            (status, _seal_text(error, cipher, "lessons.generation_error"), lesson_id),
+        )
 
 
 def _read_lesson_content(data: dict, cipher: LearnerCipher | None) -> LessonContent:
@@ -983,6 +1028,68 @@ def _lesson_block(content: dict | None, block_index: int, cipher: LearnerCipher 
     return blocks[block_index]
 
 
+class LessonConflict(ValueError):
+    """Üretim veya deneme durumu yeni ders işlemiyle uyuşmuyor."""
+
+
+@contextmanager
+def lesson_transaction(
+    conn: Connection, learner_id: int, course_id: int, lesson_id: int, *,
+    cipher: LearnerCipher | None = None,
+) -> Iterator[None]:
+    """Ders etkileşimini ve tamamlanma kontrolünü aynı işlemde sıralar."""
+    with _event_transaction(conn, learner_id, cipher):
+        lesson = _owned_lesson(conn, learner_id, lesson_id, lock=True)
+        if lesson["course_id"] != course_id:
+            raise LookupError("Ders belirtilen kursa ait değil.")
+        if lesson["status"] != "ready":
+            raise LessonConflict("Ders henüz hazır değil.")
+        yield
+
+
+def get_lesson_activity(
+    conn: Connection, learner_id: int, lesson_id: int, *, cipher: LearnerCipher | None = None,
+) -> tuple[dict[int, list[dict]], set[int], str]:
+    """Yalnız deneme sayılarını, cevap varlığını ve öğrenme durumunu okur."""
+    lesson = _owned_lesson(conn, learner_id, lesson_id)
+    require_cipher(lesson["learner_kind"], learner_id, cipher, writing=False)
+    with conn.cursor(row_factory=dict_row) as cursor:
+        attempts = {}
+        for row in cursor.execute(
+            """SELECT block_index, chosen_option, is_correct, attempt_no
+               FROM quiz_attempts WHERE lesson_id = %s ORDER BY block_index, attempt_no""",
+            (lesson_id,),
+        ):
+            attempts.setdefault(row.pop("block_index"), []).append(row)
+        submitted = {row["block_index"] for row in cursor.execute(
+            "SELECT DISTINCT block_index FROM exercise_submissions WHERE lesson_id = %s", (lesson_id,),
+        )}
+        progress = cursor.execute("SELECT status FROM progress WHERE lesson_id = %s", (lesson_id,)).fetchone()
+    return attempts, submitted, progress["status"] if progress else "not_started"
+
+
+def has_code_prediction(
+    conn: Connection, learner_id: int, lesson_id: int, block_index: int, *,
+    cipher: LearnerCipher | None = None,
+) -> bool:
+    """Kilitli ders etkileşiminde bloğun daha önceki tahminini arar."""
+    with conn.cursor(row_factory=dict_row) as cursor:
+        rows = cursor.execute(
+            """
+            SELECT payload FROM learning_events
+            WHERE learner_id = %s AND lesson_id = %s AND kind = 'code_prediction'
+            """,
+            (learner_id, lesson_id),
+        )
+        for row in rows:
+            payload = row["payload"]
+            if cipher:
+                payload = cipher.open_json(payload, "learning_events.payload")
+            if payload.get("block_index") == block_index:
+                return True
+    return False
+
+
 def record_quiz_attempt(conn: Connection, learner_id: int, lesson_id: int, block_index: int, chosen_option: int, *, cipher: LearnerCipher | None = None) -> dict:
     """Quiz cevabını değerlendirir ve sıradaki denemeyi kaydeder.
 
@@ -1003,6 +1110,7 @@ def record_quiz_attempt(conn: Connection, learner_id: int, lesson_id: int, block
 
     Raises:
         LookupError: İstenen kayıt öğrenciye ait değilse veya bulunamazsa.
+        LessonConflict: Quiz daha önce doğru cevaplandıysa.
         ValueError: Ders içeriği, quiz bloğu veya seçenek indeksi geçersizse veya şifreleyici öğrenciye uygun değilse.
         DecryptError: Ziyaretçi içeriği açılamazsa.
     """
@@ -1025,10 +1133,14 @@ def record_quiz_attempt(conn: Connection, learner_id: int, lesson_id: int, block
                 INSERT INTO quiz_attempts (lesson_id, block_index, chosen_option, is_correct, attempt_no)
                 SELECT %s, %s, %s, %s, (count(*) + 1)::int
                 FROM quiz_attempts WHERE lesson_id = %s AND block_index = %s
+                HAVING NOT COALESCE(bool_or(is_correct), false)
                 RETURNING attempt_no
                 """,
                 (lesson_id, block_index, chosen_option, is_correct, lesson_id, block_index),
             ).fetchone()
+
+        if row is None:
+            raise LessonConflict("Bu quiz zaten doğru cevaplandı.")
 
         # Seçilen yanlış şık da dahil olmak üzere denemeyi öğrenci günlüğüne ekle.
         log_event(conn, learner_id, "quiz_attempt", {
@@ -1252,6 +1364,9 @@ def get_course_tree(conn: Connection, learner_id: int, course_id: int, *, cipher
                 jsonb_agg(jsonb_build_object(
                     'id', lessons.id,
                     'title', lessons.title,
+                    'objective', lessons.objective,
+                    'position', lessons.position,
+                    'generation_error', lessons.generation_error,
                     'status', lessons.status,
                     'progress_status', progress.status
                 ) ORDER BY lessons.position) FILTER (WHERE lessons.id IS NOT NULL),
@@ -1288,6 +1403,9 @@ def get_course_tree(conn: Connection, learner_id: int, course_id: int, *, cipher
             module["page_urls"] = [cipher.open_text(url, "modules.page_urls") for url in module["page_urls"]]
             for lesson in module["lessons"]:
                 lesson["title"] = cipher.open_text(lesson["title"], "lessons.title")
+                lesson["objective"] = cipher.open_text(lesson["objective"], "lessons.objective")
+                if lesson["generation_error"] is not None:
+                    lesson["generation_error"] = cipher.open_text(lesson["generation_error"], "lessons.generation_error")
         for entry in glossary:
             for field in ("term", "explanation", "source_url"):
                 if entry[field] is not None:

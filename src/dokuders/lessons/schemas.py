@@ -187,7 +187,7 @@ class Curriculum(BaseModel):
     """Onaya sunulacak sıralı modülleri ve kurs sözlüğünü taşır."""
 
     modules: list[ModulePlan] = Field(description="Öğrenme sırasına göre bir ile beş modül planı.")
-    glossary: list[GlossaryEntry] = Field(description="Kurs boyunca tutarlı kullanılacak teknik terimler.")
+    glossary: list[GlossaryEntry] = Field(description="Kurs boyunca tutarlı kullanılacak üç ile on iki teknik terim.")
 
     @field_validator("modules")
     @classmethod
@@ -200,7 +200,9 @@ class Curriculum(BaseModel):
     @field_validator("glossary")
     @classmethod
     def require_unique_terms(cls, glossary: list[GlossaryEntry]) -> list[GlossaryEntry]:
-        """Yinelenen sözlük terimlerini büyük küçük harf ayrımı yapmadan reddeder."""
+        """Üç ile on iki terim ister ve büyük küçük harf ayrımı yapmadan tekrarları reddeder."""
+        if not 3 <= len(glossary) <= 12:
+            raise ValueError("Sözlük üç ile on iki terim içermeli.")
         seen = set()
         for entry in glossary:
             term = entry.term.casefold()

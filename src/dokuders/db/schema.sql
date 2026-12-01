@@ -165,6 +165,8 @@ CREATE TABLE IF NOT EXISTS lessons (
     UNIQUE (module_id, position)
 );
 
+ALTER TABLE lessons ADD COLUMN IF NOT EXISTS generation_error text;
+
 -- İngilizce terimleri ve Türkçe açıklamalarını saklar. Derslerin aynı
 -- terimleri tutarlı kullanabilmesi için her terim kurs başına bir kez yer alır.
 CREATE TABLE IF NOT EXISTS glossary (
@@ -268,12 +270,12 @@ BEGIN
         WHERE conrelid = 'learning_events'::regclass AND conname = 'learning_events_kind_check'
           AND convalidated
           AND pg_get_constraintdef(oid) =
-              $check$CHECK ((kind = ANY (ARRAY['course_requested'::text, 'grilling_answer'::text, 'quiz_attempt'::text, 'exercise_feedback'::text, 'chat_question'::text, 'lesson_completed'::text, 'learner_correction'::text, 'background_imported'::text, 'curriculum_decision'::text])))$check$
+              $check$CHECK ((kind = ANY (ARRAY['course_requested'::text, 'grilling_answer'::text, 'quiz_attempt'::text, 'exercise_feedback'::text, 'chat_question'::text, 'lesson_completed'::text, 'learner_correction'::text, 'background_imported'::text, 'curriculum_decision'::text, 'code_prediction'::text])))$check$
     ) THEN
         ALTER TABLE learning_events DROP CONSTRAINT IF EXISTS learning_events_kind_check;
         ALTER TABLE learning_events ADD CONSTRAINT learning_events_kind_check CHECK (kind IN (
             'course_requested', 'grilling_answer', 'quiz_attempt', 'exercise_feedback',
-            'chat_question', 'lesson_completed', 'learner_correction', 'background_imported', 'curriculum_decision'
+            'chat_question', 'lesson_completed', 'learner_correction', 'background_imported', 'curriculum_decision', 'code_prediction'
         ));
     END IF;
 END;

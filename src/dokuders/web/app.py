@@ -4,7 +4,7 @@ import reflex as rx
 from reflex.config import get_config
 
 from dokuders.api.main import create_api
-from dokuders.web import courses, status
+from dokuders.web import courses, learning, status
 
 
 def layout(content: rx.Component) -> rx.Component:
@@ -44,9 +44,21 @@ def new_course() -> rx.Component:
     return layout(courses.page())
 
 
+def course() -> rx.Component:
+    """Ortak yerleşim içinde kurs sayfasını açar."""
+    return layout(learning.course_page())
+
+
+def lesson() -> rx.Component:
+    """Ortak yerleşim içinde ders sayfasını açar."""
+    return layout(learning.lesson_page())
+
+
 # Reflex 0.11 FastAPI dönüştürücüsünün lifespan'ını kendisi çalıştırır.
 app = rx.App(
     api_transformer=create_api(get_config().prepend_backend_path("/").rstrip("/")),
 )
 app.add_page(home, route="/", title="Durum · dokuders", on_load=status.StatusState.load)
 app.add_page(new_course, route=courses.COURSE_PATH, title="Yeni kurs · dokuders", on_load=courses.CourseState.load(True))
+app.add_page(course, route=learning.COURSE_ROUTE, title="Kurs · dokuders", on_load=learning.LearningState.load_learning)
+app.add_page(lesson, route=learning.LESSON_ROUTE, title="Ders · dokuders", on_load=learning.LearningState.load_learning)

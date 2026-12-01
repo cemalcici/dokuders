@@ -31,7 +31,12 @@ def make_course(conn, learner_id: int, slug: str, goal: str) -> tuple[int, int]:
                                    thread_id=f"probe-{slug}-{uuid4()}", embedding_model="probe")
     repo.save_curriculum(conn, learner_id, course_id, Curriculum.model_validate({
         "modules": [{"title": "M1", "summary": "", "page_urls": [], "lessons": [{"title": "D1", "objective": ""}]}],
-        "glossary": [{"term": "fixture", "explanation": "Test girdisi", "source_url": None}]}))
+        "glossary": [
+            {"term": "fixture", "explanation": "Test girdisi", "source_url": None},
+            {"term": "assertion", "explanation": "Sonuç doğrulaması", "source_url": None},
+            {"term": "mock", "explanation": "Sahte bağımlılık", "source_url": None},
+        ],
+    }))
     repo.approve_course(conn, learner_id, course_id)
     lesson_id = repo.get_course_tree(conn, learner_id, course_id)["modules"][0]["lessons"][0]["id"]
     repo.save_lesson_content(conn, learner_id, lesson_id, LessonContent.model_validate({"title": "D1", "summary": "", "blocks": [

@@ -107,21 +107,36 @@ def test_public_view_hides_answers_and_keeps_content(lesson_data):
     assert content.model_dump() == lesson_data
 
 
+def glossary_entries(terms):
+    """Şema testleri için belirtilen terimlerin sözlük girdilerini kurar."""
+    return [{"term": term, "explanation": "Test terimi.", "source_url": None} for term in terms]
+
+
 @pytest.mark.parametrize("modules", [[], [{"title": "Testler", "summary": "", "page_urls": [], "lessons": []}]])
 def test_curriculum_needs_modules_and_lessons(modules):
     """Modülsüz müfredatın ve derssiz modülün reddedildiğini doğrular."""
     with pytest.raises(ValidationError):
-        Curriculum(modules=modules, glossary=[])
+        Curriculum(modules=modules, glossary=glossary_entries(["Fixture", "Mock", "Assertion"]))
+
+
+@pytest.mark.parametrize(("size", "valid"), [(0, False), (2, False), (3, True), (12, True), (13, False)])
+def test_curriculum_glossary_size(size, valid):
+    """Müfredat sözlüğü üç ile on iki terim içermeli."""
+    modules = [{"title": "Testler", "summary": "", "page_urls": [],
+                "lessons": [{"title": "Test verisi", "objective": ""}]}]
+    glossary = glossary_entries(f"Term {i}" for i in range(size))
+    if valid:
+        assert len(Curriculum(modules=modules, glossary=glossary).glossary) == size
+    else:
+        with pytest.raises(ValidationError, match="üç ile on iki"):
+            Curriculum(modules=modules, glossary=glossary)
 
 
 def test_curriculum_rejects_duplicate_glossary_terms():
     """Sözlükte yalnız harf büyüklüğü farklı olan terimlerin reddedildiğini doğrular."""
     modules = [{"title": "Testler", "summary": "", "page_urls": [],
                 "lessons": [{"title": "Test verisi", "objective": ""}]}]
-    glossary = [
-        {"term": term, "explanation": "Testin başlangıç verisi.", "source_url": None}
-        for term in ("Fixture", "fixture")
-    ]
+    glossary = glossary_entries(["Fixture", "fixture", "Mock"])
     with pytest.raises(ValidationError, match=r"Sözlükte yinelenen terim: fixture"):
         Curriculum(modules=modules, glossary=glossary)
 
@@ -156,7 +171,7 @@ def test_curriculum_size(modules, lessons):
     module = {"title": "Testler", "summary": "", "page_urls": [],
               "lessons": [{"title": "Test verisi", "objective": ""}] * lessons}
     with pytest.raises(ValidationError):
-        Curriculum(modules=[module] * modules, glossary=[])
+        Curriculum(modules=[module] * modules, glossary=glossary_entries(["Fixture", "Mock", "Assertion"]))
 
 
 def test_scope_report_requires_evidence():

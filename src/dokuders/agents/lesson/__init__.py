@@ -1,0 +1,1 @@
+"""Kaynaklara dayalı ders yazarı."""
