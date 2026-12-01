@@ -26,13 +26,13 @@ from pydantic import ValidationError
 
 from dokuders.crypto import LearnerCipher, derive_keys, require_cipher
 from dokuders.learners import BackgroundSummary
-from dokuders.lessons.schemas import Block, CourseBrief, Curriculum, ExerciseBlock, LessonContent, QuizBlock, public_view
+from dokuders.lessons.schemas import Block, CourseBrief, Curriculum, ExerciseBlock, LessonContent, QuizBlock, ScopeReport, public_view
 
 
 logger = logging.getLogger(__name__)
 _EVENT_KINDS = frozenset({
     "course_requested", "grilling_answer", "quiz_attempt", "exercise_feedback",
-    "chat_question", "lesson_completed", "learner_correction", "background_imported",
+    "chat_question", "lesson_completed", "learner_correction", "background_imported", "curriculum_decision",
 })
 _SECRET_KEY = re.compile(r"api[_-]?key|token|secret|passw|authorization|bearer|openrouter[_-]?key|credential", re.IGNORECASE)
 _SECRET_VALUE = re.compile(r"sk-or-[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9_-]{20,}|Bearer\s+\S{10,}")
@@ -613,7 +613,7 @@ def get_course_grilling(
     course = _owned_course(conn, learner_id, course_id)
     require_cipher(course["learner_kind"], learner_id, cipher, writing=False)
     with conn.cursor(row_factory=dict_row) as cursor:
-        source = cursor.execute("SELECT slug FROM sources WHERE id = %s", (course["source_id"],)).fetchone()
+        source = cursor.execute("SELECT slug, docs_url FROM sources WHERE id = %s", (course["source_id"],)).fetchone()
     running = conn.execute(
         """
         SELECT 1 FROM pg_stat_activity
@@ -621,10 +621,11 @@ def get_course_grilling(
         """,
         (course["grilling_runner"],),
     ).fetchone()
-    return {key: course[key] for key in ("thread_id", "llm_model", "status")} | {
+    return {key: course[key] for key in ("thread_id", "llm_model", "status", "design_attempt")} | {
         "brief": _read_course_brief(course, cipher),
         "goal": cipher.open_text(course["goal"], "courses.goal") if cipher else course["goal"],
         "source_slug": source["slug"] if source else None,
+        "docs_url": source["docs_url"] if source else None,
         "running": running is not None,
     }
 
@@ -724,6 +725,47 @@ def save_curriculum(conn: Connection, learner_id: int, course_id: int, curriculu
             "UPDATE courses SET status = 'awaiting_approval', updated_at = clock_timestamp() WHERE id = %s",
             (course_id,),
         )
+
+
+def save_scope_report(
+    conn: Connection, learner_id: int, course_id: int, report: ScopeReport, *, cipher: LearnerCipher | None = None,
+) -> None:
+    """Kapsam raporunu sahiplik ve ziyaretçi şifreleyicisi doğrulandıktan sonra yazar."""
+    with (conn.transaction() if conn.autocommit else nullcontext()):
+        course = _owned_course(conn, learner_id, course_id, lock=True)
+        require_cipher(course["learner_kind"], learner_id, cipher, writing=True)
+        data = report.model_dump(mode="json")
+        if cipher:
+            data = cipher.seal_json(data, "courses.scope_report")
+        conn.execute(
+            "UPDATE courses SET scope_report = %s, updated_at = clock_timestamp() WHERE id = %s",
+            (Jsonb(data), course_id),
+        )
+
+
+def design_thread_id(thread_id: str, attempt: int = 0) -> str:
+    """İlk tasarım ve yeniden başlatmalar için kursa bağlı checkpoint kimliği üretir."""
+    return f"{thread_id}:design:{attempt}" if attempt else f"{thread_id}:design"
+
+
+def restart_course_design(conn: Connection, learner_id: int, course_id: int) -> None:
+    """İstek kilidi altında sonraki tasarım çalışmasının sıra numarasını ayırır."""
+    conn.execute(
+        "UPDATE courses SET design_attempt = design_attempt + 1 WHERE id = %s AND learner_id = %s",
+        (course_id, learner_id),
+    )
+
+
+def mark_module_ingested(conn: Connection, learner_id: int, module_id: int) -> None:
+    """Tüm sayfaları hazır olan modüle öğrenci sahipliğiyle yükleme zamanı yazar."""
+    conn.execute(
+        """
+        UPDATE modules SET ingested_at = COALESCE(ingested_at, clock_timestamp())
+        FROM courses
+        WHERE modules.id = %s AND modules.course_id = courses.id AND courses.learner_id = %s
+        """,
+        (module_id, learner_id),
+    )
 
 
 def approve_course(conn: Connection, learner_id: int, course_id: int, *, cipher: LearnerCipher | None = None) -> None:
@@ -1366,9 +1408,11 @@ def delete_learner(conn: Connection, learner_id: int) -> list[str]:
             if learner_id == get_owner_id(conn):
                 raise ValueError("Sahip öğrenci silinemez.")
             raise LookupError("Öğrenci bulunamadı.")
-        rows = cursor.execute("SELECT thread_id FROM courses WHERE learner_id = %s", (learner_id,)).fetchall()
+        rows = cursor.execute("SELECT thread_id, design_attempt FROM courses WHERE learner_id = %s", (learner_id,)).fetchall()
         cursor.execute("DELETE FROM learners WHERE id = %s AND kind = 'visitor'", (learner_id,))
-    return [row["thread_id"] for row in rows]
+    return [row["thread_id"] for row in rows] + [
+        design_thread_id(row["thread_id"], row["design_attempt"]) for row in rows if row["design_attempt"]
+    ]
 
 
 def stale_visitor_ids(conn: Connection, older_than: timedelta) -> list[int]:

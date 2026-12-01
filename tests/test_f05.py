@@ -23,7 +23,7 @@ def test_embedding_prefixes(monkeypatch, model, query, document):
     """Sahte istemcide sorgunun ve belge grubunun eğitim biçimini doğrular."""
     fake = SimpleNamespace(embed_query=lambda text: text, embed_documents=lambda texts: texts)
     monkeypatch.setattr(store, "OpenAIEmbeddings", lambda **kwargs: fake)
-    embeddings = store.get_embeddings.__wrapped__(model)
+    embeddings = store.get_embeddings(model, api_key="test-embedding-key")
     assert embeddings.embed_query("soru") == query
     assert embeddings.embed_documents(["belge", "ikinci"]) == [document, document[:-5] + "ikinci"]
 
@@ -610,7 +610,7 @@ def test_ingest_namespaces_chunk_ids_by_collection(monkeypatch):
     cursor.fetchone.side_effect = [("base-uuid",), ("prefix-uuid",)]
     monkeypatch.setenv("PG_DSN", "postgresql://offline/test")
     monkeypatch.setattr(ingest.psycopg, "connect", lambda _: connection)
-    monkeypatch.setattr(ingest, "get_vectorstore", lambda *_: fake)
+    monkeypatch.setattr(ingest, "get_vectorstore", lambda *_, **kw: fake)
 
     # Her iki varyant aynı sayfadan başlar ve ayrı collection kimliğiyle yazılır.
     text = "# Guide\n\nUse a model."

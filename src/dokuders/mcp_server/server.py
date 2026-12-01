@@ -14,6 +14,7 @@ from dokuders.mcp_server.html_links import parse_html_links
 from dokuders.mcp_server.html_to_md import html_to_markdown
 from dokuders.mcp_server.llms_txt import parse_llms_txt
 from dokuders.mcp_server.sphinx_inv import parse_objects_inv
+from dokuders.rag.chunking import page_headings
 
 mcp = FastMCP("dokuders-docs", host="0.0.0.0", port=8001)
 # HTML sayfalarını ve XHTML belgelerini aynı adapter ile işlemek için ortak tür kümesi.
@@ -140,6 +141,14 @@ async def fetch_page(url: str) -> dict[str, str]:
         "format": "text" if media_type == "text/plain" else "markdown",
         "text": text,
     }
+
+
+@mcp.tool()
+async def page_outline(url: str) -> dict:
+    """Keşif sırasında belge gövdesini taşımadan yalnız başlıkları döndürür."""
+    # shortcut: Yayıncılar ayrı bir başlık dizini sunmadığı için MCP sayfayı indirir.
+    page = await fetch_page(url)
+    return {"headings": page_headings(page["text"])}
 
 
 @mcp.custom_route("/health", methods=["GET"])

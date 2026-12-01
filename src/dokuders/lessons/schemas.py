@@ -164,14 +164,14 @@ class ModulePlan(BaseModel):
     title: str = Field(description="Modülün başlığı.")
     summary: str = Field(description="Modülün kapsadığı konuların kısa özeti.")
     page_urls: list[str] = Field(description="Onaydan sonra bu modül için çekilecek doküman sayfalarının URL'leri.")
-    lessons: list[LessonPlan] = Field(description="Öğrenme sırasına göre en az bir ders planı.")
+    lessons: list[LessonPlan] = Field(description="Öğrenme sırasına göre bir ile dört ders planı.")
 
     @field_validator("lessons")
     @classmethod
     def require_lessons(cls, lessons: list[LessonPlan]) -> list[LessonPlan]:
-        """Ders planı bulunmayan modülü reddeder."""
-        if not lessons:
-            raise ValueError("Modül en az bir ders içermeli.")
+        """Modül başına bir ile dört ders planı ister."""
+        if not 1 <= len(lessons) <= 4:
+            raise ValueError("Modül bir ile dört ders içermeli.")
         return lessons
 
 
@@ -186,15 +186,15 @@ class GlossaryEntry(BaseModel):
 class Curriculum(BaseModel):
     """Onaya sunulacak sıralı modülleri ve kurs sözlüğünü taşır."""
 
-    modules: list[ModulePlan] = Field(description="Öğrenme sırasına göre en az bir modül planı.")
+    modules: list[ModulePlan] = Field(description="Öğrenme sırasına göre bir ile beş modül planı.")
     glossary: list[GlossaryEntry] = Field(description="Kurs boyunca tutarlı kullanılacak teknik terimler.")
 
     @field_validator("modules")
     @classmethod
     def require_modules(cls, modules: list[ModulePlan]) -> list[ModulePlan]:
-        """Modül planı bulunmayan müfredatı reddeder."""
-        if not modules:
-            raise ValueError("Müfredat en az bir modül içermeli.")
+        """Müfredatta bir ile beş modül planı ister."""
+        if not 1 <= len(modules) <= 5:
+            raise ValueError("Müfredat bir ile beş modül içermeli.")
         return modules
 
     @field_validator("glossary")
@@ -299,3 +299,41 @@ class CourseBrief(BaseModel):
         if not value:
             raise ValueError("Kurs kapsamına en az bir doküman maddesi ekle.")
         return value
+
+
+class CoveredTopic(BaseModel):
+    """Kapsanan konuyu TOC sayfalarına ve doküman başlıklarına bağlar."""
+
+    topic: BriefText
+    pages: list[CourseScopeEntry] = Field(description="get_toc ile görülen dayanak sayfaları.")
+    evidence: list[BriefText] = Field(description="TOC veya sayfa başlıklarından aynen alınan kanıt.")
+
+    @model_validator(mode="after")
+    def require_support(self) -> Self:
+        """Kapsanan konu için en az bir sayfa ve başlık kanıtı ister."""
+        if not self.pages or not self.evidence:
+            raise ValueError("Kapsanan konu için sayfa ve kanıt gerekli.")
+        return self
+
+
+class MissingTopic(BaseModel):
+    """Dokümanda bulunamayan konuyu ve aramanın kapsamını taşır."""
+
+    topic: BriefText
+    checked: list[BriefText] = Field(description="Konuyu aramak için incelenen bölüm, sayfa veya başlıklar.")
+
+    @field_validator("checked")
+    @classmethod
+    def require_checks(cls, checked: list[str]) -> list[str]:
+        """Arama kapsamı olmayan eksik konu kaydını reddeder."""
+        if not checked:
+            raise ValueError("Eksik konu için bakılan yerleri belirt.")
+        return checked
+
+
+class ScopeReport(BaseModel):
+    """Öğrencinin istediği konuların dokümandaki karşılığını raporlar."""
+
+    covered: list[CoveredTopic]
+    missing: list[MissingTopic]
+    notes: str

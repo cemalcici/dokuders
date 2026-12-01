@@ -119,14 +119,14 @@ TEST_PG_DSN=postgresql://postgres:postgres@localhost:5432/dokuders uv run pytest
 
 ## F07 · Kurs ajanı I
 
-Streamlit'teki **Yeni kurs** sayfasında hedefi, isteğe bağlı kaynağı ve OpenRouter modelini seç. Önerilen şıkkı, başka bir şıkkı veya kendi cevabını gönder. Son adımda kurs özeti ve doküman bağlantıları görünür. Sayfa yenilenince kurs kimliğiyle güncel adım API'den okunur. İstersen kursa başlamadan önce özgeçmişten mesleki beyan çıkarabilirsin.
+Streamlit'teki **Yeni kurs** sayfasında hedefi, isteğe bağlı kaynağı ve OpenRouter modelini seç. Önerilen şıkkı, başka bir şıkkı veya kendi cevabını gönder. Son cevap kaydedilince kurs tasarımı başlar. Sayfa yenilenince kurs kimliğiyle güncel adım API'den okunur. İstersen kursa başlamadan önce özgeçmişten mesleki beyan çıkarabilirsin.
 
 | Yöntem ve yol | İstek ve sonuç |
 | --- | --- |
 | `GET /sources`, `GET /llms` | Kayıtlı doküman kaynakları ve seçilebilir model adayları |
 | `POST /courses` | `{"goal":"…","source_slug":null}` ile kurs kimliği ve ilk adım |
 | `POST /courses/{course_id}/answer` | `{"answer":"…","number":1}` ile sonraki adım |
-| `GET /courses/{course_id}/grilling` | Bekleyen soru, kaydedilmiş cevapla devam adımı, tamamlanan brief veya yeniden başlatma seçeneği |
+| `GET /courses/{course_id}/grilling` | Bekleyen soru, kaydedilmiş cevapla devam adımı, başlayan tasarım veya yeniden başlatma seçeneği |
 | `POST /courses/{course_id}/resume` | Kaydedilmiş cevaptan sonra görüşmeye devam eder |
 | `POST /courses/{course_id}/restart` | Tamamlanmamış görüşmeyi aynı kurs için yeni bir thread'de başlatır |
 | `POST /learner/background` | JSON `{"text":"…"}` (20.000 karakter) veya multipart `file` (2 MB ve 20 sayfaya kadar PDF) ile mesleki beyan özeti |
@@ -141,3 +141,18 @@ docker compose exec api python -m dokuders.evals.grilling --models all
 ```
 
 Tekli veya virgülle ayrılmış model kimlikleri de verilebilir. Rapor ve transcript'ler `evals/results/grilling_*` dosyalarına yazılır. `--phoenix` sentetik örnekleri `dokuders-grilling-v1` dataset'ine ekler ve ölçümleri model başına deney olarak yükler.
+
+
+## F08 · Kurs ajanı II
+
+Görüşme bitince kaynak keşifçisi dokümanın içindekilerini ve başlıklarını inceler. `page_outline` herkese açık belge sayfasını sunucuda indirir ve yalnız başlıklarını döndürür. Onaydan önce belge gövdesi saklanmaz ve embedding üretilmez. Müfredat tasarımcısı, kapsam raporundaki sayfalardan sıralı modüller, ders hedefleri ve bir terim sözlüğü hazırlar. **Yeni kurs** ekranı ilerlemeyi gösterir. Rapor ve müfredat hazır olduğunda **Onayla** ya da **Değişiklik iste** seçeneği çıkar. Değişiklik isteğinde geri bildirim yazmak gerekir. Her tasarım çalışması **Öneri 1** ile başlar ve en çok üç öneri sunar.
+
+| Yöntem ve yol | İstek ve sonuç |
+| --- | --- |
+| `GET /courses/{course_id}/design` | `designing`, `proposal`, `ingesting`, `ready` veya `error` |
+| `POST /courses/{course_id}/design/decision` | `{"decision":"reject","message":"…","proposal_number":1}` veya aynı numarayla `approve` |
+| `POST /courses/{course_id}/design/restart` | Onay öncesi yeni tasarım çalışması açar. Onaydan sonra eksik belge yüklemesini tekrar dener. |
+
+Onay, kapsam raporunu ve müfredatı tek veritabanı işlemiyle kaydeder. Arka plan işi modül sayfalarını sırayla yükler. Üretim collection'ında bulunan sayfalar paylaşılır. Yeni embedding'ler öğrencinin OpenRouter anahtarını kullanır. Bir sayfa yüklenemezse diğerleri işlenir. Yeniden deneme hazır sayfaları atlar.
+
+İlerleme satırları yalnız genel doküman başlıkları ve sayılar taşır, API sürecinin belleğinde kalır. Ziyaretçinin OpenRouter anahtarı ve oturumundan türetilen şifreleme anahtarı kendi başlattığı tasarım ve belge yükleme işleri boyunca yalnız bellekte tutulur ve hiçbir yere yazılmaz. Ziyaretçinin raporu, müfredatı ve karar olayları şifreli saklanır. Sahibin verisi şifresiz saklanır. API yeniden başlarsa ziyaretçi tasarımını yeniden başlatabilir. Sahibin bekleyen önerisi PostgreSQL checkpoint'inden okunabilir.

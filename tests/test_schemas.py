@@ -5,7 +5,7 @@ from copy import deepcopy
 import pytest
 from pydantic import ValidationError
 
-from dokuders.lessons.schemas import CourseBrief, Curriculum, LessonContent, public_view
+from dokuders.lessons.schemas import CourseBrief, Curriculum, LessonContent, ScopeReport, public_view
 from dokuders.learners import BackgroundSummary
 from dokuders.memory import ProfileUpdate
 
@@ -126,7 +126,7 @@ def test_curriculum_rejects_duplicate_glossary_terms():
         Curriculum(modules=modules, glossary=glossary)
 
 
-@pytest.mark.parametrize("model", [LessonContent, Curriculum, ProfileUpdate, BackgroundSummary, CourseBrief])
+@pytest.mark.parametrize("model", [LessonContent, Curriculum, ProfileUpdate, BackgroundSummary, CourseBrief, ScopeReport])
 def test_provider_schema_omits_unsupported_keywords(model):
     """Sağlayıcının kabul etmediği JSON Schema anahtarlarını iç içe denetler."""
     unsupported = {
@@ -148,3 +148,19 @@ def test_concepts_are_stripped_deduped_and_required(lesson_data, block_index):
     del block["concepts"]
     with pytest.raises(ValidationError):
         LessonContent.model_validate(lesson_data)
+
+
+@pytest.mark.parametrize("modules, lessons", [(0, 1), (6, 1), (1, 0), (1, 5)])
+def test_curriculum_size(modules, lessons):
+    """Müfredatın modül ve ders sınırlarını iki uçta denetler."""
+    module = {"title": "Testler", "summary": "", "page_urls": [],
+              "lessons": [{"title": "Test verisi", "objective": ""}] * lessons}
+    with pytest.raises(ValidationError):
+        Curriculum(modules=[module] * modules, glossary=[])
+
+
+def test_scope_report_requires_evidence():
+    """Kanıtsız bir kapsanan konunun rapora girmesini engeller."""
+    page = {"section": "", "title": "Testler", "url": "https://docs.example.org/testing"}
+    with pytest.raises(ValidationError):
+        ScopeReport(covered=[{"topic": "Testler", "pages": [page], "evidence": []}], missing=[], notes="")

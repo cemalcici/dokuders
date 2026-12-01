@@ -15,7 +15,7 @@ def test_ingest_prefixes_headings_by_default(monkeypatch):
     cursor.fetchone.return_value = ("collection-id",)
     monkeypatch.setenv("PG_DSN", "postgresql://offline/test")
     monkeypatch.setattr(ingest.psycopg, "connect", connect)
-    monkeypatch.setattr(ingest, "get_vectorstore", lambda *_: store)
+    monkeypatch.setattr(ingest, "get_vectorstore", lambda *_, **kw: store)
 
     assert ingest.ingest_markdown("# Guide\n\nUse a model.", "page", "dbt") == 1
 

@@ -1264,3 +1264,84 @@ def test_background_endpoint_only_persists_sealed_summary(monkeypatch, committed
     model = get_learner_model(conn, store, learner_id, cipher=cipher)
     assert any(summary_marker in value.text for value in model.observations)
     assert raw_marker not in model.model_dump_json()
+
+
+@pytest.mark.parametrize("fail_approval", [False, True])
+def test_f08_approval_transaction_and_sealing(monkeypatch, committed_learner_events, fail_approval):
+    """HITL onayı, kapsam ve müfredatı birlikte açar ve ziyaretçi olayını şifreler."""
+    from test_f08 import CURRICULUM, REPORT, SOURCE, ScriptedDesign, calls
+    from dokuders.agents.course import design
+    from dokuders.agents.course.progress import ProgressBoard
+    from dokuders.api import courses, learner
+    from dokuders.lessons.schemas import ScopeReport
+
+    conn, learner_id, course_id, _, cipher = committed_learner_events
+    monkeypatch.setenv("PG_DSN", os.environ["TEST_PG_DSN"])
+    monkeypatch.setattr(design, "DESIGN_SYSTEM_PROMPT", "Müfredatı öner.")
+    monkeypatch.setattr(design, "load_skill_prompt", lambda path: "Tek bir tasarım görevi.")
+    monkeypatch.setattr(courses, "design_progress", ProgressBoard())
+    model = ScriptedDesign(messages=iter(()), custom_script=[("main", calls("propose_curriculum", "approve"))],
+                           custom_seen=[])
+    monkeypatch.setattr(courses, "make_llm", lambda ctx: model)
+    ctx = learner.LearnerContext(learner_id, "visitor", cipher, "offline", "GİZLİ_API_ANAHTARI")
+    report = ScopeReport.model_validate(REPORT)
+    brief = CourseBrief(
+        title="Birim testi", goal="Birim testi öğrenmek", source_slug="dbt", level="orta", level_basis="asked",
+        scope_include=[REPORT["covered"][0]["pages"][0]], scope_exclude=[], not_in_docs=[], answers=[],
+    )
+    repo.save_course_brief(conn, learner_id, course_id, brief, cipher=cipher)
+    with pytest.raises(ValueError, match="şifresiz yazılamaz"):
+        repo.save_scope_report(conn, learner_id, course_id, report)
+
+    workers = []
+    real_thread = courses.Thread
+
+    def start_thread(*args, **kwargs):
+        """Arka plan işine test sonunda güvenle join edebilmek için referans tutar."""
+        worker = real_thread(*args, **kwargs)
+        workers.append(worker)
+        return worker
+
+    def reject_approval(*args, **kwargs):
+        """İlk iki yazıdan sonra bir hata oluşturup dış transaction'ı sınar."""
+        raise RuntimeError("GİZLİ_HATA")
+
+    ingestions = []
+    monkeypatch.setattr(courses, "Thread", start_thread)
+    monkeypatch.setattr(courses, "ingest_course_pages", lambda *args: ingestions.append(args[1]) or True)
+    if fail_approval:
+        monkeypatch.setattr(repo, "approve_course", reject_approval)
+    course = repo.get_course_grilling(conn, learner_id, course_id, cipher=cipher)
+    graph, run = courses.design_graph(conn, ctx, course_id, course)
+    try:
+        # Taslak kanallarını doldur ve gerçek HITL kesintisinde bekle.
+        graph.invoke({"messages": [("human", "Öner")], "scope_report": REPORT, "curriculum": CURRICULUM}, config=run)
+        assert courses.pending_proposal(graph.get_state(run).interrupts)
+        feedback = "GIZLI_KARAR_ISARETI_42"
+        request = courses.DecisionRequest(decision="approve", proposal_number=1, message=feedback)
+        assert courses.course_design_decision(course_id, request, ctx) == {"status": "designing"}
+        workers[0].join(10)
+        assert not workers[0].is_alive()
+
+        row = conn.execute(
+            "SELECT payload FROM learning_events WHERE course_id = %s AND kind = 'curriculum_decision'", (course_id,),
+        ).fetchone()
+        assert is_sealed(row["payload"]) and feedback not in str(row["payload"])
+        assert cipher.open_json(row["payload"], "learning_events.payload") == {
+            "decision": "approve", "message": feedback,
+        }
+        stored = conn.execute("SELECT status, scope_report FROM courses WHERE id = %s", (course_id,)).fetchone()
+        tree = repo.get_course_tree(conn, learner_id, course_id, cipher=cipher)
+        if fail_approval:
+            assert stored == {"status": "grilling", "scope_report": None}
+            assert tree["modules"] == [] and not ingestions
+        else:
+            assert stored["status"] == "active" and is_sealed(stored["scope_report"])
+            assert REPORT["covered"][0]["topic"] not in str(stored["scope_report"])
+            assert tree["scope_report"] == REPORT and tree["modules"][0]["title"] == CURRICULUM["modules"][0]["title"]
+            assert tree["modules"][0]["lessons"][0]["progress_status"] == "not_started"
+            assert ingestions == [course_id]
+    finally:
+        for worker in workers:
+            worker.join(10)
+        graph.checkpointer.delete_thread(run["configurable"]["thread_id"])

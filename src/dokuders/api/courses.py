@@ -1,31 +1,43 @@
 """Kurs görüşmesini HTTP istekleri arasında sürdürür ve öğrenci beyanlarını alır."""
 
 import logging
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import replace
+from threading import Lock, Thread
+from typing import Literal
 from uuid import uuid4
 
 import psycopg
 from fastapi import APIRouter, HTTPException, Request
 from langchain_core.messages import HumanMessage
+from langgraph.pregel._task_status import read_task_statuses
 from langgraph.types import Command
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from dokuders import config, memory
-from dokuders.agents.course.agent import build_course_agent, first_message
+from dokuders.agents.course.agent import build_course_agent, first_message, learner_prompt_parts
+from dokuders.agents.course.design import MAX_PROPOSALS, NO_COVERAGE, PROPOSAL_LIMIT, build_design_agent, first_design_message
+from dokuders.agents.course.progress import ProgressBoard
 from dokuders.agents.course.tools import finished_brief, list_sources
 from dokuders.api.background import read_background, summarize_background
 from dokuders.api.learner import CurrentLearner, LearnerContext, make_llm
 from dokuders.db import repo
 from dokuders.learners import BackgroundSummary
+from dokuders.lessons.schemas import CourseBrief
 from dokuders.observability import traced_for
+from dokuders.rag.lazy import ingest_course_pages
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 # Görüşme durumunu ve çalışma işaretini yalnız kısa DB işlemlerinde sıralar.
 _COURSE_REQUEST_LOCK = 0x444F4B07
 _FINISH_NUDGE = "grilling-finish-nudge"
+design_progress = ProgressBoard()
+# shortcut: Dört iş sınırı süreç başına uygulanır. Birden çok worker gerekirse sınırı DB'de paylaş.
+_design_workers = set()
+_design_workers_lock = Lock()
 
 
 class CourseRequest(BaseModel):
@@ -56,6 +68,21 @@ class AnswerRequest(BaseModel):
         if not value.strip():
             raise ValueError("Cevap boş olamaz.")
         return value.strip()
+
+
+class DecisionRequest(BaseModel):
+    """Onay veya düzeltme isteğini ekrandaki öneri numarasıyla taşır."""
+
+    decision: Literal["approve", "reject"]
+    message: str | None = Field(default=None, max_length=2000)
+    proposal_number: int = Field(ge=1)
+
+    @model_validator(mode="after")
+    def validate_reject_message(self):
+        """Düzeltme isteğinde öğrencinin geri bildirimi gereklidir."""
+        if self.decision == "reject" and not (self.message or "").strip():
+            raise ValueError("Neyin değişmesini istediğini yaz.")
+        return self
 
 
 @contextmanager
@@ -160,7 +187,7 @@ def next_step(conn, ctx: LearnerContext, course_id: int, state, answers: dict[in
                 "status": "error", "message": "Kurs özeti kayıtlı kurs kaynağıyla eşleşmedi.",
                 "restart_url": restart_url,
             }
-        return {"status": "done", "brief": brief}
+        return start_design(ctx, course_id, reset=True)
     return {
         "status": "error", "message": "Kurs görüşmesi tamamlanamadı. Görüşmeyi yeniden başlatabilirsin.",
         "restart_url": restart_url,
@@ -245,7 +272,7 @@ def course_step(course_id: int, ctx: LearnerContext, *, answer: AnswerRequest | 
         with course_lock(conn, ctx):
             course = repo.get_course_grilling(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
             if course["brief"] is not None:
-                return {"status": "done", "brief": course["brief"]}
+                return {"status": "designing"}
             ctx = replace(ctx, llm_model=course["llm_model"] or ctx.llm_model)
             graph, run = graph_for(conn, ctx, course)
             with traced_for(ctx):
@@ -253,7 +280,7 @@ def course_step(course_id: int, ctx: LearnerContext, *, answer: AnswerRequest | 
             answers = recorded_answers(conn, ctx, course_id, course, state)
             step = next_step(conn, ctx, course_id, state, answers, running=course["running"])
             if answer is not None:
-                if answer.number in answers or step["status"] in {"done", "expired", "error"}:
+                if answer.number in answers or step["status"] in {"designing", "expired", "error"}:
                     return step
                 if step["status"] != "question" or step["question"]["number"] != answer.number:
                     raise HTTPException(409, "Bu numarada bekleyen bir soru yok. Güncel görüşme adımını aç.")
@@ -315,6 +342,256 @@ def restart_course(course_id: int, ctx: CurrentLearner):
             logger.warning("Önceki kurs checkpoint'i temizlenemedi (%s).", type(error).__name__)
         step = run_course(conn, ctx, course_id, course, graph, run, payload)
         return {"course_id": course_id, **step}
+
+
+def design_graph(conn, ctx: LearnerContext, course_id: int, course: dict):
+    """Tasarım grafiğini kayıtlı kaynak, model ve ayrı checkpoint kimliğiyle kurar."""
+    ctx = replace(ctx, llm_model=course["llm_model"] or ctx.llm_model)
+    graph = build_design_agent(make_llm(ctx), memory.checkpointer_for(conn, ctx.learner_id))
+    run = {
+        "configurable": {
+            "thread_id": repo.design_thread_id(course["thread_id"], course["design_attempt"]),
+            "design_source": course["source_slug"],
+            "course_id": course_id,
+            # Özel nesne yalnız çalıştırma config'inde yaşar; checkpoint metadata'sına girmez.
+            "__learner_context": ctx,
+        },
+        "recursion_limit": 100,
+    }
+    return graph, run
+
+
+def pending_proposal(interrupts) -> bool:
+    """Checkpoint'te müfredat için bekleyen tek HITL kesintisini tanır."""
+    if len(interrupts) != 1:
+        return False
+    value = interrupts[0].value
+    return isinstance(value, dict) and [
+        item["name"] for item in value.get("action_requests", [])
+    ] == ["propose_curriculum"]
+
+
+def run_design(ctx: LearnerContext, course_id: int, decision: dict | None, ingest_only: bool) -> None:
+    """Tasarımı veya yüklemeyi iş parçacığına özel gizlilik bağlamında yürütür."""
+    checkpointer = None
+    thread_id = None
+    with traced_for(ctx):
+        try:
+            with learner_connection(ctx) as conn:
+                # İsteğin brief, karar veya yeniden başlatma yazısını commit etmesini bekle.
+                with course_lock(conn, ctx):
+                    course = repo.get_course_grilling(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+                if not ingest_only:
+                    graph, run = design_graph(conn, ctx, course_id, course)
+                    checkpointer = graph.checkpointer
+                    thread_id = run["configurable"]["thread_id"]
+                    if decision is None or "brief" not in graph.get_state(run).values:
+                        brief = CourseBrief.model_validate(course["brief"])
+                        model = memory.get_learner_model(conn, memory.get_store(), ctx.learner_id, cipher=ctx.cipher)
+                        inputs = {
+                            "brief": brief.model_dump(mode="json"),
+                            "source": {"slug": course["source_slug"], "docs_url": course["docs_url"]},
+                            "learner_model": next(iter(learner_prompt_parts(model)), ""),
+                        }
+                    else:
+                        inputs = {}
+                    if decision is None:
+                        payload = inputs | {"messages": [("human", first_design_message(model, brief, course["docs_url"]))]}
+                    else:
+                        payload = Command(resume={"decisions": [decision]}, update=inputs)
+
+                    # Güncellemeler öğrenci metni içerebilir. Panoya yalnız araçların özel olayları girer.
+                    for _, mode, event in graph.stream(
+                        payload, config=run, stream_mode=["updates", "custom"], subgraphs=True,
+                    ):
+                        if mode == "custom":
+                            design_progress.add(course_id, event["stage"], event["text"])
+
+                    state = graph.get_state(run)
+                    if pending_proposal(state.interrupts):
+                        design_progress.set_status(course_id, "proposal")
+                        return
+                    if state.values.get("proposal_count", 0) > MAX_PROPOSALS:
+                        design_progress.set_status(course_id, "limit")
+                        return
+                    course = repo.get_course_grilling(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+                    if course["status"] != "active":
+                        design_progress.set_status(course_id, "error")
+                        return
+
+                # Onay aracı commit edildikten sonra işi aynı arka plan thread'i devralır.
+                design_progress.set_status(course_id, "ingesting")
+                ready = ingest_course_pages(ctx, course_id, lambda stage, text: design_progress.add(course_id, stage, text))
+                design_progress.set_status(course_id, "done" if ready else "error")
+        except Exception as error:
+            logger.warning("Kurs tasarım işi tamamlanamadı (%s).", type(error).__name__)
+            design_progress.set_status(course_id, "error")
+        finally:
+            # Silme, modelin son checkpoint yazısından önce gerçekleşmiş olabilir.
+            # Çalışan thread'de kalan bağlam burada bırakılır.
+            try:
+                with learner_connection(ctx) as conn, course_lock(conn, ctx):
+                    repo.get_course_grilling(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+            except HTTPException as error:
+                if error.status_code == 404:
+                    if checkpointer is not None:
+                        memory.delete_learner_threads(checkpointer, [thread_id])
+                    design_progress.discard(course_id)
+            except Exception as error:
+                logger.warning("Tasarım işi sonu denetlenemedi (%s).", type(error).__name__)
+
+
+def start_design(
+    ctx: LearnerContext, course_id: int, *, decision: dict | None = None, reset=False, ingest_only=False,
+    prepare: Callable[[], None] | None = None,
+) -> dict:
+    """İstek kilidi altında işi ayırır ve öğrenciyi bekletmeden iş parçacığını başlatır."""
+    with _design_workers_lock:
+        current, _ = design_progress.snapshot(course_id)
+        if course_id in _design_workers or current in {"designing", "ingesting"}:
+            return {"status": current or "designing"}
+        if len(_design_workers) >= 4:
+            raise HTTPException(429, "Sunucu meşgul, birazdan tekrar dene.")
+        _design_workers.add(course_id)
+
+    def worker():
+        """Arka plan işi bitince süreçteki yerini boşaltır."""
+        try:
+            run_design(ctx, course_id, decision, ingest_only)
+        finally:
+            with _design_workers_lock:
+                _design_workers.remove(course_id)
+
+    status = "ingesting" if ingest_only else "designing"
+    started = False
+    try:
+        if prepare is not None:
+            prepare()
+        design_progress.set_status(course_id, status, reset=reset)
+        try:
+            Thread(target=worker, daemon=True).start()
+            started = True
+        except RuntimeError:
+            design_progress.set_status(course_id, "error")
+    finally:
+        if not started:
+            with _design_workers_lock:
+                _design_workers.remove(course_id)
+    return {"status": status}
+
+
+def design_status(conn, ctx: LearnerContext, course_id: int, course: dict) -> dict:
+    """Onay durumunu checkpoint'ten, ders ağacını kalıcı kayıttan döndürür."""
+    status, progress = design_progress.snapshot(course_id)
+    if status == "ingesting":
+        return {"status": "ingesting", "progress": progress}
+    if status == "done" or course["status"] in {"active", "completed"}:
+        tree = repo.get_course_tree(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+        if all(module["ingested_at"] is not None for module in tree["modules"]):
+            return {"status": "ready", "course_tree": tree}
+        if status == "designing":
+            return {"status": "ingesting", "progress": progress}
+    elif status == "designing":
+        return {"status": status, "progress": progress}
+    elif course["brief"] is not None:
+        with traced_for(ctx):
+            try:
+                if status == "error":
+                    # Model başlatılamasa da bekleyen onayı doğrudan checkpoint'ten okuyabil.
+                    saver = memory.checkpointer_for(conn, ctx.learner_id)
+                    thread_id = repo.design_thread_id(course["thread_id"], course["design_attempt"])
+                    saved = saver.get_tuple({"configurable": {"thread_id": thread_id}})
+                    values = saved.checkpoint["channel_values"] if saved else {}
+                    tasks = read_task_statuses(saved.pending_writes or []) if saved else {}
+                    interrupts = [interrupt for task in tasks.values() for interrupt in task.pending_interrupts]
+                else:
+                    graph, run = design_graph(conn, ctx, course_id, course)
+                    state = graph.get_state(run)
+                    values, interrupts = state.values, state.interrupts
+            except Exception as error:
+                logger.warning("Tasarım checkpoint'i okunamadı (%s).", type(error).__name__)
+            else:
+                if pending_proposal(interrupts):
+                    step = {
+                        "status": "proposal", "curriculum": values["curriculum"],
+                        "scope_report": values["scope_report"],
+                        "proposal_number": values.get("proposal_count", 0) + 1,
+                        "progress": progress,
+                    }
+                    if status == "error":
+                        step["error"] = "Son karar işlenemedi. Tekrar deneyebilirsin."
+                    return step
+                report = values.get("scope_report")
+                if report is not None and not report["covered"]:
+                    status = "no_coverage"
+                elif values.get("proposal_count", 0) > MAX_PROPOSALS:
+                    status = "limit"
+
+    message = "Kurs tasarımı tamamlanamadı. Yeniden başlatabilirsin."
+    if course["status"] in {"active", "completed"}:
+        message = "Bazı sayfalar yüklenemedi. Yüklemeyi yeniden deneyebilirsin."
+    elif status == "limit":
+        message = PROPOSAL_LIMIT
+    elif status == "no_coverage":
+        message = NO_COVERAGE
+    return {"status": "error", "message": message, "restart_url": f"/courses/{course_id}/design/restart"}
+
+
+@router.get("/courses/{course_id}/design")
+def course_design(course_id: int, ctx: CurrentLearner):
+    """Öğrencinin sahip olduğu kursun tasarım adımını döndürür."""
+    with traced_for(ctx), learner_connection(ctx) as conn, course_lock(conn, ctx):
+        course = repo.get_course_grilling(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+        return design_status(conn, ctx, course_id, course)
+
+
+@router.post("/courses/{course_id}/design/decision")
+def course_design_decision(course_id: int, request: DecisionRequest, ctx: CurrentLearner):
+    """Güncel önerinin kararını olay olarak yazar ve grafiği arka planda sürdürür."""
+    with traced_for(ctx), learner_connection(ctx) as conn, course_lock(conn, ctx):
+        course = repo.get_course_grilling(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+        step = design_status(conn, ctx, course_id, course)
+        if step["status"] in {"designing", "ingesting", "ready"}:
+            return step
+        if step["status"] != "proposal" or request.proposal_number != step["proposal_number"]:
+            raise HTTPException(409, "Bu numarada bekleyen bir müfredat önerisi yok.")
+        message = (request.message or "").strip() or None
+
+        def log_decision():
+            """Kapasite ayrıldıktan sonra kararı olay günlüğüne yazar."""
+            repo.log_event(
+                conn, ctx.learner_id, "curriculum_decision", {"decision": request.decision, "message": message},
+                course_id=course_id, cipher=ctx.cipher,
+            )
+
+        decision = {"type": request.decision}
+        if request.decision == "reject":
+            decision["message"] = message
+        return start_design(ctx, course_id, decision=decision, prepare=log_decision)
+
+
+@router.post("/courses/{course_id}/design/restart")
+def course_design_restart(course_id: int, ctx: CurrentLearner):
+    """Onay öncesinde yeni thread açar veya eksik belge yüklemesini yeniden dener."""
+    with traced_for(ctx), learner_connection(ctx) as conn, course_lock(conn, ctx):
+        course = repo.get_course_grilling(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+        status, _ = design_progress.snapshot(course_id)
+        if course["brief"] is None:
+            raise HTTPException(409, "Kurs özeti tamamlanmalı.")
+        if status in {"designing", "ingesting"}:
+            return {"status": status}
+        if course["status"] in {"active", "completed"}:
+            step = design_status(conn, ctx, course_id, course)
+            return step if step["status"] == "ready" else start_design(ctx, course_id, reset=True, ingest_only=True)
+        def restart():
+            """Kapasite ayrıldıktan sonra tasarım checkpoint’ini yeniler."""
+            checkpointer = memory.checkpointer_for(conn, ctx.learner_id)
+            memory.delete_learner_threads(checkpointer, [
+                repo.design_thread_id(course["thread_id"], course["design_attempt"]),
+            ])
+            repo.restart_course_design(conn, ctx.learner_id, course_id)
+
+        return start_design(ctx, course_id, reset=True, prepare=restart)
 
 
 def import_background(ctx: LearnerContext, raw: str | bytes) -> BackgroundSummary:

@@ -1,6 +1,21 @@
 -- Embedding araması için gereken pgvector uzantısını tekrar başlatmalarda da güvenle hazırla.
 CREATE EXTENSION IF NOT EXISTS vector;
 
+-- PGVector ile aynı şemayı sağlayıcı anahtarı olmadan hazırla.
+CREATE TABLE IF NOT EXISTS langchain_pg_collection (
+    uuid uuid PRIMARY KEY,
+    name varchar UNIQUE NOT NULL,
+    cmetadata json
+);
+CREATE TABLE IF NOT EXISTS langchain_pg_embedding (
+    id varchar PRIMARY KEY,
+    collection_id uuid REFERENCES langchain_pg_collection(uuid) ON DELETE CASCADE,
+    embedding vector,
+    document varchar,
+    cmetadata jsonb
+);
+CREATE INDEX IF NOT EXISTS ix_cmetadata_gin ON langchain_pg_embedding USING gin (cmetadata jsonb_path_ops);
+
 -- Dokümantasyon kaynaklarının kök URL'sini ve içindekiler biçimini saklar.
 CREATE TABLE IF NOT EXISTS sources (
     id serial PRIMARY KEY,
@@ -90,6 +105,7 @@ CREATE TABLE IF NOT EXISTS courses (
 ALTER TABLE courses ALTER COLUMN source_id DROP NOT NULL;
 ALTER TABLE courses ADD COLUMN IF NOT EXISTS brief jsonb;
 ALTER TABLE courses ADD COLUMN IF NOT EXISTS grilling_runner text;
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS design_attempt int NOT NULL DEFAULT 0;
 
 -- "Verilerimi sil" öğrencinin tamamını siler; kurslar ve alt kayıtlar da silinir.
 DO $$
@@ -252,12 +268,12 @@ BEGIN
         WHERE conrelid = 'learning_events'::regclass AND conname = 'learning_events_kind_check'
           AND convalidated
           AND pg_get_constraintdef(oid) =
-              $check$CHECK ((kind = ANY (ARRAY['course_requested'::text, 'grilling_answer'::text, 'quiz_attempt'::text, 'exercise_feedback'::text, 'chat_question'::text, 'lesson_completed'::text, 'learner_correction'::text, 'background_imported'::text])))$check$
+              $check$CHECK ((kind = ANY (ARRAY['course_requested'::text, 'grilling_answer'::text, 'quiz_attempt'::text, 'exercise_feedback'::text, 'chat_question'::text, 'lesson_completed'::text, 'learner_correction'::text, 'background_imported'::text, 'curriculum_decision'::text])))$check$
     ) THEN
         ALTER TABLE learning_events DROP CONSTRAINT IF EXISTS learning_events_kind_check;
         ALTER TABLE learning_events ADD CONSTRAINT learning_events_kind_check CHECK (kind IN (
             'course_requested', 'grilling_answer', 'quiz_attempt', 'exercise_feedback',
-            'chat_question', 'lesson_completed', 'learner_correction', 'background_imported'
+            'chat_question', 'lesson_completed', 'learner_correction', 'background_imported', 'curriculum_decision'
         ));
     END IF;
 END;

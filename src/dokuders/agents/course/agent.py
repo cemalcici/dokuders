@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from operator import add
 from pathlib import Path
 from typing import Annotated, NotRequired
@@ -11,7 +10,7 @@ from langchain.agents.middleware import AgentMiddleware, AgentState, after_model
 from langchain_core.messages import AIMessage, ToolMessage
 
 from dokuders.agents.course.tools import ask_learner, finish_grilling, get_toc, list_sources, page_outline
-from dokuders.memory import LearnerModel, context_for_prompt
+from dokuders.memory import LearnerModel, context_for_prompt, strip_prompt_tags
 
 try:
     from deepagents import FilesystemMiddleware, create_deep_agent
@@ -31,7 +30,6 @@ except ModuleNotFoundError as error:
     SYSTEM_PROMPT = None
 
 COURSE_AGENT_DIR = Path(__file__).parent
-_LEARNER_TAG = re.compile(r"<\s*/?\s*ogrenci\s*_\s*(?:istegi|modeli)\s*>", re.IGNORECASE)
 
 
 class CourseAgentState(DeepAgentState):
@@ -92,18 +90,22 @@ def serialize_grilling_tools(state, runtime):
     Returns:
         Gerekirse tek tool çağrısıyla değiştirilen model mesajı.
     """
-    # Doküman aramaları paralel çalışabilir; görüşme adımını tek başına işle.
     message = state["messages"][-1]
+    edited = serialize_tool_calls(message, {"ask_learner", "finish_grilling"})
+    return {"messages": [edited]} if edited is not message else None
+
+
+def serialize_tool_calls(message, names: set[str]):
+    """Belirtilen araçlardan önce gelen çağrıları tutar veya aracı tek başına bırakır."""
     if isinstance(message, AIMessage) and len(message.tool_calls) > 1:
         for index, call in enumerate(message.tool_calls):
-            if call["name"] in {"ask_learner", "finish_grilling"}:
-                # Önce gelen kaynak araçlarını çalıştır; model sonuçla yeni bir adım üretsin.
+            if call["name"] in names:
                 calls = message.tool_calls[:index] or [call]
                 extra = {key: value for key, value in message.additional_kwargs.items() if key != "tool_calls"}
-                return {"messages": [message.model_copy(update={
+                return message.model_copy(update={
                     "content": message.text, "tool_calls": calls, "invalid_tool_calls": [], "additional_kwargs": extra,
-                })]}
-    return None
+                })
+    return message
 
 
 def build_course_agent(llm, checkpointer):
@@ -156,10 +158,15 @@ def first_message(model: LearnerModel, goal: str, source_slug: str | None) -> st
         Kurs ajanına verilecek ilk öğrenci mesajı.
     """
     # Yalnız etkin profil bilgisi varsa öğrenci modeli bloğunu ekle.
-    parts = []
-    if model.concepts or any(item.status == "active" for item in model.observations):
-        parts.append(context_for_prompt(model))
-    parts.append(f"<ogrenci_istegi>{_LEARNER_TAG.sub('', goal)}</ogrenci_istegi>")
+    parts = learner_prompt_parts(model)
+    parts.append(f"<ogrenci_istegi>{strip_prompt_tags(goal)}</ogrenci_istegi>")
     if source_slug is not None:
         parts.append(f"Seçilen kaynak (sunucu): {source_slug}")
     return "\n\n".join(parts)
+
+
+def learner_prompt_parts(model: LearnerModel) -> list[str]:
+    """İlk mesaja yalnız etkin öğrenci profili bağlamını ekler."""
+    if model.concepts or any(item.status == "active" for item in model.observations):
+        return [context_for_prompt(model)]
+    return []

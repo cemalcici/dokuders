@@ -2,26 +2,20 @@
 
 import asyncio
 import json
-import re
 from typing import Literal
 
 import psycopg
 from langchain.tools import ToolRuntime, tool
 from langchain_core.messages import ToolMessage
+from langgraph.config import get_stream_writer
 from langgraph.types import Command, interrupt
 from psycopg.rows import dict_row
 from pydantic import ValidationError
 
 from dokuders.config import get_pg_dsn
 from dokuders.lessons.schemas import CourseBrief
-from dokuders.rag.chunking import _FENCED_CODE
+from dokuders.rag.chunking import page_headings
 from dokuders.rag.ingest import call_mcp_tool, fetch_page_via_mcp
-
-_HEADING = re.compile(
-    r"^ {0,3}(#{1,3})[ \t]+([^\n]+)$"
-    r"|^ {0,3}([^ \t#>\n][^\n]*)\n {0,3}(=+|-+)[ \t]*\r?$",
-    re.MULTILINE,
-)
 
 
 def list_sources() -> list[dict]:
@@ -51,11 +45,15 @@ def get_toc(
     """
     # Modelin ürettiği URL'yi ağ çağrısından önce kayıtlı doküman köküne bağla.
     source = next((item for item in list_sources() if item["docs_url"].rstrip("/") == url.rstrip("/")), None)
-    if source is None:
+    run = runtime.config.get("configurable", {})
+    design_source = run.get("design_source")
+    if source is None or (design_source is not None and source["slug"] != design_source):
         return Command(update={"messages": [ToolMessage(
             name="get_toc", tool_call_id=runtime.tool_call_id, status="error",
             content="list_sources ile bulunan kayıtlı bir docs_url kullan.",
         )]})
+    if design_source is not None:
+        get_stream_writer()({"stage": "discovery", "text": f"İçindekiler okunuyor: {source['name']}"})
     toc = asyncio.run(call_mcp_tool("get_toc", url=source["docs_url"], section=section, query=query, limit=limit))
     entries = [
         {"source_slug": source["slug"], "section": item["section"].strip(),
@@ -73,26 +71,24 @@ def get_toc(
 
 
 @tool
-def page_outline(url: str, runtime: ToolRuntime) -> dict | str:
+def page_outline(url: str, runtime: ToolRuntime) -> dict | str | Command:
     """Bu görüşmenin TOC çıktısında görülen sayfanın ilk 60 h1–h3 başlığını getirir."""
     entry = next((item for item in runtime.state.get("toc_entries", []) if item["url"] == url), None)
     if entry is None:
         return "Yalnız bu görüşmede get_toc ile görülen sayfa adreslerini kullan."
 
-    markdown = _FENCED_CODE.sub("\n", asyncio.run(fetch_page_via_mcp(url)))
-    headings = []
-    for match in _HEADING.finditer(markdown):
-        hashes, atx, setext, underline = match.groups()
-        if hashes:
-            level = len(hashes)
-            text = re.sub(r"(?:^|[ \t]+)#+[ \t]*$", "", atx.strip())
-        else:
-            level = 1 if underline.startswith("=") else 2
-            text = setext.strip()
-        if text:
-            headings.append({"level": level, "text": text})
-            if len(headings) == 60:
-                break
+    if runtime.config.get("configurable", {}).get("design_source") is not None:
+        get_stream_writer()({"stage": "discovery", "text": f"Başlıklar okunuyor: {entry['title']}"})
+        headings = asyncio.run(call_mcp_tool("page_outline", url=url))["headings"]
+        return Command(update={
+            "outline_headings_by_url": {url: [item["text"] for item in headings]},
+            "messages": [ToolMessage(
+                name="page_outline", tool_call_id=runtime.tool_call_id,
+                content=json.dumps({"url": url, "title": entry["title"], "headings": headings}, ensure_ascii=False),
+            )],
+        })
+
+    headings = page_headings(asyncio.run(fetch_page_via_mcp(url)))
     return {"url": url, "title": entry["title"], "headings": headings}
 
 

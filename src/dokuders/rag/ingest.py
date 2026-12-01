@@ -4,6 +4,7 @@ import json
 from uuid import NAMESPACE_URL, uuid5
 
 import psycopg
+from langchain_core.embeddings import Embeddings
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 from mcp.types import TextContent
@@ -83,6 +84,8 @@ def ingest_markdown(
     model: str | None = None,
     collection: str | None = None,
     heading_prefix: bool = HEADING_PREFIX,
+    api_key: str | None = None,
+    embeddings: Embeddings | None = None,
 ) -> int:
     """Sayfanın chunk'larını ve embedding'lerini kaydeder, chunk sayısını döndürür.
 
@@ -97,6 +100,8 @@ def ingest_markdown(
         model: Embedding modeli. Boşsa ortamda seçilen model kullanılır.
         collection: Hedef collection. Boşsa model adı kullanılır.
         heading_prefix: Başlık yolunu chunk metninin başına ekler.
+        api_key: Sayfa embedding ücretini karşılayan öğrenci anahtarı.
+        embeddings: Varsa hazır collection için yeniden kullanılacak embedding istemcisi.
 
     Returns:
         Yeni chunk sayısı. Boş metin hiç chunk üretmezse sıfır.
@@ -109,13 +114,14 @@ def ingest_markdown(
     model = model or EMBEDDING_MODEL
     collection = collection or model
     docs = chunk_markdown(text, url, source, heading_prefix=heading_prefix)
-    store = get_vectorstore(model, collection)
+    if embeddings is None:
+        embeddings = get_vectorstore(model, collection, api_key=api_key).embeddings
 
     # Dış embedding çağrısını toplu yap ve transaction açmadan önce yanıtı doğrula.
     texts = [doc.page_content for doc in docs]
-    embeddings = store.embeddings.embed_documents(texts) if texts else []
+    vectors = embeddings.embed_documents(texts) if texts else []
     rows = []
-    for doc, embedding in zip(docs, embeddings, strict=True):
+    for doc, embedding in zip(docs, vectors, strict=True):
         doc.metadata["embedding_model"] = model
         index = doc.metadata["chunk_index"]
         chunk_id = str(uuid5(NAMESPACE_URL, f"{collection}|{url}|{index}"))

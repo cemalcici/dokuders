@@ -17,6 +17,31 @@ _FENCED_CODE = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 
+_HEADING = re.compile(
+    r"^ {0,3}(#{1,3})[ \t]+([^\n]+)$"
+    r"|^ {0,3}([^ \t#>\n][^\n]*)\n {0,3}(=+|-+)[ \t]*\r?$",
+    re.MULTILINE,
+)
+
+
+
+def page_headings(markdown: str) -> list[dict]:
+    """Kod blokları dışındaki ilk 60 h1–h3 başlığını belge sırasıyla çıkarır."""
+    markdown = _FENCED_CODE.sub("\n", markdown)
+    headings = []
+    for match in _HEADING.finditer(markdown):
+        hashes, atx, setext, underline = match.groups()
+        if hashes:
+            level = len(hashes)
+            text = re.sub(r"(?:^|[ \t]+)#+[ \t]*$", "", atx.strip())
+        else:
+            level = 1 if underline.startswith("=") else 2
+            text = setext.strip()
+        if text:
+            headings.append({"level": level, "text": text})
+            if len(headings) == 60:
+                break
+    return headings
 
 def _pack_section(section: str, code_blocks: dict[str, str]) -> Iterator[str]:
     """Bir bölümün paragraflarını ve geri yüklenen kod bloklarını chunk'larda toplar.

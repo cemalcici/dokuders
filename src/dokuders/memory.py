@@ -20,7 +20,7 @@ from pydantic import AfterValidator, BaseModel, Field, ValidationError
 
 from dokuders.config import get_pg_dsn
 from dokuders.crypto import LearnerCipher, is_sealed, require_cipher
-from dokuders.db.repo import events_since, get_learner_kind
+from dokuders.db.repo import design_thread_id, events_since, get_learner_kind
 from dokuders.learners import BackgroundSummary
 
 if TYPE_CHECKING:
@@ -32,7 +32,9 @@ _BACKGROUND_ID_PREFIX = "background-"
 # Bu sabit, öğrenci kimliğiyle birlikte Store yenilemelerini öğrenci başına sıraya alır.
 _LEARNER_REFRESH_LOCK = 0x444F4B02
 _LEARNER_CONTEXT_TAG = "ogrenci_modeli"
-_LEARNER_CONTEXT_TAGS = re.compile(rf"<\s*/?\s*{_LEARNER_CONTEXT_TAG}\s*>", re.IGNORECASE)
+_LEARNER_PROMPT_TAGS = re.compile(
+    r"<\s*/?\s*(?:ogrenci\s*_\s*(?:istegi|modeli)|kurs\s*_\s*ozeti)\s*>", re.IGNORECASE,
+)
 # İlk çağrılar eşzamanlı olsa bile aynı ziyaretçi deposunu döndür.
 _VISITOR_CHECKPOINTER = InMemorySaver()
 _OWNER_CHECKPOINTER_LOCK = Lock()
@@ -271,6 +273,8 @@ def delete_learner_threads(checkpointer: BaseCheckpointSaver, thread_ids: list[s
     """Silinen kursların thread kimliklerine ait checkpoint kayıtlarını temizler."""
     for thread_id in thread_ids:
         checkpointer.delete_thread(thread_id)
+        if ":design" not in thread_id:
+            checkpointer.delete_thread(design_thread_id(thread_id))
 
 
 def apply_mastery(model: LearnerModel, events: list[dict]) -> LearnerModel:
@@ -591,9 +595,18 @@ def refresh_learner_model(
         return updated
 
 
+def strip_prompt_tags(text: str) -> str:
+    """Öğrenci verisinden ilk mesajın ayırıcı etiketlerini çıkarır."""
+    while True:
+        stripped = _LEARNER_PROMPT_TAGS.sub("", text)
+        if stripped == text:
+            return stripped
+        text = stripped
+
+
 def _prompt_value(value: str) -> str:
     """Etiketleri kaldırır ve değeri en fazla 200 karakterlik tek satıra indirir."""
-    return " ".join(_LEARNER_CONTEXT_TAGS.sub(" ", value).split())[:200]
+    return " ".join(strip_prompt_tags(value).split())[:200]
 
 
 def context_for_prompt(model: LearnerModel, *, max_items: int = 12) -> str:

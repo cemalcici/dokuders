@@ -192,6 +192,7 @@ def test_course_api_interrupt_chain(monkeypatch, tmp_path, brief_data):
     recorded = []
     events = {}
     refreshed = []
+    designs = []
 
     def create(conn, learner_id, **kwargs):
         """Kurs kimliğini ve gerçek graph'nın thread kimliğini saklar."""
@@ -246,6 +247,12 @@ def test_course_api_interrupt_chain(monkeypatch, tmp_path, brief_data):
     monkeypatch.setattr(courses.repo, "create_course", create)
     monkeypatch.setattr(courses.repo, "get_course_grilling", get)
     monkeypatch.setattr(courses.repo, "save_course_brief", save)
+    def start_design(ctx, course_id, **kwargs):
+        """Görüşmeden tasarıma geçişi arka plan işi açmadan kaydeder."""
+        designs.append(course_id)
+        return {"status": "designing"}
+
+    monkeypatch.setattr(courses, "start_design", start_design)
     monkeypatch.setattr(courses.repo, "record_grilling_answer", record)
     monkeypatch.setattr(courses.repo, "set_grilling_runner", runner)
     monkeypatch.setattr(courses.repo, "grilling_answers", lambda conn, learner_id, course_id, thread_id, **kw: events.get(thread_id, []))
@@ -285,7 +292,8 @@ def test_course_api_interrupt_chain(monkeypatch, tmp_path, brief_data):
     expected = brief_data | {"answers": [
         {"question": "Seviyen nedir?", "answer": "Orta"}, {"question": "Seviyen nedir?", "answer": "Test kapsamı"},
     ]}
-    assert done.json() == client.get("/courses/3/grilling").json() == {"status": "done", "brief": expected}
+    assert done.json() == client.get("/courses/3/grilling").json() == {"status": "designing"}
+    assert saved["brief"] == expected and designs == [3]
     assert [(messages[-1].tool_call_id, messages[-1].content) for messages in seen_by_model
             if getattr(messages[-1], "tool_call_id", None) in {"invalid", "wrong-source"}] == [
         ("invalid", "Kurs özetini geçerli alanlarla yeniden gönder."),
@@ -601,7 +609,7 @@ def test_page_outline_fixture(monkeypatch):
         return html_to_markdown(html, url) + extra + "\nEk alt başlık\n-------------\n" + "\n## Ek başlık" * 63
 
     monkeypatch.setattr(tools, "fetch_page_via_mcp", fetch, raising=False)
-    runtime = SimpleNamespace(state={"toc_entries": [{"url": url, "title": "Testing PySpark"}]})
+    runtime = SimpleNamespace(config={}, state={"toc_entries": [{"url": url, "title": "Testing PySpark"}]})
     result = tools.page_outline.func(url, runtime)
     assert result["title"] == "Testing PySpark" and result["url"] == url
     headings = [item["text"] for item in result["headings"]]
