@@ -2,6 +2,8 @@
 
 import os
 from contextlib import nullcontext
+from datetime import timedelta
+from hashlib import sha256
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -13,8 +15,12 @@ from psycopg.types.json import Jsonb
 
 from dokuders import db
 from dokuders.db import repo
+from dokuders.learners import BackgroundSummary
 from dokuders.lessons.schemas import Curriculum, LessonContent
-from dokuders.memory import LearnerModel, ProfileUpdate, get_learner_model, put_learner_model, refresh_learner_model
+from dokuders.memory import (
+    LearnerModel, ProfileUpdate, context_for_prompt, delete_learner_memory,
+    get_learner_model, refresh_learner_model,
+)
 
 
 @pytest.fixture
@@ -65,32 +71,49 @@ def curriculum():
 
 
 @pytest.fixture
-def course_id(conn, curriculum):
+def learner_id(conn):
+    """Testin geri alınan transaction'ında yeni bir ziyaretçi döndürür."""
+    return repo.get_or_create_visitor(conn, uuid4().hex)
+
+
+@pytest.fixture
+def course_id(conn, learner_id, curriculum):
     """Müfredatı kaydedilmiş tek bir test kursu döndürür."""
+    return make_course(conn, learner_id, curriculum)
+
+
+def make_course(conn, learner_id, curriculum):
+    """Verilen öğrenciye test kursu açar ve müfredatını kaydeder."""
     course_id = repo.create_course(
-        conn, title="Test kursu", goal="Birim testleri", source_slug="dbt",
-        thread_id="f06-test-thread", embedding_model="test-model",
+        conn, learner_id, title="Test kursu", goal="Birim testleri", source_slug="dbt",
+        thread_id=f"f06-test-{uuid4()}", embedding_model="test-model", llm_model="test-llm",
     )
-    repo.save_curriculum(conn, course_id, curriculum)
+    repo.save_curriculum(conn, learner_id, course_id, curriculum)
     return course_id
 
 
 @pytest.fixture
-def lesson_id(conn, course_id):
+def lesson_id(conn, learner_id, course_id):
+    """Test kursunun hazır ilk dersini döndürür."""
+    return make_lesson(conn, learner_id, course_id)
+
+
+def make_lesson(conn, learner_id, course_id):
     """Onaylanmış kursun ilk dersine anlatım, quiz ve alıştırma kaydeder.
 
     Deneme ve değerlendirme testleri aynı doğrulanmış blok sırasını kullanır.
 
     Args:
         conn: Testin açık PostgreSQL bağlantısı.
+        learner_id: Kursun ait olduğu öğrencinin kimliği.
         course_id: Müfredatı hazırlanmış kursun kimliği.
 
     Returns:
         İçeriği kaydedilmiş ilk dersin kimliği.
     """
     # İlk dersi onaylanan kurs ağacından bul.
-    repo.approve_course(conn, course_id)
-    lesson_id = repo.get_course_tree(conn, course_id)["modules"][0]["lessons"][0]["id"]
+    repo.approve_course(conn, learner_id, course_id)
+    lesson_id = repo.get_course_tree(conn, learner_id, course_id)["modules"][0]["lessons"][0]["id"]
     sources = [{"url": "https://docs.example.org", "heading": "Testler"}]
     content = LessonContent.model_validate({
         "title": "Test dersi", "summary": "Testler",
@@ -107,12 +130,12 @@ def lesson_id(conn, course_id):
         ],
     })
     # Doğrulanmış JSON içeriğinin tekrar okunabildiğini kontrol et.
-    repo.save_lesson_content(conn, lesson_id, content, "Önceki denemede girdi karıştırıldı.")
-    assert repo.get_lesson_content(conn, lesson_id) == content
+    repo.save_lesson_content(conn, learner_id, lesson_id, content, "Önceki denemede girdi karıştırıldı.")
+    assert repo.get_lesson_content(conn, learner_id, lesson_id) == content
     return lesson_id
 
 
-def test_save_and_replace_curriculum(conn, course_id, curriculum):
+def test_save_and_replace_curriculum(conn, learner_id, course_id, curriculum):
     """Kurs ağacının müfredat sırasını koruduğunu ve taslağın yenilenebildiğini doğrular.
 
     Alfabetik sıradan farklı başlıklar, sıralamanın pozisyonlardan geldiğini gösterir.
@@ -123,7 +146,7 @@ def test_save_and_replace_curriculum(conn, course_id, curriculum):
         curriculum: Onaya gönderilen ilk müfredat.
     """
     # İlk taslağı okuyup liste sırasını ve kurs alanlarını kontrol et.
-    tree = repo.get_course_tree(conn, course_id)
+    tree = repo.get_course_tree(conn, learner_id, course_id)
     assert tree["status"] == "awaiting_approval"
     assert tree["embedding_model"] == "test-model"
     assert [module["title"] for module in tree["modules"]] == ["Z modülü", "A modülü"]
@@ -133,13 +156,13 @@ def test_save_and_replace_curriculum(conn, course_id, curriculum):
     # Yeni taslak eski modül, ders ve sözlük satırlarını değiştirmeli.
     curriculum.modules.pop(0)
     curriculum.glossary.clear()
-    repo.save_curriculum(conn, course_id, curriculum)
-    tree = repo.get_course_tree(conn, course_id)
+    repo.save_curriculum(conn, learner_id, course_id, curriculum)
+    tree = repo.get_course_tree(conn, learner_id, course_id)
     assert [module["title"] for module in tree["modules"]] == ["A modülü"]
     assert tree["glossary"] == []
 
 
-def test_approve_creates_progress_and_preserves_curriculum(conn, course_id, curriculum):
+def test_approve_creates_progress_and_preserves_curriculum(conn, learner_id, course_id, curriculum):
     """Onayın ilerleme satırları açtığını ve sonraki müfredat yazısını reddettiğini doğrular.
 
     Onaydan sonra eski planı silmek, öğrenciye ait ilerleme kayıtlarını da siler.
@@ -150,8 +173,8 @@ def test_approve_creates_progress_and_preserves_curriculum(conn, course_id, curr
         curriculum: Onaydan sonra tekrar yazılması denenecek müfredat.
     """
     # Onaydan hemen sonra her dersin başlangıç durumunu doğrula.
-    repo.approve_course(conn, course_id)
-    tree = repo.get_course_tree(conn, course_id)
+    repo.approve_course(conn, learner_id, course_id)
+    tree = repo.get_course_tree(conn, learner_id, course_id)
     assert tree["status"] == "active"
     assert [
         lesson["progress_status"] for module in tree["modules"] for lesson in module["lessons"]
@@ -159,27 +182,27 @@ def test_approve_creates_progress_and_preserves_curriculum(conn, course_id, curr
 
     # Reddedilen güncelleme onaylanmış dersleri silmemeli.
     with pytest.raises(ValueError):
-        repo.save_curriculum(conn, course_id, curriculum)
-    assert repo.get_course_tree(conn, course_id) == tree
+        repo.save_curriculum(conn, learner_id, course_id, curriculum)
+    assert repo.get_course_tree(conn, learner_id, course_id) == tree
 
 
-def test_approve_rejects_grilling_course(conn):
+def test_approve_rejects_grilling_course(conn, learner_id):
     """Müfredatı onaya sunulmamış kursun etkinleştirilemediğini doğrular."""
     course_id = repo.create_course(
-        conn, title="Test kursu", goal="Birim testleri", source_slug="dbt",
+        conn, learner_id, title="Test kursu", goal="Birim testleri", source_slug="dbt",
         thread_id="f06-grilling-test-thread", embedding_model="test-model",
     )
     with pytest.raises(ValueError):
-        repo.approve_course(conn, course_id)
-    assert repo.get_course_tree(conn, course_id)["status"] == "grilling"
+        repo.approve_course(conn, learner_id, course_id)
+    assert repo.get_course_tree(conn, learner_id, course_id)["status"] == "grilling"
 
 
-def test_quiz_attempts(conn, lesson_id):
+def test_quiz_attempts(conn, learner_id, lesson_id):
     """Quiz doğruluğunun hesaplandığını ve her denemenin sırayla kaydedildiğini doğrular."""
     wrong = {"is_correct": False, "attempt_no": 1, "explanation": "Çıktı girdiden elde edilir."}
-    assert repo.record_quiz_attempt(conn, lesson_id, 1, 1) == wrong
-    assert repo.record_quiz_attempt(conn, lesson_id, 1, 1) == {**wrong, "attempt_no": 2}
-    assert repo.record_quiz_attempt(conn, lesson_id, 1, 0) == {
+    assert repo.record_quiz_attempt(conn, learner_id, lesson_id, 1, 1) == wrong
+    assert repo.record_quiz_attempt(conn, learner_id, lesson_id, 1, 1) == {**wrong, "attempt_no": 2}
+    assert repo.record_quiz_attempt(conn, learner_id, lesson_id, 1, 0) == {
         "is_correct": True, "attempt_no": 3, "explanation": "Doğru.", "correct_option": 0,
     }
 
@@ -187,13 +210,13 @@ def test_quiz_attempts(conn, lesson_id):
 @pytest.mark.parametrize(
     ("block_index", "chosen_option"), [(0, 0), (-1, 0), (3, 0), (1.5, 0), (1, -1), (1, 2), (1, True)]
 )
-def test_invalid_quiz_attempt(conn, lesson_id, block_index, chosen_option):
+def test_invalid_quiz_attempt(conn, learner_id, lesson_id, block_index, chosen_option):
     """Quiz dışı blokların ve aralık dışı indekslerin reddedildiğini doğrular."""
     with pytest.raises(ValueError):
-        repo.record_quiz_attempt(conn, lesson_id, block_index, chosen_option)
+        repo.record_quiz_attempt(conn, learner_id, lesson_id, block_index, chosen_option)
 
 
-def test_exercise_submission_and_feedback(conn, lesson_id):
+def test_exercise_submission_and_feedback(conn, learner_id, lesson_id):
     """Alıştırma cevabının, sonucu ve geri bildirimiyle saklandığını doğrular.
 
     Cevap ve değerlendirme ayrı çağrılarda gerçekleşebildiği için ikisi de
@@ -205,38 +228,38 @@ def test_exercise_submission_and_feedback(conn, lesson_id):
     """
     # Quiz bloğuna alıştırma cevabı yazılamadığını doğrula.
     with pytest.raises(ValueError):
-        repo.add_exercise_submission(conn, lesson_id, 1, "Bir cevap")
+        repo.add_exercise_submission(conn, learner_id, lesson_id, 1, "Bir cevap")
 
     # Alıştırma cevabını ve sonradan yazılan değerlendirmeyi birlikte oku.
-    submission_id = repo.add_exercise_submission(conn, lesson_id, 2, "Bir test")
-    repo.save_exercise_feedback(conn, submission_id, "partial", "Girdi ekle.")
+    submission_id = repo.add_exercise_submission(conn, learner_id, lesson_id, 2, "Bir test")
+    repo.save_exercise_feedback(conn, learner_id, submission_id, "partial", "Girdi ekle.")
     row = conn.execute("SELECT * FROM exercise_submissions WHERE id = %s", (submission_id,)).fetchone()
     assert (row["answer"], row["verdict"], row["feedback"]) == ("Bir test", "partial", "Girdi ekle.")
     assert row["evaluated_at"] is not None
 
 
-def test_feedback_rejects_unknown_submission(conn):
+def test_feedback_rejects_unknown_submission(conn, learner_id):
     """Olmayan alıştırma cevabına geri bildirim yazılmasını reddeder."""
-    with pytest.raises(ValueError):
-        repo.save_exercise_feedback(conn, -1, "partial", "Girdi ekle.")
+    with pytest.raises(LookupError):
+        repo.save_exercise_feedback(conn, learner_id, -1, "partial", "Girdi ekle.")
 
 
 @pytest.mark.parametrize("response_type", ["quiz", "exercise"])
-def test_lesson_content_with_responses_cannot_be_replaced(conn, lesson_id, response_type):
+def test_lesson_content_with_responses_cannot_be_replaced(conn, learner_id, lesson_id, response_type):
     """Quiz denemesi veya alıştırma cevabı olan dersin içeriğini korur."""
-    content = repo.get_lesson_content(conn, lesson_id)
+    content = repo.get_lesson_content(conn, learner_id, lesson_id)
     if response_type == "quiz":
-        repo.record_quiz_attempt(conn, lesson_id, 1, 0)
+        repo.record_quiz_attempt(conn, learner_id, lesson_id, 1, 0)
     else:
-        repo.add_exercise_submission(conn, lesson_id, 2, "Bir test")
+        repo.add_exercise_submission(conn, learner_id, lesson_id, 2, "Bir test")
 
     replacement = content.model_copy(update={"blocks": content.blocks[:1]})
     with pytest.raises(ValueError):
-        repo.save_lesson_content(conn, lesson_id, replacement)
-    assert repo.get_lesson_content(conn, lesson_id) == content
+        repo.save_lesson_content(conn, learner_id, lesson_id, replacement)
+    assert repo.get_lesson_content(conn, learner_id, lesson_id) == content
 
 
-def test_progress_timestamps_and_reapproval(conn, course_id, lesson_id):
+def test_progress_timestamps_and_reapproval(conn, learner_id, course_id, lesson_id):
     """İlerleme zamanlarının ve tekrar onayda mevcut durumun korunduğunu doğrular.
 
     Yeniden onay öğrencinin bitirdiği dersi başlangıç durumuna düşürmemelidir.
@@ -247,85 +270,120 @@ def test_progress_timestamps_and_reapproval(conn, course_id, lesson_id):
         lesson_id: Tamamlanacak dersin kimliği.
     """
     # Başlangıç ve güncelleme zamanını ilk yazıda kontrol et.
-    repo.set_progress(conn, lesson_id, "in_progress")
+    repo.set_progress(conn, learner_id, lesson_id, "in_progress")
     started = conn.execute("SELECT * FROM progress WHERE lesson_id = %s", (lesson_id,)).fetchone()
     assert started["started_at"] is not None
     assert started["completed_at"] is None
     assert started["updated_at"] is not None
 
-    repo.set_progress(conn, lesson_id, "completed")
+    repo.set_progress(conn, learner_id, lesson_id, "completed")
     completed = conn.execute("SELECT * FROM progress WHERE lesson_id = %s", (lesson_id,)).fetchone()
     assert completed["status"] == "completed"
     assert completed["started_at"] == started["started_at"]
     assert completed["started_at"] < completed["completed_at"]
 
     # Ders yeniden açıldığında ilk başlangıç korunur ve tamamlanma zamanı temizlenir.
-    repo.set_progress(conn, lesson_id, "in_progress")
+    repo.set_progress(conn, learner_id, lesson_id, "in_progress")
     resumed = conn.execute("SELECT * FROM progress WHERE lesson_id = %s", (lesson_id,)).fetchone()
     assert resumed["started_at"] == started["started_at"]
     assert resumed["completed_at"] is None
 
-    repo.set_progress(conn, lesson_id, "completed")
+    repo.set_progress(conn, learner_id, lesson_id, "completed")
     completed_again = conn.execute("SELECT * FROM progress WHERE lesson_id = %s", (lesson_id,)).fetchone()
     assert completed_again["started_at"] == started["started_at"]
     assert completed_again["completed_at"] > completed["completed_at"]
 
     # Tekrar onay kursu ve bitirilen dersin ilerlemesini değiştirmez.
-    tree = repo.get_course_tree(conn, course_id)
-    repo.approve_course(conn, course_id)
-    assert repo.get_course_tree(conn, course_id) == tree
+    tree = repo.get_course_tree(conn, learner_id, course_id)
+    repo.approve_course(conn, learner_id, course_id)
+    assert repo.get_course_tree(conn, learner_id, course_id) == tree
     assert conn.execute("SELECT * FROM progress WHERE lesson_id = %s", (lesson_id,)).fetchone() == completed_again
 
 
-def test_set_lesson_status_without_content(conn, course_id):
+def test_set_lesson_status_without_content(conn, learner_id, course_id):
     """Üretilmemiş bir dersin durumunu içerik olmadan güncelleyebildiğini doğrular."""
-    lesson_id = repo.get_course_tree(conn, course_id)["modules"][0]["lessons"][0]["id"]
-    repo.set_lesson_status(conn, lesson_id, "generating")
-    lesson = repo.get_course_tree(conn, course_id)["modules"][0]["lessons"][0]
+    lesson_id = repo.get_course_tree(conn, learner_id, course_id)["modules"][0]["lessons"][0]["id"]
+    repo.set_lesson_status(conn, learner_id, lesson_id, "generating")
+    lesson = repo.get_course_tree(conn, learner_id, course_id)["modules"][0]["lessons"][0]
     assert lesson["status"] == "generating"
     assert "content" not in lesson
-    assert repo.get_lesson_content(conn, lesson_id) is None
+    assert repo.get_lesson_content(conn, learner_id, lesson_id) is None
 
 
-def test_unknown_source(conn):
+def test_unknown_source(conn, learner_id):
     """Kaynak kataloğunda olmayan bir slug ile kurs açılmasını reddeder."""
     with pytest.raises(ValueError):
         repo.create_course(
-            conn, title="Test", goal="Test", source_slug="f06-unknown-source",
+            conn, learner_id, title="Test", goal="Test", source_slug="f06-unknown-source",
             thread_id="f06-unknown-thread", embedding_model="test-model",
         )
 
 
 def test_apply_schema_is_idempotent(conn):
-    """Aynı PostgreSQL şemasının art arda yeniden uygulanabildiğini doğrular."""
+    """Art arda şema uygulamaları kısıtları yeniden oluşturmadan korur."""
+    constraints = """
+        SELECT oid, conname, pg_get_constraintdef(oid) AS definition
+        FROM pg_constraint
+        WHERE conrelid IN (
+            'sources'::regclass, 'learners'::regclass, 'courses'::regclass, 'learning_events'::regclass
+        )
+        ORDER BY oid
+    """
+    before = conn.execute(constraints).fetchall()
     dsn = os.environ["TEST_PG_DSN"]
     db.apply_schema(dsn)
     db.apply_schema(dsn)
+    assert conn.execute(constraints).fetchall() == before
     assert conn.execute("SELECT 1 FROM sources WHERE slug = %s", ("dbt",)).fetchone() is not None
+
+
+def test_schema_requires_visitor_session_hash(conn):
+    """Veritabanı, oturum özeti eksik bir ziyaretçinin eklenmesini reddeder."""
+    with pytest.raises(psycopg.errors.CheckViolation), conn.transaction():
+        conn.execute("INSERT INTO learners (kind) VALUES ('visitor')")
+
+
+def test_apply_schema_backfills_existing_courses_and_events(conn, course_id, learner_id, lesson_id):
+    """Öğrenci sütunlarından önceki kurs ve olayları site sahibine bağlar."""
+    owner_id = repo.get_owner_id(conn)
+    event_id = repo.record_chat_question(conn, learner_id, lesson_id, "Fixture nedir?")
+
+    # Geri alınacak test transaction'ında F06 öncesi sütun düzenini canlandır.
+    conn.execute("SET CONSTRAINTS ALL IMMEDIATE")
+    conn.execute("ALTER TABLE learning_events DROP COLUMN learner_id")
+    conn.execute("ALTER TABLE courses DROP COLUMN learner_id")
+
+    db.apply_schema(os.environ["TEST_PG_DSN"])
+    assert repo.get_course_tree(conn, owner_id, course_id)["learner_id"] == owner_id
+    events = repo.events_since(conn, owner_id, event_id - 1)
+    [event] = [event for event in events if event["id"] == event_id]
+    assert (event["learner_id"], event["course_id"], event["lesson_id"]) == (owner_id, course_id, lesson_id)
+    with pytest.raises(LookupError):
+        repo.get_course_tree(conn, learner_id, course_id)
 
 
 def test_log_event_rejects_unknown_kind_without_db():
     """Bilinmeyen olay türü için bağlantıya erişmeden açık hata verir."""
     with pytest.raises(ValueError, match="Bilinmeyen öğrenme olayı"):
-        repo.log_event(None, "unknown", {})
+        repo.log_event(None, 1, "unknown", {})
 
 
-def test_event_payloads_and_ordering(conn, course_id, lesson_id):
+def test_event_payloads_and_ordering(conn, learner_id, course_id, lesson_id):
     """Her yazının doğru bağlam ve yükle tam bir olay oluşturduğunu doğrular."""
     created = conn.execute("SELECT id FROM learning_events WHERE course_id = %s", (course_id,)).fetchall()
     assert len(created) == 1
     course_event = created[0]["id"]
 
     # Kurs, ders ve blok düzeyinde günlüğe olay yazan yolları çalıştır.
-    grilling = repo.record_grilling_answer(conn, course_id, "Amacın ne?", "Test yazmak")
-    repo.record_quiz_attempt(conn, lesson_id, 1, 1)
-    submission_id = repo.add_exercise_submission(conn, lesson_id, 2, "Bir test")
-    repo.save_exercise_feedback(conn, submission_id, "partial", "Girdi ekle.")
-    chat = repo.record_chat_question(conn, lesson_id, "Fixture ne işe yarar?")
-    repo.set_progress(conn, lesson_id, "completed")
+    grilling = repo.record_grilling_answer(conn, learner_id, course_id, "Amacın ne?", "Test yazmak")
+    repo.record_quiz_attempt(conn, learner_id, lesson_id, 1, 1)
+    submission_id = repo.add_exercise_submission(conn, learner_id, lesson_id, 2, "Bir test")
+    repo.save_exercise_feedback(conn, learner_id, submission_id, "partial", "Girdi ekle.")
+    chat = repo.record_chat_question(conn, learner_id, lesson_id, "Fixture ne işe yarar?")
+    repo.set_progress(conn, learner_id, lesson_id, "completed")
 
     # Tam kayıtları, başlangıç kimliğinin hariç tutulduğunu ve sayfa sınırını denetle.
-    events = repo.events_since(conn, course_event - 1)
+    events = repo.events_since(conn, learner_id, course_event - 1)
     assert [event["id"] for event in events] == sorted({event["id"] for event in events})
     assert all(event["course_id"] == course_id and event["created_at"] is not None for event in events)
     assert [(event["kind"], event["lesson_id"], event["payload"]) for event in events] == [
@@ -342,36 +400,38 @@ def test_event_payloads_and_ordering(conn, course_id, lesson_id):
         ("lesson_completed", lesson_id, {}),
     ]
     assert events[1]["id"] == grilling and events[4]["id"] == chat
-    assert repo.events_since(conn, course_event, limit=2) == events[1:3]
+    assert repo.events_since(conn, learner_id, course_event, limit=2) == events[1:3]
 
 
-def test_completion_event_requires_transition(conn, lesson_id):
+def test_completion_event_requires_transition(conn, learner_id, lesson_id):
     """Yalnız tamamlanmaya girişte olay yazıldığını doğrular."""
-    initial_watermark = conn.execute("SELECT max(id) AS id FROM learning_events").fetchone()["id"]
+    initial_watermark = conn.execute(
+        "SELECT max(id) AS id FROM learning_events WHERE learner_id = %s", (learner_id,),
+    ).fetchone()["id"]
     for status in ("in_progress", "completed", "completed", "in_progress", "completed", "completed"):
-        repo.set_progress(conn, lesson_id, status)
-    assert [event["kind"] for event in repo.events_since(conn, initial_watermark)] == ["lesson_completed"] * 2
+        repo.set_progress(conn, learner_id, lesson_id, status)
+    assert [event["kind"] for event in repo.events_since(conn, learner_id, initial_watermark)] == ["lesson_completed"] * 2
 
 
-def test_event_survives_course_deletion(conn, course_id, lesson_id):
+def test_event_survives_course_deletion(conn, learner_id, course_id, lesson_id):
     """Kurs ve ders silinince öğrencinin olay kanıtı silinmez."""
-    event_id = repo.record_chat_question(conn, lesson_id, "Fixture nedir?")
+    event_id = repo.record_chat_question(conn, learner_id, lesson_id, "Fixture nedir?")
     conn.execute("DELETE FROM courses WHERE id = %s", (course_id,))
-    [event] = repo.events_since(conn, event_id - 1)
+    [event] = repo.events_since(conn, learner_id, event_id - 1)
     assert (event["id"], event["course_id"], event["lesson_id"]) == (event_id, None, None)
     assert event["payload"] == {"question": "Fixture nedir?"}
 
 
-def test_old_lesson_without_concepts_can_still_be_answered(conn, lesson_id):
+def test_old_lesson_without_concepts_can_still_be_answered(conn, learner_id, lesson_id):
     """Kavram alanı eklenmeden kaydedilmiş derslerin cevap anahtarını korur."""
-    old_content = repo.get_lesson_content(conn, lesson_id).model_dump()
+    old_content = repo.get_lesson_content(conn, learner_id, lesson_id).model_dump()
     for index in (1, 2):
         del old_content["blocks"][index]["concepts"]
     conn.execute("UPDATE lessons SET content = %s WHERE id = %s", (Jsonb(old_content), lesson_id))
-    assert repo.get_lesson_content(conn, lesson_id).blocks[1].concepts == []
-    assert repo.record_quiz_attempt(conn, lesson_id, 1, 0)["is_correct"]
-    submission_id = repo.add_exercise_submission(conn, lesson_id, 2, "Bir test")
-    repo.save_exercise_feedback(conn, submission_id, "correct", "Girdi var.")
+    assert repo.get_lesson_content(conn, learner_id, lesson_id).blocks[1].concepts == []
+    assert repo.record_quiz_attempt(conn, learner_id, lesson_id, 1, 0)["is_correct"]
+    submission_id = repo.add_exercise_submission(conn, learner_id, lesson_id, 2, "Bir test")
+    repo.save_exercise_feedback(conn, learner_id, submission_id, "correct", "Girdi var.")
     events = conn.execute("SELECT payload FROM learning_events WHERE lesson_id = %s ORDER BY id", (lesson_id,)).fetchall()
     assert [event["payload"]["concepts"] for event in events] == [[], []]
 
@@ -385,37 +445,31 @@ def committed_learner_events():
 
     db.apply_schema(dsn)
     with psycopg.connect(dsn, autocommit=True, connect_timeout=2, row_factory=dict_row) as conn:
-        course_id = repo.create_course(
-            conn, title="Öğrenci modeli testi", goal="Birim testleri", source_slug="dbt",
-            thread_id=f"f06-refresh-{uuid4()}", embedding_model="test-model",
-        )
+        learner_id = repo.get_or_create_visitor(conn, uuid4().hex)
         try:
-            original = conn.execute(
-                "SELECT id FROM learning_events WHERE course_id = %s", (course_id,)
-            ).fetchone()["id"]
-            store = InMemoryStore()
-            put_learner_model(store, LearnerModel(last_event_id=original - 1))
-            yield conn, course_id, store
+            # Her test için yalnız bu ziyaretçiye ait olaylar ve boş bir Store kullan.
+            course_id = repo.create_course(
+                conn, learner_id, title="Öğrenci modeli testi", goal="Birim testleri", source_slug="dbt",
+                thread_id=f"f06-refresh-{uuid4()}", embedding_model="test-model",
+            )
+            yield conn, learner_id, course_id, InMemoryStore()
         finally:
-            with conn.transaction():
-                rows = conn.execute("SELECT id FROM learning_events WHERE course_id = %s", (course_id,)).fetchall()
-                conn.execute("DELETE FROM learning_events WHERE id = ANY(%s)", ([row["id"] for row in rows],))
-                conn.execute("DELETE FROM courses WHERE id = %s", (course_id,))
+            repo.delete_learner(conn, learner_id)
 
 
 @pytest.mark.parametrize("failure", ["malformed_quiz", "missing_evidence", "none"])
 def test_refresh_saves_mastery_despite_invalid_input(committed_learner_events, failure, caplog):
     """Bozuk deneme veya yansıtma çıktısı geçerli denemeleri ve watermark'ı durdurmaz."""
-    conn, course_id, store = committed_learner_events
-    first = repo.log_event(conn, "quiz_attempt", {
+    conn, learner_id, course_id, store = committed_learner_events
+    first = repo.log_event(conn, learner_id, "quiz_attempt", {
         "is_correct": False, "attempt_no": 1, "concepts": ["Fixture"],
     }, course_id=course_id)
     if failure == "malformed_quiz":
-        bad = repo.log_event(conn, "quiz_attempt", {"is_correct": True, "concepts": ["Fixture"]}, course_id=course_id)
+        bad = repo.log_event(conn, learner_id, "quiz_attempt", {"is_correct": True, "concepts": ["Fixture"]}, course_id=course_id)
     elif failure == "missing_evidence":
         # Watermark altında günlükte karşılığı olmayan bir kimlik ayır.
         bad = conn.execute("SELECT nextval(pg_get_serial_sequence('learning_events', 'id')) AS id").fetchone()["id"]
-    last = repo.log_event(conn, "quiz_attempt", {
+    last = repo.log_event(conn, learner_id, "quiz_attempt", {
         "is_correct": True, "attempt_no": 2, "concepts": ["Fixture"],
     }, course_id=course_id)
 
@@ -427,31 +481,31 @@ def test_refresh_saves_mastery_despite_invalid_input(committed_learner_events, f
             }])
         return None
 
-    initial = get_learner_model(store).last_event_id + 1
-    model = refresh_learner_model(conn, store, None if failure == "malformed_quiz" else reflect)
+    initial = repo.events_since(conn, learner_id, 0)[0]["id"]
+    model = refresh_learner_model(conn, store, learner_id, None if failure == "malformed_quiz" else reflect)
     mastery = model.concepts["fixture"]
     assert (mastery.attempts, mastery.credit, mastery.score) == (2, 0.5, 1.5 / 4)
     assert mastery.evidence == [first, last]
     assert model.last_event_id == last
     assert model.observations == []
-    assert get_learner_model(store) == model
+    assert get_learner_model(store, learner_id) == model
     expected_warning = f"{bad} kimlikli" if failure == "malformed_quiz" else f"{initial}–{last} kimlik aralığı"
     assert expected_warning in caplog.text
 
 
 def test_refresh_rejects_open_transaction(committed_learner_events):
     """Yenileme açık transaction'da başlamaz ve Store'a yazmaz."""
-    conn, _, store = committed_learner_events
-    before = get_learner_model(store)
+    conn, learner_id, _, store = committed_learner_events
+    before = get_learner_model(store, learner_id)
     with conn.transaction(), pytest.raises(ValueError, match="commit"):
-        refresh_learner_model(conn, store)
-    assert get_learner_model(store) == before
+        refresh_learner_model(conn, store, learner_id)
+    assert get_learner_model(store, learner_id) == before
 
 
 def test_refresh_keeps_learner_corrections_across_batches(committed_learner_events, caplog):
     """Öğrencinin kilitlediği gözlemi korur ve diğer yansıtma işlemlerini uygular."""
-    conn, course_id, store = committed_learner_events
-    first = repo.log_event(conn, "chat_question", {"question": "Fixture nedir?"}, course_id=course_id)
+    conn, learner_id, course_id, store = committed_learner_events
+    first = repo.log_event(conn, learner_id, "chat_question", {"question": "Fixture nedir?"}, course_id=course_id)
 
     def reflect(model, events):
         """İlk sohbet olayına dayanarak bir gözlem ekler."""
@@ -460,32 +514,32 @@ def test_refresh_keeps_learner_corrections_across_batches(committed_learner_even
             "confidence": 0.8, "evidence": [first],
         }])
 
-    reflected = refresh_learner_model(conn, store, reflect)
+    reflected = refresh_learner_model(conn, store, learner_id, reflect)
     [observation] = reflected.observations
-    saved = store.get(("learner",), "model")
+    saved = store.get(("learner", str(learner_id)), "model")
 
     def unexpected_reflection(model, events):
         """Yeni olay yokken yansıtmanın çağrılmadığını denetler."""
         pytest.fail("Boş grupta yansıtma çalıştı.")
 
-    assert refresh_learner_model(conn, store, unexpected_reflection) == reflected
-    assert store.get(("learner",), "model") == saved
+    assert refresh_learner_model(conn, store, learner_id, unexpected_reflection) == reflected
+    assert store.get(("learner", str(learner_id)), "model") == saved
 
-    malformed = repo.log_event(conn, "learner_correction", None, course_id=course_id)
-    missing = repo.log_event(conn, "learner_correction", {
+    malformed = repo.log_event(conn, learner_id, "learner_correction", None, course_id=course_id)
+    missing = repo.log_event(conn, learner_id, "learner_correction", {
         "observation_id": "missing", "action": "retire",
     }, course_id=course_id)
-    edit = repo.log_event(conn, "learner_correction", {
+    edit = repo.log_event(conn, learner_id, "learner_correction", {
         "observation_id": observation.id, "action": "edit", "text": "Fixture biliyorum.",
     }, course_id=course_id)
-    edited = refresh_learner_model(conn, store)
+    edited = refresh_learner_model(conn, store, learner_id)
     assert edited.observations[0].locked_by_learner
     assert edited.observations[0].text == "Fixture biliyorum."
     assert edited.observations[0].evidence == [first, edit]
     assert f"{malformed} kimlikli" in caplog.text
     assert f"{missing} kimlikli" in caplog.text
 
-    chat = repo.log_event(conn, "chat_question", {"question": "Mock nedir?"}, course_id=course_id)
+    chat = repo.log_event(conn, learner_id, "chat_question", {"question": "Mock nedir?"}, course_id=course_id)
 
     def competing_reflect(model, events):
         """Önceki grupta kilitlenen gözleme iki işlem ve bağımsız bir ekleme önerir."""
@@ -495,17 +549,17 @@ def test_refresh_keeps_learner_corrections_across_batches(committed_learner_even
             add=[{"kind": "goal", "text": "Mock öğrenmek.", "confidence": 0.8, "evidence": [first, chat]}],
         )
 
-    competing = refresh_learner_model(conn, store, competing_reflect)
+    competing = refresh_learner_model(conn, store, learner_id, competing_reflect)
     locked, added = competing.observations
     assert locked == edited.observations[0]
     assert added.text == "Mock öğrenmek."
     assert added.evidence == [first, chat]
     assert observation.id in caplog.text
 
-    repo.log_event(conn, "exercise_feedback", {
+    repo.log_event(conn, learner_id, "exercise_feedback", {
         "verdict": "correct", "concepts": ["Fixture"],
     }, course_id=course_id)
-    retirement = repo.log_event(conn, "learner_correction", {
+    retirement = repo.log_event(conn, learner_id, "learner_correction", {
         "observation_id": added.id, "action": "retire",
     }, course_id=course_id)
 
@@ -514,7 +568,7 @@ def test_refresh_keeps_learner_corrections_across_batches(committed_learner_even
         model.observations.clear()
         raise RuntimeError("Yansıtma başarısız.")
 
-    retired = refresh_learner_model(conn, store, broken_reflect)
+    retired = refresh_learner_model(conn, store, learner_id, broken_reflect)
     assert retired.last_event_id == retirement
     assert retired.concepts["fixture"].score == 2 / 3
     assert retired.observations[1].status == "retired"
@@ -522,10 +576,10 @@ def test_refresh_keeps_learner_corrections_across_batches(committed_learner_even
     assert retired.observations[1].evidence == [first, chat, retirement]
     assert retired.observations[1].last_seen == retirement
     assert "yansıtma atlandı" in caplog.text
-    assert get_learner_model(store) == retired
+    assert get_learner_model(store, learner_id) == retired
 
 
-def test_quiz_attempt_rolls_back_when_event_write_fails(conn, lesson_id, monkeypatch):
+def test_quiz_attempt_rolls_back_when_event_write_fails(conn, learner_id, lesson_id, monkeypatch):
     """Olay yazılamadığında denemenin de aynı işlemle geri alındığını doğrular."""
     original = repo.log_event
 
@@ -538,6 +592,263 @@ def test_quiz_attempt_rolls_back_when_event_write_fails(conn, lesson_id, monkeyp
     with monkeypatch.context() as patch:
         patch.setattr(repo, "log_event", fail_after_insert)
         with pytest.raises(RuntimeError, match="Olay yazısı tamamlanamadı"):
-            repo.record_quiz_attempt(conn, lesson_id, 1, 1)
+            repo.record_quiz_attempt(conn, learner_id, lesson_id, 1, 1)
     assert conn.execute("SELECT id FROM learning_events WHERE lesson_id = %s", (lesson_id,)).fetchall() == []
-    assert repo.record_quiz_attempt(conn, lesson_id, 1, 0)["attempt_no"] == 1
+    assert repo.record_quiz_attempt(conn, learner_id, lesson_id, 1, 0)["attempt_no"] == 1
+
+
+def test_foreign_learner_cannot_use_course_data(conn, learner_id, course_id, lesson_id, curriculum):
+    """İkinci ziyaretçi, kimlikleri bilse de ilk ziyaretçinin kayıtlarına erişemez."""
+    other_id = repo.get_or_create_visitor(conn, uuid4().hex)
+    content = repo.get_lesson_content(conn, learner_id, lesson_id)
+    submission = repo.add_exercise_submission(conn, learner_id, lesson_id, 2, "Bir test")
+    before = repo.get_course_tree(conn, learner_id, course_id)
+
+    # Okuma, yazma ve doğrudan olay girişlerini aynı mülkiyet sınırından geçir.
+    for method, args in [
+        (repo.get_lesson_content, (lesson_id,)),
+        (repo.save_lesson_content, (lesson_id, content)),
+        (repo.set_lesson_status, (lesson_id, "failed")),
+        (repo.record_quiz_attempt, (lesson_id, 1, 0)),
+        (repo.add_exercise_submission, (lesson_id, 2, "Başka cevap")),
+        (repo.save_exercise_feedback, (submission, "correct", "Sonuç")),
+        (repo.set_progress, (lesson_id, "completed")),
+        (repo.get_course_tree, (course_id,)),
+        (repo.save_curriculum, (course_id, curriculum)),
+        (repo.approve_course, (course_id,)),
+        (repo.record_grilling_answer, (course_id, "Soru", "Cevap")),
+        (repo.record_chat_question, (lesson_id, "Soru")),
+    ]:
+        with pytest.raises(LookupError):
+            method(conn, other_id, *args)
+    for references in ({"course_id": course_id}, {"lesson_id": lesson_id}):
+        with pytest.raises(LookupError):
+            repo.log_event(conn, other_id, "chat_question", {}, **references)
+    assert repo.events_since(conn, other_id, 0) == []
+    assert repo.get_course_tree(conn, learner_id, course_id) == before
+    assert before["llm_model"] == "test-llm"
+    assert repo.record_quiz_attempt(conn, learner_id, lesson_id, 1, 0)["attempt_no"] == 1
+
+
+def test_visitor_session_is_stable_and_hashed(conn):
+    """Aynı oturum kimliği korur ve veritabanında yalnız özeti bulunur."""
+    token = f"test-{uuid4()}"
+    learner_id = repo.get_or_create_visitor(conn, token)
+    conn.execute(
+        "UPDATE learners SET last_seen_at = created_at - interval '1 day' WHERE id = %s",
+        (learner_id,),
+    )
+    assert repo.get_or_create_visitor(conn, token) == learner_id
+    row = conn.execute("SELECT * FROM learners WHERE id = %s", (learner_id,)).fetchone()
+    assert row["session_hash"] == sha256(token.encode()).hexdigest()
+    assert token not in str(row)
+    assert row["last_seen_at"] >= row["created_at"]
+
+
+def test_short_session_is_rejected_without_db():
+    """Yetersiz uzunluktaki oturum anahtarını bağlantı kullanmadan reddeder."""
+    with pytest.raises(ValueError, match="32"):
+        repo.get_or_create_visitor(None, "kısa")
+
+
+def test_showcase_exposes_only_public_ready_owner_lessons(conn, learner_id, course_id, lesson_id, curriculum):
+    """Vitrin dersini cevap ve uyarlama alanları olmadan sunar."""
+    owner_id = repo.get_owner_id(conn)
+    owner_course = make_course(conn, owner_id, curriculum)
+    owner_lesson = make_lesson(conn, owner_id, owner_course)
+
+    # Hazır içerik, kurs vitrine eklenene kadar özel kalır.
+    with pytest.raises(LookupError):
+        repo.get_showcase_lesson(conn, owner_lesson)
+    with pytest.raises(ValueError):
+        repo.set_showcase(conn, learner_id, course_id, True)
+    # Doğrudan SQL ile bayrak yazılsa bile açık sorgular ziyaretçiyi dışarıda tutar.
+    conn.execute("UPDATE courses SET is_showcase = true WHERE id = %s", (course_id,))
+    with pytest.raises(LookupError):
+        repo.get_showcase_lesson(conn, lesson_id)
+
+    repo.set_showcase(conn, owner_id, owner_course, True)
+    courses = {item["id"]: item for item in repo.list_showcase_courses(conn)}
+    assert course_id not in courses
+    item = courses[owner_course]
+    assert set(item) == {"id", "title", "goal", "modules"}
+    assert set(item["modules"][0]) == {"title", "lessons"}
+    assert item["modules"][0]["lessons"][0] == {
+        "id": owner_lesson, "title": curriculum.modules[0].lessons[0].title,
+    }
+    view = repo.get_showcase_lesson(conn, owner_lesson)
+    assert set(view) == {"title", "summary", "blocks"}
+    assert "correct_option" not in view["blocks"][1]
+    assert all("explanation" not in option for option in view["blocks"][1]["options"])
+    assert "rubric" not in view["blocks"][2]
+
+    # Kurs yayında kalsa bile üretim durumuna göre dersin içeriğini gizle.
+    repo.set_lesson_status(conn, owner_id, owner_lesson, "failed")
+    with pytest.raises(LookupError):
+        repo.get_showcase_lesson(conn, owner_lesson)
+    repo.set_showcase(conn, owner_id, owner_course, False)
+    assert owner_course not in {item["id"] for item in repo.list_showcase_courses(conn)}
+
+
+def test_delete_learner_cascades_and_refuses_owner(conn, learner_id, course_id, lesson_id, curriculum):
+    """Ziyaretçinin kayıtlarını siler ve yalnız onun kurslarının thread kimliklerini döndürür."""
+    owner_id = repo.get_owner_id(conn)
+    make_course(conn, owner_id, curriculum)
+    make_course(conn, learner_id, curriculum)
+    with pytest.raises(ValueError):
+        repo.delete_learner(conn, owner_id)
+    repo.record_quiz_attempt(conn, learner_id, lesson_id, 1, 0)
+    repo.add_exercise_submission(conn, learner_id, lesson_id, 2, "Bir test")
+
+    # Olayın hem kurs hem ders yabancı anahtarı doluyken cascade yolunu çalıştır.
+    thread_ids = conn.execute("SELECT thread_id FROM courses WHERE learner_id = %s", (learner_id,)).fetchall()
+    assert sorted(repo.delete_learner(conn, learner_id)) == sorted(row["thread_id"] for row in thread_ids)
+    with pytest.raises(LookupError):
+        repo.delete_learner(conn, learner_id)
+    conn.execute("SET CONSTRAINTS ALL IMMEDIATE")
+    assert repo.events_since(conn, learner_id, 0) == []
+    for query, record_id in [
+        ("SELECT id FROM learners WHERE id = %s", learner_id),
+        ("SELECT id FROM courses WHERE id = %s", course_id),
+        ("SELECT id FROM lessons WHERE id = %s", lesson_id),
+        ("SELECT id FROM quiz_attempts WHERE lesson_id = %s", lesson_id),
+        ("SELECT id FROM exercise_submissions WHERE lesson_id = %s", lesson_id),
+    ]:
+        assert conn.execute(query, (record_id,)).fetchone() is None
+    assert repo.get_owner_id(conn) == owner_id
+
+
+def test_stale_visitor_ids(conn, learner_id):
+    """Son görülme süresi eski ziyaretçileri bulur ve sahibi dışarıda tutar."""
+    owner_id = repo.get_owner_id(conn)
+    fresh = repo.get_or_create_visitor(conn, uuid4().hex)
+    conn.execute(
+        "UPDATE learners SET last_seen_at = clock_timestamp() - interval '3 days' WHERE id = ANY(%s)",
+        ([learner_id, owner_id],),
+    )
+    threshold = timedelta(days=2)
+    stale = repo.stale_visitor_ids(conn, threshold)
+    assert learner_id in stale
+    assert owner_id not in stale and fresh not in stale
+    repo.touch_learner(conn, learner_id)
+    assert learner_id not in repo.stale_visitor_ids(conn, threshold)
+
+
+@pytest.mark.parametrize("key", [
+    "openrouter_key", "openrouter_api_key", "access_token", "x-api-key", "Passwd",
+    "bearer", "Authorization", "client_secret", "user_credential", "max_tokens",
+    "api_key", "Api-Key", "TOKEN", "secret", "password", "token_count",
+])
+def test_log_event_rejects_secrets(key):
+    """Üst düzeydeki ve iç içe nesnelerdeki gizli anahtarları bağlantı açmadan reddeder."""
+    for payload in ({key: "deneme"}, {"headers": [{"data": {key: "deneme"}}]}):
+        with pytest.raises(ValueError, match="gizli bilgi anahtarı"):
+            repo.log_event(None, 1, "chat_question", payload)
+
+
+def test_chat_question_redacts_secret(conn, learner_id, lesson_id, caplog):
+    """Sohbet sorusunu korur ve anahtarı hem olay kaydından hem uyarıdan uzak tutar."""
+    key = "sk-or-deneme_1234567890"
+    event_id = repo.record_chat_question(conn, learner_id, lesson_id, f"{key} nasıl kullanılır?")
+    [event] = repo.events_since(conn, learner_id, event_id - 1)
+    assert event["payload"] == {"question": "[gizlendi] nasıl kullanılır?"}
+    assert any(record.levelname == "WARNING" for record in caplog.records)
+    assert key not in caplog.text
+
+
+def test_payload_redacts_nested_secret_values(caplog):
+    """İç içe dizilerdeki ve nesnelerdeki tüm eşleşmeleri yalnız kopyada gizler."""
+    text = "Authorization nedir? Bearer deneme123456 ve sk-or-deneme_1234567890"
+    payload = {"items": ({"text": text}, ["sk-deneme1234567890abcdefg"])}
+    assert repo._sanitize_event_payload(payload) == {
+        "items": [{"text": "Authorization nedir? [gizlendi] ve [gizlendi]"}, ["[gizlendi]"]],
+    }
+    assert payload["items"][0]["text"] == text
+    assert any(record.levelname == "WARNING" for record in caplog.records)
+    assert "deneme" not in caplog.text
+
+
+def test_log_event_rejects_lesson_from_another_course(conn, learner_id, lesson_id, curriculum):
+    """Aynı öğrenciye ait olsa bile başka bir kursun dersini olaya bağlamaz."""
+    other_course = make_course(conn, learner_id, curriculum)
+    with pytest.raises(ValueError, match="Ders"):
+        repo.log_event(conn, learner_id, "chat_question", {}, course_id=other_course, lesson_id=lesson_id)
+
+
+def test_refresh_scopes_watermarks_models_and_evidence(committed_learner_events):
+    """Bir öğrencinin olayları diğerinin modelini veya kanıtlarını değiştirmez."""
+    conn, learner_id, _, store = committed_learner_events
+    other_id = repo.get_or_create_visitor(conn, uuid4().hex)
+    try:
+        first = repo.log_event(conn, learner_id, "quiz_attempt", {
+            "is_correct": True, "attempt_no": 1, "concepts": ["Fixture"],
+        })
+        second = repo.log_event(conn, other_id, "chat_question", {"question": "Mock nedir?"})
+
+        def foreign_evidence(model, events):
+            """Başka öğrencinin gerçek olayını kanıt olarak sunar."""
+            assert [event["id"] for event in events] == [second]
+            return ProfileUpdate(add=[{"kind": "goal", "text": "Test", "confidence": 0.8, "evidence": [first]}])
+
+        a = refresh_learner_model(conn, store, learner_id)
+        b = refresh_learner_model(conn, store, other_id, foreign_evidence)
+        assert a.concepts["fixture"].evidence == [first]
+        assert a.last_event_id == first
+        assert b.concepts == {} and b.observations == [] and b.last_event_id == second
+
+        third = repo.log_event(conn, learner_id, "chat_question", {"question": "Fixture nedir?"})
+        assert refresh_learner_model(conn, store, learner_id).last_event_id == third
+        assert refresh_learner_model(conn, store, other_id) == b
+        delete_learner_memory(store, learner_id)
+        assert get_learner_model(store, learner_id) == LearnerModel()
+        assert get_learner_model(store, other_id) == b
+    finally:
+        repo.delete_learner(conn, other_id)
+
+
+def test_refresh_imports_background_claims_and_preserves_locks(committed_learner_events):
+    """İkinci özgeçmiş eski beyanı emekliye ayırır ve öğrenci düzeltmesini korur."""
+    conn, learner_id, _, store = committed_learner_events
+    repo.log_event(conn, learner_id, "quiz_attempt", {
+        "is_correct": True, "attempt_no": 1, "concepts": ["dbt"],
+    })
+    baseline = refresh_learner_model(conn, store, learner_id)
+    old = BackgroundSummary(
+        headline="Veri uzmanı", roles=[{"title": "Analist", "years": None}],
+        claimed_skills=[{"name": "dbt", "years": 2, "level": None}],
+        tools=["dbt"], languages=["Türkçe"],
+    )
+
+    def unexpected_reflection(model, events):
+        """Yalnız özgeçmiş içeren grubun yansıtıcıya verilmediğini doğrular."""
+        pytest.fail("Özgeçmiş için yansıtma çalıştı.")
+
+    first_id = repo.record_background_import(conn, learner_id, old)
+    [event] = repo.events_since(conn, learner_id, baseline.last_event_id)
+    assert event["kind"] == "background_imported" and event["payload"] == old.model_dump(mode="json")
+    first = refresh_learner_model(conn, store, learner_id, unexpected_reflection)
+    role, skill = first.observations
+    assert [role.text, skill.text] == ["Beyan: Analist", "Beyan: dbt, 2 yıl"]
+    assert all(
+        item.kind == "background" and item.confidence == 0.5 and item.evidence == [first_id]
+        for item in first.observations
+    )
+    assert "Öğrencinin beyanı (doğrulanmadı)" in context_for_prompt(first)
+    assert first.concepts == baseline.concepts
+
+    # Aynı gruptaki düzeltme, onu izleyen aktarımın emekliye ayırmasından korunur.
+    correction = repo.log_event(conn, learner_id, "learner_correction", {
+        "action": "edit", "observation_id": role.id, "text": "Beyan: Veri analisti",
+    })
+    new = BackgroundSummary(
+        headline="Mühendis", roles=[], claimed_skills=[{"name": "SQL", "years": 4, "level": None}],
+        tools=[], languages=[],
+    )
+    second_id = repo.record_background_import(conn, learner_id, new)
+    second = refresh_learner_model(conn, store, learner_id)
+    kept, retired, added = second.observations
+    assert kept.locked_by_learner and kept.status == "active" and kept.evidence == [first_id, correction]
+    assert kept.text == "Beyan: Veri analisti"
+    assert retired.status == "retired" and retired.id == skill.id and retired.evidence == [first_id]
+    assert added.text == "Beyan: SQL, 4 yıl" and added.evidence == [second_id]
+    assert second.concepts == baseline.concepts and second.last_event_id == second_id

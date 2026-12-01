@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from dokuders.lessons.schemas import Curriculum, LessonContent, public_view
+from dokuders.learners import BackgroundSummary
 from dokuders.memory import ProfileUpdate
 
 
@@ -125,7 +126,7 @@ def test_curriculum_rejects_duplicate_glossary_terms():
         Curriculum(modules=modules, glossary=glossary)
 
 
-@pytest.mark.parametrize("model", [LessonContent, Curriculum, ProfileUpdate])
+@pytest.mark.parametrize("model", [LessonContent, Curriculum, ProfileUpdate, BackgroundSummary])
 def test_provider_schema_omits_unsupported_keywords(model):
     """Sağlayıcının kabul etmediği JSON Schema anahtarlarını iç içe denetler."""
     unsupported = {

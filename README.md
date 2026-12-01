@@ -92,7 +92,10 @@ Komutları Compose projesinin kökünde çalıştırın. API konteyneri OpenRout
 
 ## Veri modeli (F06)
 
-- `courses` öğrencinin hedefini, kaynak ve embedding modelini, thread kimliğini, kapsam raporunu ve kurs durumunu saklar.
+- `learners` tek site sahibini ve tarayıcı oturumunun SHA-256 özetiyle tanınan ziyaretçileri tutar. Özel kurslar ve olaylar öğrenciye göre ayrılır.
+- `courses` öğrencinin hedefini, kaynak ve embedding modelini, seçtiği BYOK LLM modelini, thread kimliğini, kapsam raporunu ve kurs durumunu saklar.
+- BYOK anahtarı oturum belleğinde kalır. Değişmez olay günlüğü, iç içe JSON alanlarında da gizli bilgi anahtarlarını reddeder.
+- Vitrin, sahibin yayınladığı kursları ve hazır derslerin `public_view` görünümünü sunar. Ziyaretçi silinince PostgreSQL bağlı kayıtları siler, çağıran da commit sonrası Store modelini temizler.
 - `modules` sıralı modülleri ve onaydan sonra çekilecek sayfaları saklar.
 - `lessons` sıralı ders planlarını, üretilen blokları ve uyarlama notunu saklar.
 - `glossary` kursun İngilizce teknik terimlerini ve Türkçe açıklamalarını saklar.
@@ -100,8 +103,8 @@ Komutları Compose projesinin kökünde çalıştırın. API konteyneri OpenRout
 - `quiz_attempts` quiz seçeneklerini, sonuçları ve deneme sırasını saklar.
 - `exercise_submissions` açık uçlu cevapları ve değerlendirme sonuçlarını saklar.
 
-- `learning_events` kurslar arası öğrenme sinyallerini yalnız eklenen bir olay günlüğünde saklar.
-- Öğrenci modeli, bu günlükten türetilen kavram hakimiyetini ve kanıtlı gözlemleri LangGraph Store'da `("learner",)` ad alanında `"model"` anahtarıyla tutar.
+- `learning_events` kurslar arası öğrenme sinyallerini ve yapılandırılmış özgeçmiş beyanlarını yalnız eklenen bir olay günlüğünde saklar. Beyanlar kavram hakimiyetine etki etmez.
+- Öğrenci modeli, bu günlükten türetilen kavram hakimiyetini ve kanıtlı gözlemleri LangGraph Store'da `("learner", str(learner_id))` ad alanında `"model"` anahtarıyla tutar.
 - `refresh_learner_model` modelin tek yazarıdır. Yeni olayları sırayla işler, öğrenci düzeltmelerini uygular ve F11 yansıtıcısına bir bağlantı noktası sağlar.
 
 Compose PostgreSQL servisi çalışırken repository testlerini aşağıdaki komutla çalıştırın.

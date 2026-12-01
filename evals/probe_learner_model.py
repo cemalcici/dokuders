@@ -1,36 +1,39 @@
 """F06 canlı denemesi: öğrenci modeli iki kurs boyunca olaylardan öğreniyor mu.
 
-Gerçek PostgreSQL ve gerçek PostgresStore kullanır. LLM çağırmaz: F11'deki
+Gerçek PostgreSQL ve süreç içi Store kullanır. LLM çağırmaz: F11'deki
 yansıtıcının yerine sabit bir `reflect` fonksiyonu gözlem ekler. Sonda kendi
-kurslarını, olaylarını ve Store kaydını siler, böylece demo verisine dokunmaz.
+kurslarını ve olaylarını siler. Öğrenci modeli yalnız süreç belleğinde tutulur.
+Geçici sahip olaylarını başka bir yenilemenin işlememesi için denemeyi etkin
+öğrenci işlemi olmayan bir geliştirme ortamında çalıştır.
     docker compose exec api python /app/evals/probe_learner_model.py
 """
 
+from uuid import uuid4
+
 import psycopg
+from langgraph.store.memory import InMemoryStore
 from psycopg.rows import dict_row
 
 from dokuders.config import get_pg_dsn
 from dokuders.db import repo
 from dokuders.lessons.schemas import Curriculum, LessonContent
 from dokuders.memory import (
-    ProfileUpdate, context_for_prompt, get_learner_model, get_store, refresh_learner_model,
+    LearnerModel, ProfileUpdate, context_for_prompt, put_learner_model, refresh_learner_model,
 )
 
 SRC = [{"url": "https://docs.getdbt.com/docs/build/unit-tests", "heading": "Unit tests"}]
 
 
-def make_course(conn, slug: str, goal: str) -> int:
+def make_course(conn, learner_id: int, slug: str, goal: str) -> tuple[int, int]:
     """Tek dersli, quiz ve alıştırmalı bir kurs kurar ve dersin kimliğini döner."""
-    course_id = repo.create_course(conn, title=goal, goal=goal, source_slug=slug,
-                                   thread_id=f"probe-{slug}", embedding_model="probe")
-    repo.save_curriculum(conn, course_id, Curriculum.model_validate({
+    course_id = repo.create_course(conn, learner_id, title=goal, goal=goal, source_slug=slug,
+                                   thread_id=f"probe-{slug}-{uuid4()}", embedding_model="probe")
+    repo.save_curriculum(conn, learner_id, course_id, Curriculum.model_validate({
         "modules": [{"title": "M1", "summary": "", "page_urls": [], "lessons": [{"title": "D1", "objective": ""}]}],
         "glossary": [{"term": "fixture", "explanation": "Test girdisi", "source_url": None}]}))
-    repo.approve_course(conn, course_id)
-    lesson_id = conn.execute(
-        "SELECT l.id FROM lessons l JOIN modules m ON m.id = l.module_id WHERE m.course_id = %s", (course_id,)
-    ).fetchone()["id"]
-    repo.save_lesson_content(conn, lesson_id, LessonContent.model_validate({"title": "D1", "summary": "", "blocks": [
+    repo.approve_course(conn, learner_id, course_id)
+    lesson_id = repo.get_course_tree(conn, learner_id, course_id)["modules"][0]["lessons"][0]["id"]
+    repo.save_lesson_content(conn, learner_id, lesson_id, LessonContent.model_validate({"title": "D1", "summary": "", "blocks": [
         {"type": "explanation", "markdown": "Fixture...", "sources": SRC},
         {"type": "quiz", "question": "Fixture ne işe yarar?", "correct_option": 0, "concepts": ["fixture"], "sources": SRC,
          "options": [{"text": "Test girdisi sağlar", "explanation": "Doğru"}, {"text": "Modeli derler", "explanation": "Yanlış"}]},
@@ -48,39 +51,48 @@ def reflect(model, events):
                                "text": "Fixture'ı derleme adımıyla karıştırıyor."}], update=[], retire=[])
 
 
-store = get_store()
+store = InMemoryStore()
 created = []
 try:
     with psycopg.connect(get_pg_dsn(), row_factory=dict_row) as conn:
+        learner_id = repo.get_owner_id(conn)
+        # Deneme öncesi sahip olaylarını deneme modeline katma.
+        latest = conn.execute(
+            "SELECT COALESCE(max(id), 0) AS id FROM learning_events WHERE learner_id = %s",
+            (learner_id,),
+        ).fetchone()["id"]
+        put_learner_model(store, learner_id, LearnerModel(last_event_id=latest))
         # Kurs 1 (dbt): yanlış sonra doğru quiz, kısmen doğru alıştırma, sohbet sorusu, ders bitti.
-        c1, l1 = make_course(conn, "dbt", "dbt unit test")
+        c1, l1 = make_course(conn, learner_id, "dbt", "dbt unit test")
         created.append(c1)
-        repo.record_grilling_answer(conn, c1, "Hangi seviyedesin?", "SQL biliyorum, test yazmadım")
-        repo.set_progress(conn, l1, "in_progress")
-        repo.record_quiz_attempt(conn, l1, 1, 1)
-        repo.record_quiz_attempt(conn, l1, 1, 0)
-        sub = repo.add_exercise_submission(conn, l1, 2, "given ile girdi verdim")
-        repo.save_exercise_feedback(conn, sub, "partial", "Beklenen çıktı eksik.")
-        repo.record_chat_question(conn, l1, "Fixture ile seed farkı ne?")
-        repo.set_progress(conn, l1, "completed")
+        repo.record_grilling_answer(conn, learner_id, c1, "Hangi seviyedesin?", "SQL biliyorum, test yazmadım")
+        repo.set_progress(conn, learner_id, l1, "in_progress")
+        repo.record_quiz_attempt(conn, learner_id, l1, 1, 1)
+        repo.record_quiz_attempt(conn, learner_id, l1, 1, 0)
+        sub = repo.add_exercise_submission(conn, learner_id, l1, 2, "given ile girdi verdim")
+        repo.save_exercise_feedback(conn, learner_id, sub, "partial", "Beklenen çıktı eksik.")
+        repo.record_chat_question(conn, learner_id, l1, "Fixture ile seed farkı ne?")
+        repo.set_progress(conn, learner_id, l1, "completed")
         conn.commit()
-        m1 = refresh_learner_model(conn, store, reflect=reflect)
+        m1 = refresh_learner_model(conn, store, learner_id, reflect=reflect)
         print("Kurs 1 sonrası:", {k: round(v.score, 3) for k, v in m1.concepts.items()},
               [(o.kind, o.text, o.evidence) for o in m1.observations], "watermark", m1.last_event_id)
 
         # Kurs 2 (pyspark): yeni kurs, model sıfırlanmadan devam ediyor.
-        c2, _ = make_course(conn, "pyspark", "PySpark unit test")
+        c2, _ = make_course(conn, learner_id, "pyspark", "PySpark unit test")
         created.append(c2)
         conn.commit()
-        m2 = refresh_learner_model(conn, store)
+        m2 = refresh_learner_model(conn, store, learner_id)
         print("Kurs 2 açılınca aynı model:", m2.observations[0].text if m2.observations else None)
         print(context_for_prompt(m2))
-        print("Yeni olay yokken ikinci yenileme watermark:", refresh_learner_model(conn, store).last_event_id)
+        print("Yeni olay yokken ikinci yenileme watermark:", refresh_learner_model(conn, store, learner_id).last_event_id)
 finally:
-    # Deneme verisini temizle; uygulama kodunda silme fonksiyonu yok, bu yalnız deneme betiğinde.
-    with psycopg.connect(get_pg_dsn(), autocommit=True) as conn:
-        conn.execute("DELETE FROM learning_events WHERE course_id = ANY(%s)", (created,))
-        conn.execute("DELETE FROM courses WHERE id = ANY(%s)", (created,))
-        conn.execute("DELETE FROM learning_events WHERE course_id IS NULL AND lesson_id IS NULL AND kind = 'course_requested' AND payload->>'goal' LIKE '%%unit test'")
-    store.delete(("learner",), "model")
-    print("temizlendi; Store:", get_learner_model(store).last_event_id)
+    # Önce bu kursların olaylarını sil ki kurs silinince bağları kopmasın.
+    if created:
+        with psycopg.connect(get_pg_dsn()) as conn:
+            conn.execute(
+                "DELETE FROM learning_events WHERE learner_id = %s AND course_id = ANY(%s)",
+                (learner_id, created),
+            )
+            conn.execute("DELETE FROM courses WHERE learner_id = %s AND id = ANY(%s)", (learner_id, created))
+        print("Deneme kursları ve olayları temizlendi.")

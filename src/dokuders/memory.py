@@ -8,6 +8,7 @@ from functools import lru_cache
 from typing import Annotated, Literal
 from uuid import uuid4
 
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.store.base import BaseStore
 from langgraph.store.postgres import PostgresStore
 from psycopg import Connection
@@ -18,14 +19,15 @@ from pydantic import AfterValidator, BaseModel, Field
 
 from dokuders.config import get_pg_dsn
 from dokuders.db.repo import events_since
+from dokuders.learners import BackgroundSummary
 
 logger = logging.getLogger(__name__)
-_LEARNER_NAMESPACE = ("learner",)
 _LEARNER_KEY = "model"
-# Bu sabit, tek kullanıcının Store modelini yazan yenilemeleri sıraya alır.
+_BACKGROUND_ID_PREFIX = "background-"
+# Bu sabit, öğrenci kimliğiyle birlikte Store yenilemelerini öğrenci başına sıraya alır.
 _LEARNER_REFRESH_LOCK = 0x444F4B02
 _LEARNER_CONTEXT_TAG = "ogrenci_modeli"
-_LEARNER_CONTEXT_TAGS = re.compile(rf"</?{_LEARNER_CONTEXT_TAG}>")
+_LEARNER_CONTEXT_TAGS = re.compile(rf"<\s*/?\s*{_LEARNER_CONTEXT_TAG}\s*>", re.IGNORECASE)
 
 
 def _require_evidence(evidence: list[int]) -> list[int]:
@@ -138,15 +140,26 @@ def setup_store() -> None:
     get_store().setup()
 
 
-def get_learner_model(store: BaseStore) -> LearnerModel:
-    """Store'daki tek öğrenci modelini okur, kayıt yoksa boş model döndürür."""
-    item = store.get(_LEARNER_NAMESPACE, _LEARNER_KEY)
+def get_learner_model(store: BaseStore, learner_id: int) -> LearnerModel:
+    """Store'da ilgili öğrencinin modelini okur, kayıt yoksa boş model döndürür."""
+    item = store.get(("learner", str(learner_id)), _LEARNER_KEY)
     return LearnerModel() if item is None else LearnerModel.model_validate(item.value)
 
 
-def put_learner_model(store: BaseStore, model: LearnerModel) -> None:
+def put_learner_model(store: BaseStore, learner_id: int, model: LearnerModel) -> None:
     """Öğrenci modelini kurslar arası tek Store anahtarına yazar."""
-    store.put(_LEARNER_NAMESPACE, _LEARNER_KEY, model.model_dump(mode="json"))
+    store.put(("learner", str(learner_id)), _LEARNER_KEY, model.model_dump(mode="json"))
+
+
+def delete_learner_memory(store: BaseStore, learner_id: int) -> None:
+    """Yalnız verilen öğrencinin türetilmiş Store modelini siler."""
+    store.delete(("learner", str(learner_id)), _LEARNER_KEY)
+
+
+def delete_learner_threads(checkpointer: BaseCheckpointSaver, thread_ids: list[str]) -> None:
+    """Silinen kursların thread kimliklerine ait checkpoint kayıtlarını temizler."""
+    for thread_id in thread_ids:
+        checkpointer.delete_thread(thread_id)
 
 
 def apply_mastery(model: LearnerModel, events: list[dict]) -> LearnerModel:
@@ -168,6 +181,7 @@ def apply_mastery(model: LearnerModel, events: list[dict]) -> LearnerModel:
         event_id = event["id"]
         try:
             kind = event["kind"]
+            # Özgeçmişteki beyanlar hakimiyet kanıtı değildir.
             if kind not in ("quiz_attempt", "exercise_feedback"):
                 continue
             payload = event["payload"]
@@ -268,10 +282,50 @@ def apply_profile_update(model: LearnerModel, update: ProfileUpdate, known_event
     return updated
 
 
-def _apply_corrections(model: LearnerModel, events: list[dict]) -> None:
-    """Öğrencinin düzenleme ve emekliye ayırma olaylarını model kopyasına uygular.
+def _apply_background_import(model: LearnerModel, event: dict) -> None:
+    """Özgeçmiş olayını etkin beyanlara dönüştürür ve önceki beyanları emekliye ayırır.
 
-    Düzeltmeler doğrudan öğrenciden gelir ve yansıtıcının yorumuna gerek duymaz.
+    Olay kimliğinden türetilen gözlem kimliği, aynı olay yeniden işlendiğinde
+    öğrenci düzeltmelerinin aynı kayda bağlanmasını sağlar.
+
+    Args:
+        model: Bu yenilemeye ait değiştirilebilir model kopyası.
+        event: Yapılandırılmış özgeçmiş beyanını taşıyan öğrenme olayı.
+
+    Raises:
+        ValidationError: Olay içeriği özgeçmiş şemasına uymuyorsa.
+    """
+    # Eski beyanlara dokunmadan önce yeni özeti doğrula.
+    summary = BackgroundSummary.model_validate(event["payload"])
+    event_id = event["id"]
+    for observation in model.observations:
+        if (
+            observation.kind == "background" and observation.id.startswith(_BACKGROUND_ID_PREFIX)
+            and observation.status == "active" and not observation.locked_by_learner
+        ):
+            observation.status = "retired"
+
+    # Yalnız roller ve beceriler gözleme dönüşür, süre ve seviye varsa göster.
+    claims = [(role.title, role.years, None) for role in summary.roles]
+    claims.extend((skill.name, skill.years, skill.level) for skill in summary.claimed_skills)
+    for index, (name, years, level) in enumerate(claims):
+        parts = [name]
+        if years is not None:
+            parts.append(f"{years:g} yıl")
+        if level:
+            parts.append(level)
+        model.observations.append(Observation(
+            id=f"{_BACKGROUND_ID_PREFIX}{event_id}-{index}", kind="background",
+            text="Beyan: " + ", ".join(parts), confidence=0.5, evidence=[event_id],
+            status="active", first_seen=event_id, last_seen=event_id,
+        ))
+
+
+def _apply_learner_events(model: LearnerModel, events: list[dict]) -> None:
+    """Özgeçmiş beyanlarını ve öğrenci düzeltmelerini olay sırasıyla işler.
+
+    Düzeltmeler aynı gruptaki yeni beyanları da hedefleyebildiği için olaylar
+    sırayla işlenir. Öğrenci beyanları ve düzeltmeleri yansıtıcıya ihtiyaç duymaz.
     Uygulanan düzeltme gözlemi yansıtıcıya karşı kilitler. Geçersiz düzeltmeler
     ve bulunamayan hedefler uyarıyla atlanır.
 
@@ -282,6 +336,17 @@ def _apply_corrections(model: LearnerModel, events: list[dict]) -> None:
     observations = {observation.id: observation for observation in model.observations}
     for event in events:
         event_id = event["id"]
+        # Aynı gruptaki düzeltmeler için yeni beyanları kimlik dizinine ekle.
+        if event["kind"] == "background_imported":
+            count = len(model.observations)
+            try:
+                _apply_background_import(model, event)
+            except (KeyError, ValueError, TypeError):
+                logger.warning("%s kimlikli özgeçmiş beyanı geçersiz ve atlandı.", event_id)
+            observations.update((item.id, item) for item in model.observations[count:])
+            continue
+
+        # Düzeltmenin verisini gözlemi değiştirmeden önce doğrula.
         try:
             if event["kind"] != "learner_correction":
                 continue
@@ -308,13 +373,14 @@ def _apply_corrections(model: LearnerModel, events: list[dict]) -> None:
         _merge_evidence(observation, [event_id])
 
 
-def _known_evidence(conn: Connection, update: ProfileUpdate, watermark: int) -> set[int]:
+def _known_evidence(conn: Connection, learner_id: int, update: ProfileUpdate, watermark: int) -> set[int]:
     """Yalnız yansıtıcının atıf yaptığı ve işlenmiş olan olayları doğrular.
 
     Eski olayların tamamını okumadan kanıtların günlükte bulunmasını sağlar.
 
     Args:
         conn: Açık PostgreSQL bağlantısı.
+        learner_id: Kanıt olaylarının ait olduğu öğrencinin kimliği.
         update: Doğrulanacak kanıtları taşıyan gözlem işlemleri.
         watermark: Bu yenilemede işlenen en büyük olay kimliği.
 
@@ -329,12 +395,15 @@ def _known_evidence(conn: Connection, update: ProfileUpdate, watermark: int) -> 
     if not cited:
         return set()
     with conn.cursor(row_factory=dict_row) as cursor:
-        rows = cursor.execute("SELECT id FROM learning_events WHERE id = ANY(%s)", (cited,)).fetchall()
+        rows = cursor.execute(
+            "SELECT id FROM learning_events WHERE learner_id = %s AND id = ANY(%s)",
+            (learner_id, cited),
+        ).fetchall()
     return {row["id"] for row in rows}
 
 
 def refresh_learner_model(
-    conn: Connection, store: BaseStore,
+    conn: Connection, store: BaseStore, learner_id: int,
     reflect: Callable[[LearnerModel, list[dict]], ProfileUpdate] | None = None,
 ) -> LearnerModel:
     """Sıradaki olay grubunu işler ve tek bir öğrenci modeli yazısı yapar.
@@ -347,6 +416,7 @@ def refresh_learner_model(
     Args:
         conn: Açık transaction'ı olmayan PostgreSQL bağlantısı.
         store: Kurslar arası öğrenci modelinin LangGraph Store'u.
+        learner_id: Modeli yenilenecek öğrencinin kimliği.
         reflect: Varsa model ve olaylardan gözlem işlemleri üreten işlev.
 
     Returns:
@@ -354,25 +424,30 @@ def refresh_learner_model(
 
     Raises:
         ValueError: Bağlantıda açık bir transaction varsa.
+        LookupError: Öğrenci bulunamazsa.
     """
     if conn.info.transaction_status != TransactionStatus.IDLE:
         raise ValueError("Öğrenci modelini commit sonrasında, transaction dışındaki bir bağlantıyla yenileyin.")
     with conn.transaction():
         # Store'u okumadan önce eşzamanlı yenilemeleri sıraya al.
-        conn.execute("SELECT pg_advisory_xact_lock(%s)", (_LEARNER_REFRESH_LOCK,))
-        model = get_learner_model(store)
-        events = events_since(conn, model.last_event_id)
+        conn.execute("SELECT pg_advisory_xact_lock(%s, %s)", (_LEARNER_REFRESH_LOCK, learner_id))
+        # Silme işlemi Store yazısı tamamlanana kadar bekler.
+        if conn.execute("SELECT id FROM learners WHERE id = %s FOR KEY SHARE", (learner_id,)).fetchone() is None:
+            raise LookupError("Öğrenci bulunamadı.")
+        model = get_learner_model(store, learner_id)
+        events = events_since(conn, learner_id, model.last_event_id)
         if not events:
             return model
         watermark = events[-1]["id"]
 
         # Yansıtıcı çalışmasa da kodla hesaplanan sonuçları ve düzeltmeleri işle.
         updated = apply_mastery(model, events)
-        _apply_corrections(updated, events)
-        if reflect is not None:
+        _apply_learner_events(updated, events)
+        reflectable = [event for event in events if event["kind"] != "background_imported"]
+        if reflect is not None and reflectable:
             try:
-                # shortcut: Yavaş LLM çağrısı kilit altında diğer yenilemeleri bekletir, tek kullanıcı için kabul edilebilir.
-                update = reflect(updated.model_copy(deep=True), deepcopy(events))
+                # shortcut: Yavaş LLM aynı öğrencinin yenileme ve silme işlemlerini bekletir, gerekirse F11 kilit süresini kısaltır.
+                update = reflect(updated.model_copy(deep=True), deepcopy(reflectable))
                 if not isinstance(update, ProfileUpdate):
                     raise TypeError("Yansıtıcı ProfileUpdate döndürmeli.")
                 locked = {observation.id for observation in updated.observations if observation.locked_by_learner}
@@ -386,14 +461,14 @@ def refresh_learner_model(
                 })
                 # Kanıt sorgusu hata verirse ana transaction ve yenileme kilidi korunsun.
                 with conn.transaction():
-                    known = _known_evidence(conn, update, watermark)
+                    known = _known_evidence(conn, learner_id, update, watermark)
                 updated = apply_profile_update(updated, update, known)
             except Exception:
                 # shortcut: Bu olaylarda yansıtma atlanır, F11 gerekirse aynı kimlik aralığını yeniden yansıtabilir.
                 logger.warning("%s–%s kimlik aralığındaki olaylarda yansıtma atlandı.", events[0]["id"], watermark, exc_info=True)
 
         updated.last_event_id = watermark
-        put_learner_model(store, updated)
+        put_learner_model(store, learner_id, updated)
         return updated
 
 
@@ -416,11 +491,15 @@ def context_for_prompt(model: LearnerModel, *, max_items: int = 12) -> str:
     Returns:
         Hakimiyet skorlarını ve etkin gözlemlerin kanıt kimliklerini içeren metin.
     """
-    # Her bölümün sınırını ayrı uygula ki iki tür sinyal de görünsün.
+    # Kavram, gözlem ve beyan bölümlerinin sınırını ayrı uygula.
     limit = max(0, max_items)
     concepts = sorted(model.concepts.values(), key=lambda item: (item.score, item.term.lower()))[:limit]
-    active = (observation for observation in model.observations if observation.status == "active")
-    observations = sorted(active, key=lambda item: -item.confidence)[:limit]
+    active = sorted(
+        (item for item in model.observations if item.status == "active"),
+        key=lambda item: -item.confidence,
+    )
+    observations = [item for item in active if item.kind != "background"][:limit]
+    claims = [item for item in active if item.kind == "background"][:limit]
 
     # Boş bölümleri atla, etkin gözlemlerde kaynak olay kimliklerini göster.
     lines = [
@@ -430,9 +509,14 @@ def context_for_prompt(model: LearnerModel, *, max_items: int = 12) -> str:
     if concepts:
         lines.append("Düşükten yükseğe kavram hakimiyeti:")
         lines.extend(f"- {_prompt_value(item.term)} ({_prompt_value(f'{item.score:.2f}')})" for item in concepts)
-    if observations:
-        lines.append("Etkin öğrenci gözlemleri:")
-        for item in observations:
+    for heading, items in (
+        ("Etkin öğrenci gözlemleri", observations),
+        ("Öğrencinin beyanı (doğrulanmadı)", claims),
+    ):
+        if not items:
+            continue
+        lines.append(f"{heading}:")
+        for item in items:
             evidence = _prompt_value(", ".join(map(str, item.evidence)))
             lines.append(f"- {_prompt_value(item.text)} (kanıt: {evidence})")
     lines.append(f"</{_LEARNER_CONTEXT_TAG}>")

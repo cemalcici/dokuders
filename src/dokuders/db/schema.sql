@@ -12,8 +12,20 @@ CREATE TABLE IF NOT EXISTS sources (
 );
 
 -- F02'de kurulan veritabanlarında da Sphinx biçimine izin ver.
-ALTER TABLE sources DROP CONSTRAINT IF EXISTS sources_toc_format_check;
-ALTER TABLE sources ADD CONSTRAINT sources_toc_format_check CHECK (toc_format IN ('llms_txt', 'sphinx', 'html'));
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'sources'::regclass AND conname = 'sources_toc_format_check'
+          AND convalidated
+          AND pg_get_constraintdef(oid) =
+              $check$CHECK ((toc_format = ANY (ARRAY['llms_txt'::text, 'sphinx'::text, 'html'::text])))$check$
+    ) THEN
+        ALTER TABLE sources DROP CONSTRAINT IF EXISTS sources_toc_format_check;
+        ALTER TABLE sources ADD CONSTRAINT sources_toc_format_check CHECK (toc_format IN ('llms_txt', 'sphinx', 'html'));
+    END IF;
+END;
+$$;
 
 -- PySpark ayrı bir Sphinx sitesidir. "PySpark ile unit test" demo akışının belgeleri oradadır.
 INSERT INTO sources (slug, name, docs_url, toc_format)
@@ -27,6 +39,34 @@ ON CONFLICT (slug) DO UPDATE SET
     name = EXCLUDED.name,
     docs_url = EXCLUDED.docs_url,
     toc_format = EXCLUDED.toc_format;
+
+-- Oturum anahtarının yalnız SHA-256 özeti saklanır; veritabanı sızıntısı
+-- ziyaretçinin tarayıcı oturumunu taklit etmek için anahtarı açığa çıkarmaz.
+CREATE TABLE IF NOT EXISTS learners (
+    id serial PRIMARY KEY,
+    kind text NOT NULL CHECK (kind IN ('owner', 'visitor')),
+    session_hash text UNIQUE,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    last_seen_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+-- Sahip oturumsuz açılabilir, ziyaretçinin oturum özeti zorunludur.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'learners'::regclass AND conname = 'learners_session_hash_check'
+          AND convalidated
+          AND pg_get_constraintdef(oid) = $check$CHECK (((kind = 'owner'::text) OR (session_hash IS NOT NULL)))$check$
+    ) THEN
+        ALTER TABLE learners DROP CONSTRAINT IF EXISTS learners_session_hash_check;
+        ALTER TABLE learners ADD CONSTRAINT learners_session_hash_check CHECK (kind = 'owner' OR session_hash IS NOT NULL);
+    END IF;
+END;
+$$;
+CREATE UNIQUE INDEX IF NOT EXISTS learners_owner_idx ON learners ((kind)) WHERE kind = 'owner';
+INSERT INTO learners (kind)
+SELECT 'owner' WHERE NOT EXISTS (SELECT 1 FROM learners WHERE kind = 'owner')
+ON CONFLICT DO NOTHING;
 
 -- Öğrencinin hedefini ve kursun yaşam döngüsünü saklar. Thread ve embedding
 -- modeli kursa bağlanır ki görüşme sürdürülebilsin ve doğru koleksiyon aransın.
@@ -44,6 +84,34 @@ CREATE TABLE IF NOT EXISTS courses (
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- "Verilerimi sil" öğrencinin tamamını siler; kurslar ve alt kayıtlar da silinir.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'courses'
+          AND column_name = 'learner_id' AND is_nullable = 'NO'
+    ) THEN
+        ALTER TABLE courses ADD COLUMN IF NOT EXISTS learner_id int REFERENCES learners(id) ON DELETE CASCADE;
+        UPDATE courses SET learner_id = (SELECT id FROM learners WHERE kind = 'owner') WHERE learner_id IS NULL;
+        ALTER TABLE courses ALTER COLUMN learner_id SET NOT NULL;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'courses' AND column_name = 'llm_model'
+    ) THEN
+        ALTER TABLE courses ADD COLUMN llm_model text;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'courses' AND column_name = 'is_showcase'
+    ) THEN
+        ALTER TABLE courses ADD COLUMN is_showcase boolean NOT NULL DEFAULT false;
+    END IF;
+END;
+$$;
+CREATE INDEX IF NOT EXISTS courses_learner_idx ON courses (learner_id);
 
 -- Müfredatın modül sırasını ve sayfalarını saklar. Sayfalar ancak onaydan
 -- sonra çekildiği için URL listesi ve yükleme zamanı ayrı tutulur.
@@ -131,15 +199,59 @@ CREATE TABLE IF NOT EXISTS learning_events (
     id bigserial PRIMARY KEY,
     course_id int NULL REFERENCES courses(id) ON DELETE SET NULL,
     lesson_id int NULL REFERENCES lessons(id) ON DELETE SET NULL,
-    kind text NOT NULL CHECK (kind IN (
-        'course_requested', 'grilling_answer', 'quiz_attempt', 'exercise_feedback',
-        'chat_question', 'lesson_completed', 'learner_correction'
-    )),
+    kind text NOT NULL,
     payload jsonb NOT NULL DEFAULT '{}',
     created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 CREATE INDEX IF NOT EXISTS learning_events_course_idx ON learning_events (course_id);
 -- Kurs silinince aynı statement hem course_id hem lesson_id için SET NULL çalıştırır;
 -- lesson_id kontrolü anında yapılırsa silinmekte olan derse takılır. Kontrol commit'e ertelenir.
-ALTER TABLE learning_events ALTER CONSTRAINT learning_events_lesson_id_fkey DEFERRABLE INITIALLY DEFERRED;
-ALTER TABLE learning_events ALTER CONSTRAINT learning_events_course_id_fkey DEFERRABLE INITIALLY DEFERRED;
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'learning_events'::regclass AND conname = 'learning_events_lesson_id_fkey'
+          AND NOT (condeferrable AND condeferred)
+    ) THEN
+        ALTER TABLE learning_events ALTER CONSTRAINT learning_events_lesson_id_fkey DEFERRABLE INITIALLY DEFERRED;
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'learning_events'::regclass AND conname = 'learning_events_course_id_fkey'
+          AND NOT (condeferrable AND condeferred)
+    ) THEN
+        ALTER TABLE learning_events ALTER CONSTRAINT learning_events_course_id_fkey DEFERRABLE INITIALLY DEFERRED;
+    END IF;
+END;
+$$;
+
+-- Tek tek olaylar düzenlenmez. "Verilerimi sil" öğrenciyi günlüğüyle birlikte siler.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'learning_events'
+          AND column_name = 'learner_id' AND is_nullable = 'NO'
+    ) THEN
+        ALTER TABLE learning_events ADD COLUMN IF NOT EXISTS learner_id int REFERENCES learners(id) ON DELETE CASCADE;
+        UPDATE learning_events
+        SET learner_id = (SELECT id FROM learners WHERE kind = 'owner')
+        WHERE learner_id IS NULL;
+        ALTER TABLE learning_events ALTER COLUMN learner_id SET NOT NULL;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'learning_events'::regclass AND conname = 'learning_events_kind_check'
+          AND convalidated
+          AND pg_get_constraintdef(oid) =
+              $check$CHECK ((kind = ANY (ARRAY['course_requested'::text, 'grilling_answer'::text, 'quiz_attempt'::text, 'exercise_feedback'::text, 'chat_question'::text, 'lesson_completed'::text, 'learner_correction'::text, 'background_imported'::text])))$check$
+    ) THEN
+        ALTER TABLE learning_events DROP CONSTRAINT IF EXISTS learning_events_kind_check;
+        ALTER TABLE learning_events ADD CONSTRAINT learning_events_kind_check CHECK (kind IN (
+            'course_requested', 'grilling_answer', 'quiz_attempt', 'exercise_feedback',
+            'chat_question', 'lesson_completed', 'learner_correction', 'background_imported'
+        ));
+    END IF;
+END;
+$$;
+CREATE INDEX IF NOT EXISTS learning_events_learner_id_idx ON learning_events (learner_id, id);
