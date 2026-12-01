@@ -43,16 +43,25 @@ def get_learner_context(request: Request) -> LearnerContext:
     Raises:
         HTTPException: Kimlik, sağlayıcı anahtarı veya model seçimi geçersizse.
     """
-    # shortcut: F07 header kullanır, oturum çerezi ve BYOK formu F14'te.
     keys = request.headers
-    session = keys.get("X-Dokuders-Session")
-    owner_key = os.getenv("OWNER_KEY")
     supplied_owner_key = keys.get("X-Owner-Key")
     # ASGI başlıkları Latin-1 ile sunar; istemcinin UTF-8 baytlarını geri aç.
     try:
         supplied_owner_key = supplied_owner_key.encode("latin-1").decode("utf-8") if supplied_owner_key else None
     except UnicodeError:
         supplied_owner_key = None
+    return resolve_learner(
+        session=keys.get("X-Dokuders-Session"), visitor_key=keys.get("X-OpenRouter-Key"),
+        model=keys.get("X-LLM-Model"), supplied_owner_key=supplied_owner_key,
+    )
+
+
+def resolve_learner(
+    *, session: str | None = None, visitor_key: str | None = None,
+    model: str | None = None, supplied_owner_key: str | None = None,
+) -> LearnerContext:
+    """HTTP ve arayüz kimlik bilgilerini aynı öğrenci bağlamına çözer."""
+    owner_key = os.getenv("OWNER_KEY")
     owner = bool(owner_key and supplied_owner_key and hmac.compare_digest(
         owner_key.encode("utf-8"), supplied_owner_key.encode("utf-8"),
     ))
@@ -63,7 +72,7 @@ def get_learner_context(request: Request) -> LearnerContext:
         default_model = config.COURSE_LLM_MODEL
     elif session is not None:
         kind = "visitor"
-        api_key = keys.get("X-OpenRouter-Key")
+        api_key = visitor_key
         default_model = config.ALLOWED_LLMS[0]
         if not api_key:
             raise HTTPException(401, "Ziyaretçiler bir OpenRouter anahtarı göndermeli.")
@@ -77,9 +86,10 @@ def get_learner_context(request: Request) -> LearnerContext:
         raise HTTPException(401, "Sahip anahtarı veya ziyaretçi oturumu gerekli.")
 
     # Açık model seçimini yalnız izinli adaylarla sınırla.
-    model = keys.get("X-LLM-Model", default_model)
-    if "X-LLM-Model" in keys and model not in config.ALLOWED_LLMS:
+    if model is not None and model not in config.ALLOWED_LLMS:
         raise HTTPException(400, "Bu LLM modeli seçilemez.")
+
+    model = default_model if model is None else model
 
     # Kalıcı kimliği al ve ziyaretçinin şifreleyicisini yalnız bellekte kur.
     # shortcut: Ziyaretçi isteklerine hız sınırı F14'te eklenecek.

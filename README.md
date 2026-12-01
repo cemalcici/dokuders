@@ -1,23 +1,46 @@
 # dokuders
 
-Local development stack. Use Docker Compose v2.24 or newer. If `uv.lock` is missing, generate it once with `uv lock` before building.
+Docker Compose v2.24 veya üzeriyle uygulamayı başlat:
 
 ```sh
-cp .env.example .env
+[ -f .env ] || cp .env.example .env
 docker compose up -d --build
-docker compose ps
 ```
 
-The `.env` copy is optional for F01. Stop the stack with `docker compose down` to keep both data volumes.
+[http://localhost:3000/yeni-kurs](http://localhost:3000/yeni-kurs) adresinde kurs aç. Yerelde sahip olarak kurs oluşturmak için `.env` dosyanda `DOKUDERS_LOCAL_OWNER=1` ve geçerli bir `OPENROUTER_API_KEY` ayarla. `docker compose down` servisleri durdurur ve veri birimlerini korur.
 
-| Service | Local port |
+| Servis | Yerel port |
 | --- | ---: |
+| Reflex ve FastAPI (`web`) | 3000 |
 | PostgreSQL | 5432 |
 | MCP (Streamable HTTP) | 8001 |
-| FastAPI | 8000 |
-| Streamlit | 8501 |
 | Phoenix UI | 6006 |
 | Phoenix OTLP gRPC | 4317 |
+
+Compose'da HTTP istemcileri de 3000 portunu kullanır. Örneğin, `/health` ve `/docs` aynı adrestedir. Web imajı ön yüzü derleme sırasında üretir ve Uvicorn hazır dosyaları Reflex ve FastAPI ile aynı porttan sunar.
+
+### Yerel Reflex geliştirme
+
+```sh
+docker compose up -d postgres mcp phoenix
+REFLEX_ENV_FILE=.env PG_DSN=postgresql://postgres:postgres@localhost:5432/dokuders \
+  MCP_URL=http://localhost:8001/mcp PHOENIX_URL=http://localhost:6006 uv run reflex run
+```
+
+Geliştirme kipinde arayüz varsayılan olarak 3000, API 8000 portunda açılır. `uv run reflex run --env prod --backend-host 0.0.0.0` üretim kipinde ikisini tek porttan sunar ve ön yüzü yeniden derler.
+
+### Alt yol provası
+
+Aynı değişkenleri imaj derlerken ve çalıştırırken kullan. Reflex ön yüz yolunu, WebSocket ve yükleme adreslerini derleme sırasında pakete yazar. `DOKUDERS_*` yollarını değiştirirsen `docker compose up --build` ile web imajını yeniden derle.
+
+```sh
+export DOKUDERS_FRONTEND_PATH=/dokuders
+export DOKUDERS_BACKEND_PATH=/dokuders/_api
+export DOKUDERS_API_URL=http://127.0.0.1:8088
+docker compose --profile proxy up -d --build
+```
+
+[http://127.0.0.1:8088/dokuders/yeni-kurs](http://127.0.0.1:8088/dokuders/yeni-kurs) adresinde arayüzü, `/dokuders/_api/health` adresinde API'yi dene. Yayın adresini belirtmek için `DOKUDERS_DEPLOY_URL` kullanılabilir.
 
 ## MCP tools
 
@@ -37,10 +60,10 @@ Connect an MCP client to `http://localhost:8001/mcp`.
 Set `OPENROUTER_API_KEY` in `.env` and start the stack. Ingest the dbt unit tests page, then ask a question to get an answer with source links.
 
 ```sh
-curl -fsS http://localhost:8000/ingest -H 'Content-Type: application/json' \
+curl -fsS http://localhost:3000/ingest -H 'Content-Type: application/json' \
   -d '{"url":"https://docs.getdbt.com/docs/build/unit-tests.md","source":"dbt"}'
 
-curl -fsS http://localhost:8000/ask -H 'Content-Type: application/json' \
+curl -fsS http://localhost:3000/ask -H 'Content-Type: application/json' \
   -d "{\"question\":\"dbt'de unit test ne zaman çalışır?\"}"
 ```
 
@@ -52,40 +75,40 @@ Komutları Compose projesinin kökünde çalıştırın. API konteyneri OpenRout
 
    ```sh
    docker compose up -d --build
-   docker compose exec api python -m dokuders.evals.corpus
+   docker compose exec web python -m dokuders.evals.corpus
    ```
 
 2. Dört embedding adayının taban collection'larını yükleyin. İlk başarılı indirme cache'e yazılır ve sonraki adaylar aynı Markdown'ı kullanır.
 
    ```sh
    for model in baai/bge-m3 intfloat/multilingual-e5-large qwen/qwen3-embedding-8b openai/text-embedding-3-small; do
-     docker compose exec -T api python -m dokuders.evals.ingest --model "$model" || break
+     docker compose exec -T web python -m dokuders.evals.ingest --model "$model" || break
    done
    ```
 
 3. Soru setini üretin ve `evals/review_sample.md` içindeki alıntıları inceleyin.
 
    ```sh
-   docker compose exec api python -m dokuders.evals.generate
+   docker compose exec web python -m dokuders.evals.generate
    ```
 
 4. Embedding adaylarını aynı dataset ve vektör aramasıyla kıyaslayın.
 
    ```sh
    for model in baai/bge-m3 intfloat/multilingual-e5-large qwen/qwen3-embedding-8b openai/text-embedding-3-small; do
-     docker compose exec -T api python -m dokuders.evals.run --model "$model" --variant base --search vector || break
+     docker compose exec -T web python -m dokuders.evals.run --model "$model" --variant base --search vector || break
    done
-   docker compose exec api python -m dokuders.evals.report
+   docker compose exec web python -m dokuders.evals.report
    ```
 
 5. Rapordan seçilen modeli `MODEL` değişkenine atayın. Başlık prefix'i ve parent bağlamını vektör aramasıyla ölçün. Seçilen chunking ayarını koruyarak arama yöntemlerini kıyaslayın.
 
    ```sh
-   docker compose exec api python -m dokuders.evals.ingest --model "$MODEL" --heading-prefix
-   docker compose exec api python -m dokuders.evals.run --model "$MODEL" --variant prefix --search vector
-   docker compose exec api python -m dokuders.evals.run --model "$MODEL" --variant base --search vector --parent
-   docker compose exec api python -m dokuders.evals.run --model "$MODEL" --variant base --search hybrid
-   docker compose exec api python -m dokuders.evals.report
+   docker compose exec web python -m dokuders.evals.ingest --model "$MODEL" --heading-prefix
+   docker compose exec web python -m dokuders.evals.run --model "$MODEL" --variant prefix --search vector
+   docker compose exec web python -m dokuders.evals.run --model "$MODEL" --variant base --search vector --parent
+   docker compose exec web python -m dokuders.evals.run --model "$MODEL" --variant base --search hybrid
+   docker compose exec web python -m dokuders.evals.report
    ```
 
    Hybrid ölçümünde seçime göre `--variant prefix` veya `--parent` kullanın. Phoenix'e de kaydedilecek ölçümlere `--phoenix` ekleyin. Yerel sonuçlar `evals/results/`, karşılaştırma tablosu `evals/results/summary.md` altında yazılır.
@@ -119,7 +142,7 @@ TEST_PG_DSN=postgresql://postgres:postgres@localhost:5432/dokuders uv run pytest
 
 ## F07 · Kurs ajanı I
 
-Streamlit'teki **Yeni kurs** sayfasında hedefi, isteğe bağlı kaynağı ve OpenRouter modelini seç. Önerilen şıkkı, başka bir şıkkı veya kendi cevabını gönder. Son cevap kaydedilince kurs tasarımı başlar. Sayfa yenilenince kurs kimliğiyle güncel adım API'den okunur. İstersen kursa başlamadan önce özgeçmişten mesleki beyan çıkarabilirsin.
+Reflex’teki **Yeni kurs** sayfasında hedefi, isteğe bağlı kaynağı ve OpenRouter modelini seç. Önerilen şıkkı, başka bir şıkkı veya kendi cevabını gönder. Son cevap kaydedilince kurs tasarımı başlar. Sayfa yenilenince `?course=` kimliğiyle güncel adım yeniden okunur. İstersen kursa başlamadan önce özgeçmişten mesleki beyan çıkarabilirsin.
 
 | Yöntem ve yol | İstek ve sonuç |
 | --- | --- |
@@ -134,10 +157,10 @@ Streamlit'teki **Yeni kurs** sayfasında hedefi, isteğe bağlı kaynağı ve Op
 
 Sahip, `OWNER_KEY` ortam değişkenine karşılık gelen `X-Owner-Key` başlığını gönderir ve sunucunun `OPENROUTER_API_KEY` değerini kullanır. Yalnız kendi bilgisayarında geliştirme yaparken başlıksız sahip erişimi için `.env` dosyana `DOKUDERS_LOCAL_OWNER=1` ekle. Sunucuda bu ayarı etkinleştirme. `/ask` ve `/ingest` sunucu anahtarını kullanır ve sahip erişimi ister.
 
-Ziyaretçi `X-Dokuders-Session` ve kendi anahtarıyla `X-OpenRouter-Key` (BYOK) başlıklarını gönderir. Her iki öğrenci türü de `X-LLM-Model` ile `/llms` listesinden bir aday seçebilir. Ziyaretçi trace'leri kapalıdır. Özgeçmiş çıkarımı her iki öğrenci türü için de izlenmez ve yalnız yapısal özet saklanır. Tarayıcı çerezi ve ziyaretçi anahtar formu F14'te gelecek.
+Ziyaretçi `X-Dokuders-Session` ve kendi anahtarıyla `X-OpenRouter-Key` (BYOK) başlıklarını gönderir. Her iki öğrenci türü de `X-LLM-Model` ile `/llms` listesinden bir aday seçebilir. Ziyaretçi trace'leri kapalıdır. Özgeçmiş çıkarımı her iki öğrenci türü için de izlenmez ve yalnız yapısal özet saklanır. Tarayıcı çerezine oturum verme ve ziyaretçi anahtar formu F14’te gelecek.
 
 ```bash
-docker compose exec api python -m dokuders.evals.grilling --models all
+docker compose exec web python -m dokuders.evals.grilling --models all
 ```
 
 Tekli veya virgülle ayrılmış model kimlikleri de verilebilir. Rapor ve transcript'ler `evals/results/grilling_*` dosyalarına yazılır. `--phoenix` sentetik örnekleri `dokuders-grilling-v1` dataset'ine ekler ve ölçümleri model başına deney olarak yükler.

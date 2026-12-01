@@ -5,7 +5,7 @@ yansıtıcının yerine sabit bir `reflect` fonksiyonu gözlem ekler. Sonda kend
 kurslarını ve olaylarını siler. Öğrenci modeli yalnız süreç belleğinde tutulur.
 Geçici sahip olaylarını başka bir yenilemenin işlememesi için denemeyi etkin
 öğrenci işlemi olmayan bir geliştirme ortamında çalıştır.
-    docker compose exec api python /app/evals/probe_learner_model.py
+    docker compose exec web python /app/evals/probe_learner_model.py
 """
 
 from uuid import uuid4

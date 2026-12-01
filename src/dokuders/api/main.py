@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
@@ -62,8 +62,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(lifespan=lifespan)
-app.include_router(router)
+routes = APIRouter()
 Owner = Annotated[LearnerContext, Depends(owner_only)]
 
 
@@ -81,7 +80,7 @@ class AskRequest(BaseModel):
     k: int = Field(default=5, ge=1, le=20)
 
 
-@app.post("/ingest")
+@routes.post("/ingest")
 async def ingest_page(request: IngestRequest, ctx: Owner):
     """Sayfayı MCP üzerinden çekip aramada kullanılmak üzere RAG dizinine ekler.
 
@@ -114,14 +113,14 @@ async def ingest_page(request: IngestRequest, ctx: Owner):
     return {"url": request.url, "chunks": chunks, "embedding_model": EMBEDDING_MODEL}
 
 
-@app.post("/ask")
+@routes.post("/ask")
 def ask(request: AskRequest, ctx: Owner):
     """Yüklenen dokümanlara dayanan yanıtı kaynaklarıyla birlikte döndürür."""
     with traced_for(ctx), model_errors():
         return answer(request.question, request.k)
 
 
-@app.get("/health")
+@routes.get("/health")
 def health():
     """Veritabanına sorgu göndererek API'nin hazır olup olmadığını denetler.
 
@@ -131,15 +130,31 @@ def health():
     Returns:
         Erişim başarılıysa durum sözlüğü, başarısızsa HTTP 503 JSON yanıtı.
     """
-    # Küçük bir sorguyla bağlantının kullanılabildiğini kısa süre içinde doğrula.
+    result = database_health()
+    if result["status"] != "ok":
+        return JSONResponse(status_code=503, content=result)
+    return result
+
+
+def database_health() -> dict[str, str]:
+    """Veritabanına kısa bir sorgu gönderir ve bağlantı durumunu bildirir."""
     try:
         with psycopg.connect(get_pg_dsn(), connect_timeout=2) as connection:
             connection.execute("SELECT 1")
     except (KeyError, psycopg.Error) as error:
-        # Healthcheck, hata sınıfını gösterirken bağlantı ayrıntılarını dışarı vermez.
-        return JSONResponse(
-            status_code=503,
-            content={"status": "degraded", "db": type(error).__name__},
-        )
-
+        return {"status": "degraded", "db": type(error).__name__}
     return {"status": "ok", "db": "ok"}
+
+
+def create_api(prefix: str = "") -> FastAPI:
+    """HTTP rotalarını ve dokümantasyonu verilen önek altında kurar."""
+    api = FastAPI(
+        lifespan=lifespan, docs_url=f"{prefix}/docs", redoc_url=f"{prefix}/redoc",
+        openapi_url=f"{prefix}/openapi.json", swagger_ui_oauth2_redirect_url=f"{prefix}/docs/oauth2-redirect",
+    )
+    api.include_router(router, prefix=prefix)
+    api.include_router(routes, prefix=prefix)
+    return api
+
+
+app = create_api()

@@ -2,7 +2,7 @@
 
 Şemalar F08 ve F09'da LLM'in yapısal çıktı hedefi. Sağlayıcının JSON şema desteği sınırlı olduğu
 için şemayı ajanlar yazılmadan önce gerçek modelle deniyoruz. Anahtar yalnız api konteynerinde:
-    docker compose exec api python /app/evals/probe_lesson_schema.py
+    docker compose exec web python /app/evals/probe_lesson_schema.py
 """
 import json, time
 from langchain.chat_models import init_chat_model

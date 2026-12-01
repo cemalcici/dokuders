@@ -3,3 +3,4 @@
 !uv.lock
 !src/
 !src/**
+!rxconfig.py

@@ -100,11 +100,7 @@ async def read_background(request: Request) -> str | bytes:
             content = await file.read(MAX_PDF_BYTES + 1)
         finally:
             await form.close()
-        if len(content) > MAX_PDF_BYTES:
-            raise HTTPException(413, "PDF en fazla 2 MB olabilir.")
-        if not content.startswith(b"%PDF-"):
-            raise HTTPException(400, "Geçerli bir PDF dosyası gönder.")
-        return content
+        return validate_pdf(content)
 
     # JSON kaçışları bir Unicode karakteri en çok on iki bayta çıkarabilir.
     if content_type != "application/json":
@@ -117,6 +113,20 @@ async def read_background(request: Request) -> str | bytes:
     except (ValueError, RecursionError):
         raise HTTPException(400, "Geçerli bir özgeçmiş metni gönder.") from None
     text = data.get("text") if isinstance(data, dict) else None
+    return validate_text(text)
+
+
+def validate_pdf(content: bytes) -> bytes:
+    """Özgeçmiş PDF'sinin boyutunu ve dosya imzasını denetler."""
+    if len(content) > MAX_PDF_BYTES:
+        raise HTTPException(413, "PDF en fazla 2 MB olabilir.")
+    if not content.startswith(b"%PDF-"):
+        raise HTTPException(400, "Geçerli bir PDF dosyası gönder.")
+    return content
+
+
+def validate_text(text: object) -> str:
+    """Özgeçmiş metninin boş olmadığını ve karakter sınırını denetler."""
     if not isinstance(text, str) or len(text) > MAX_TEXT_CHARS or not text.strip():
         raise HTTPException(422, "Özgeçmiş metni 1 ile 20.000 karakter arasında olmalı.")
     return text

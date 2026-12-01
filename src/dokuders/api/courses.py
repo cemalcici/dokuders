@@ -234,8 +234,13 @@ def llms():
     return config.ALLOWED_LLMS
 
 
-@router.post("/courses")
-def start_course(request: CourseRequest, ctx: CurrentLearner):
+@router.post("/courses", name="start_course")
+def post_course(request: CourseRequest, ctx: CurrentLearner):
+    """Kursu kaydeder, öğrenci bağlamını okur ve ilk görüşme adımını çalıştırır."""
+    return start_course(request, ctx)
+
+
+def start_course(request: CourseRequest, ctx: LearnerContext):
     """Kursu kaydeder, öğrenci bağlamını okur ve ilk görüşme adımını çalıştırır."""
     with learner_connection(ctx) as conn:
         course = {"thread_id": str(uuid4()), "goal": request.goal, "source_slug": request.source_slug}
@@ -320,6 +325,11 @@ def resume_course(course_id: int, ctx: CurrentLearner):
 
 @router.post("/courses/{course_id}/restart")
 def restart_course(course_id: int, ctx: CurrentLearner):
+    """Aynı kursun tamamlanmamış görüşmesini yeni bir checkpoint thread'inde başlatır."""
+    return restart_grilling(course_id, ctx)
+
+
+def restart_grilling(course_id: int, ctx: LearnerContext):
     """Aynı kursun tamamlanmamış görüşmesini yeni bir checkpoint thread'inde başlatır."""
     with learner_connection(ctx) as conn:
         with course_lock(conn, ctx):
@@ -540,6 +550,11 @@ def design_status(conn, ctx: LearnerContext, course_id: int, course: dict) -> di
 @router.get("/courses/{course_id}/design")
 def course_design(course_id: int, ctx: CurrentLearner):
     """Öğrencinin sahip olduğu kursun tasarım adımını döndürür."""
+    return get_design(course_id, ctx)
+
+
+def get_design(course_id: int, ctx: LearnerContext):
+    """Öğrencinin sahip olduğu kursun tasarım adımını döndürür."""
     with traced_for(ctx), learner_connection(ctx) as conn, course_lock(conn, ctx):
         course = repo.get_course_grilling(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
         return design_status(conn, ctx, course_id, course)
@@ -547,6 +562,11 @@ def course_design(course_id: int, ctx: CurrentLearner):
 
 @router.post("/courses/{course_id}/design/decision")
 def course_design_decision(course_id: int, request: DecisionRequest, ctx: CurrentLearner):
+    """Güncel önerinin kararını olay olarak yazar ve grafiği arka planda sürdürür."""
+    return decide(course_id, request, ctx)
+
+
+def decide(course_id: int, request: DecisionRequest, ctx: LearnerContext):
     """Güncel önerinin kararını olay olarak yazar ve grafiği arka planda sürdürür."""
     with traced_for(ctx), learner_connection(ctx) as conn, course_lock(conn, ctx):
         course = repo.get_course_grilling(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
@@ -572,6 +592,11 @@ def course_design_decision(course_id: int, request: DecisionRequest, ctx: Curren
 
 @router.post("/courses/{course_id}/design/restart")
 def course_design_restart(course_id: int, ctx: CurrentLearner):
+    """Onay öncesinde yeni thread açar veya eksik belge yüklemesini yeniden dener."""
+    return restart_design(course_id, ctx)
+
+
+def restart_design(course_id: int, ctx: LearnerContext):
     """Onay öncesinde yeni thread açar veya eksik belge yüklemesini yeniden dener."""
     with traced_for(ctx), learner_connection(ctx) as conn, course_lock(conn, ctx):
         course = repo.get_course_grilling(conn, ctx.learner_id, course_id, cipher=ctx.cipher)

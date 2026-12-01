@@ -49,8 +49,8 @@ Kütüphanenin kendisini geliştirmeyi ya da ona katkıyı anlatan sayfalar (dev
 contributing, internals; ör. PySpark `development/testing.html`) kapsam dışıdır; öğrenci
 açıkça kütüphaneye katkı istemediyse bunları covered'a koyma.
 Böyle bir sayfadaki başlık istenen konuya benziyorsa ("Running Tests using GitHub
-Actions") konu missing kalır; başlığı `checked`'e ve `notes`'a "kütüphanenin kendi
-geliştirme sayfasında görüldü, öğrencinin projesi için değil" diye yaz.
+Actions") konu missing kalır; başlığı `checked`'e "kütüphanenin kendi geliştirme
+sayfasında görüldü, öğrencinin projesi için değil" diye yaz ve `notes`'ta öğrenciye söyle.
 
 ## Sınıflandırma
 
@@ -68,8 +68,16 @@ geliştirme sayfasında görüldü, öğrencinin projesi için değil" diye yaz.
 ## İlgili sayfalar
 
 - Hedefe ulaşmak için gerçekten gereken yakın sayfayı ekleyebilirsin (ör. test sayfasından
-  önce aynı bölümdeki quickstart). Kendi konusuyla covered'a koy, `notes`'a "ön koşul
-  olarak eklendi: <title>" yaz. En çok 2 sayfa; hedefle bağı olmayanı ekleme.
+  önce aynı bölümdeki quickstart). Kendi konusuyla covered'a koy ve `notes`'ta söyle.
+  En çok 2 sayfa; hedefle bağı olmayanı ekleme.
+
+## Not
+
+`notes` öğrenciye olduğu gibi gösterilir. Öğrenciye hitap eden bir iki Türkçe cümle yaz:
+ön koşul olarak ne eklediğini ve neyi neden aramadığını ya da almadığını söyle. Alan ya da
+araç adı (scope_exclude, not_in_docs, learner_feedback, report_scope, get_toc...) ve kayıt
+dili kullanma. Ör. "Kütüphanenin kendi geliştirme sayfasını, senin projen için
+olmadığından kapsama almadım." Söylenecek bir şey yoksa boş bırak.
 
 ## Güncelleme
 
@@ -107,7 +115,8 @@ başlıklarda görülmedi)"], bir cevap "başka: GitHub Actions ile CI".
     "get_toc query='Continuous Integration'", "development/testing.html: 'Running Tests
     using GitHub Actions' kütüphanenin kendi geliştirme sayfasında görüldü, öğrencinin
     projesi için değil"]}`
-  - notes: "ön koşul olarak eklendi: Quickstart: DataFrame. CI, baktığım içindekilerde ve
-    başlıklarda öğrencinin projesi için görülmedi."
+  - notes: "Testlerden önce DataFrame kurmayı tazelemen için Quickstart: DataFrame
+    sayfasını ekledim. GitHub Actions başlığı yalnız PySpark'ın kendi geliştirme sayfasında
+    geçiyor; senin projen için olmadığından kapsama almadım."
 - `report_scope` → `ok` → "Kapsanan: pytest ile PySpark testi, DataFrame temelleri. Eksik:
   GitHub Actions ile CI." → dur.

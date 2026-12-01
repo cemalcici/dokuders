@@ -1,9 +1,4 @@
-# Python servisleri aynı uygulama imajını kullanır.
-# Bütün portlar yalnız 127.0.0.1'e açılır: servislere yalnız bu Mac'ten erişilir.
-x-app: &app
-  build: .
-  image: dokuders
-
+# Bütün portlar yalnız 127.0.0.1'e açılır.
 services:
   # PostgreSQL, kaynak kayıtlarını ve pgvector embedding'lerini saklar.
   postgres:
@@ -21,7 +16,9 @@ services:
 
   # MCP, dokümantasyon keşfi ve sayfa indirme tool'larını sunar.
   mcp:
-    <<: *app
+    build:
+      context: .
+      target: python-base
     command: ["python", "-m", "dokuders.mcp_server.server"]
     ports:
       - "127.0.0.1:8001:8001"
@@ -29,15 +26,24 @@ services:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8001/health', timeout=3).close()"]
       interval: 5s
 
-  # FastAPI, sayfa yükleme ve dokümanlara dayalı soru yanıtlama isteklerini karşılar.
-  api:
-    <<: *app
-    command: ["uvicorn", "dokuders.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+  # Reflex arayüzü ve FastAPI aynı uygulama sürecinde çalışır.
+  web:
+    build:
+      context: .
+      args:
+        DOKUDERS_FRONTEND_PATH: ${DOKUDERS_FRONTEND_PATH:-}
+        DOKUDERS_BACKEND_PATH: ${DOKUDERS_BACKEND_PATH:-}
+        DOKUDERS_API_URL: ${DOKUDERS_API_URL:-http://localhost:3000}
+        DOKUDERS_DEPLOY_URL: ${DOKUDERS_DEPLOY_URL:-}
     env_file:
       - path: .env
         # .env yoksa Compose servisi yine de başlatabilir.
         required: false
     environment:
+      DOKUDERS_FRONTEND_PATH: ${DOKUDERS_FRONTEND_PATH:-}
+      DOKUDERS_BACKEND_PATH: ${DOKUDERS_BACKEND_PATH:-}
+      DOKUDERS_API_URL: ${DOKUDERS_API_URL:-http://localhost:3000}
+      DOKUDERS_DEPLOY_URL: ${DOKUDERS_DEPLOY_URL:-}
       DOKUDERS_LOCAL_OWNER: ${DOKUDERS_LOCAL_OWNER:-0}
       PG_DSN: ${PG_DSN:-postgresql://postgres:postgres@postgres:5432/dokuders}
       MCP_URL: ${MCP_URL:-http://mcp:8001/mcp}
@@ -45,8 +51,7 @@ services:
     volumes:
       - ./evals:/app/evals
     ports:
-      - "127.0.0.1:8000:8000"
-    # API'yi başlatmadan önce PostgreSQL ve MCP healthcheck'lerinin geçmesini bekler.
+      - "127.0.0.1:3000:3000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -54,24 +59,21 @@ services:
         condition: service_healthy
     # API'nin HTTP yanıtı verebildiğini ve veritabanına erişebildiğini denetler.
     healthcheck:
-      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=3).close()"]
+      test: ["CMD", "python", "-c", "import os; from urllib.request import urlopen; prefix = os.environ.get('DOKUDERS_BACKEND_PATH', '').strip('/'); urlopen('http://127.0.0.1:3000/' + (prefix + '/' if prefix else '') + 'health', timeout=3).close()"]
       interval: 5s
 
-  # Streamlit, API'nin durumunu kullanıcıya gösterir.
-  ui:
-    <<: *app
-    command: ["streamlit", "run", "src/dokuders/ui/app.py", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true"]
-    environment:
-      API_URL: http://api:8000
+  # Alt yol yayını için yalnız proxy profiliyle başlatılır.
+  proxy:
+    image: nginx:alpine
+    profiles: ["proxy"]
     ports:
-      - "127.0.0.1:8501:8501"
-    # Arayüzü başlatmadan önce API healthcheck'inin geçmesini bekler.
+      # Ana makinedeki 8080 başka projelerde dolu olabilir; port ortam değişkeniyle değişir.
+      - "127.0.0.1:${DOKUDERS_PROXY_PORT:-8088}:8080"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
-      api:
+      web:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3).close()"]
-      interval: 5s
 
   # Phoenix, uygulama izlerinin toplanması ve incelenmesi için gözlemlenebilirlik servisi sunar.
   phoenix:
