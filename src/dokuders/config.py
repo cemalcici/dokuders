@@ -34,6 +34,7 @@ LLM_MODEL = os.getenv("LLM_MODEL", "anthropic/claude-haiku-5.5")
 MCP_URL = os.getenv("MCP_URL", "http://mcp:8001/mcp")
 PHOENIX_URL = os.getenv("PHOENIX_URL", "http://phoenix:6006")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
+VISITOR_TTL_DAYS = 7
 
 
 def get_pg_dsn() -> str:

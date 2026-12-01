@@ -15,10 +15,11 @@ from langgraph.store.memory import InMemoryStore
 from psycopg.rows import dict_row
 
 from dokuders.config import get_pg_dsn
+from dokuders.crypto import LearnerCipher, derive_keys, new_session_token
 from dokuders.db import repo
 from dokuders.lessons.schemas import Curriculum, LessonContent
 from dokuders.memory import (
-    LearnerModel, ProfileUpdate, context_for_prompt, put_learner_model, refresh_learner_model,
+    LearnerModel, ProfileUpdate, context_for_prompt, delete_learner_memory, put_learner_model, refresh_learner_model,
 )
 
 SRC = [{"url": "https://docs.getdbt.com/docs/build/unit-tests", "heading": "Unit tests"}]
@@ -61,7 +62,7 @@ try:
             "SELECT COALESCE(max(id), 0) AS id FROM learning_events WHERE learner_id = %s",
             (learner_id,),
         ).fetchone()["id"]
-        put_learner_model(store, learner_id, LearnerModel(last_event_id=latest))
+        put_learner_model(conn, store, learner_id, LearnerModel(last_event_id=latest))
         # Kurs 1 (dbt): yanlış sonra doğru quiz, kısmen doğru alıştırma, sohbet sorusu, ders bitti.
         c1, l1 = make_course(conn, learner_id, "dbt", "dbt unit test")
         created.append(c1)
@@ -96,3 +97,40 @@ finally:
             )
             conn.execute("DELETE FROM courses WHERE learner_id = %s AND id = ANY(%s)", (learner_id, created))
         print("Deneme kursları ve olayları temizlendi.")
+
+
+def probe_visitor() -> None:
+    """Ziyaretçi kursunun ham satırını ve açılmış hedefini yan yana gösterir.
+
+    Yapay örnek kullanmak, deneme çıktısında gerçek öğrenci içeriği
+    göstermeden PostgreSQL'in ne sakladığını görmeyi sağlar.
+
+    Raises:
+        psycopg.Error: Deneme sırasında veritabanı işlemi başarısız olursa.
+    """
+    visitor_store = InMemoryStore()
+    with psycopg.connect(get_pg_dsn(), autocommit=True, row_factory=dict_row) as conn:
+        # Gerçek öğrenci verisinden ayrı, tek kullanımlık bir oturum aç.
+        token = new_session_token()
+        visitor_id = repo.get_or_create_visitor(conn, token)
+        try:
+            cipher = LearnerCipher(derive_keys(token)[1], visitor_id)
+            course_id = repo.create_course(
+                conn, visitor_id, title="Deneme kursu", goal="GIZLI_DENEME_HEDEFI",
+                source_slug="dbt", thread_id=f"probe-visitor-{uuid4()}", embedding_model="probe", cipher=cipher,
+            )
+            refresh_learner_model(conn, visitor_store, visitor_id, cipher=cipher)
+
+            # Yapay içeriğin ham satırını repository'nin açtığı hedefle karşılaştır.
+            raw = conn.execute(
+                "SELECT row_to_json(courses)::text AS data FROM courses WHERE id = %s", (course_id,),
+            ).fetchone()["data"]
+            opened = repo.get_course_tree(conn, visitor_id, course_id, cipher=cipher)["goal"]
+            assert opened == "GIZLI_DENEME_HEDEFI" and opened not in raw
+            print("Ziyaretçi ham satırı:", raw, "| Açılan hedef:", opened)
+        finally:
+            repo.delete_learner(conn, visitor_id)
+            delete_learner_memory(visitor_store, visitor_id)
+
+
+probe_visitor()

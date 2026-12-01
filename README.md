@@ -95,6 +95,10 @@ Komutları Compose projesinin kökünde çalıştırın. API konteyneri OpenRout
 - `learners` tek site sahibini ve tarayıcı oturumunun SHA-256 özetiyle tanınan ziyaretçileri tutar. Özel kurslar ve olaylar öğrenciye göre ayrılır.
 - `courses` öğrencinin hedefini, kaynak ve embedding modelini, seçtiği BYOK LLM modelini, thread kimliğini, kapsam raporunu ve kurs durumunu saklar.
 - BYOK anahtarı oturum belleğinde kalır. Değişmez olay günlüğü, iç içe JSON alanlarında da gizli bilgi anahtarlarını reddeder.
+- Ziyaretçi içeriği ve Store modeli PostgreSQL'e tarayıcı oturum anahtarından türetilen, sunucuda saklanmayan bir anahtarla AES-GCM şifreli yazılır. `enc:v2:` biçimi her şifreli değeri öğrenciye ve tablo.sütun konumuna bağlar. Sahip ve vitrin verisi açık kalır.
+- Ziyaretçi kayıtlarında kimlikler (oturum özeti dahil), pozisyonlar, modül, ders ve sözlük satırı sayıları, modül başına URL sayısı, durumlar, alıştırma `verdict` değeri, quiz tamsayıları ve doğruluğu, olay türü ve zaman damgaları görünür. Belge kaynağını gösteren `source_id`, `llm_model`, `embedding_model`, F07'nin ziyaretçiler için `uuid4` ile üreteceği `thread_id`, alanların NULL olup olmadığı ve şifreli içeriğin 64 baytlık uzunluk kovası da görünür.
+- Oturum anahtarını unutmak içeriği yedeklerde de erişilemez kılar (crypto-shredding). F14 temizliği 7 gün kullanılmayan ziyaretçileri siler.
+- Ziyaretçi prompt'ları Phoenix/OpenTelemetry'ye gönderilmez. F07 ve sonrası ajanlar izleme callback'lerinden önce `tracing_allowed` denetimini yapar. Ziyaretçi checkpoint'leri yalnız sunucu sürecinin belleğinde tutulur. Sunucu yeniden başlatılırsa tamamlanmamış kurs oluşturma çalışmaları kaybolur. Sahibin checkpoint'leri PostgreSQL'de saklanır.
 - Vitrin, sahibin yayınladığı kursları ve hazır derslerin `public_view` görünümünü sunar. Ziyaretçi silinince PostgreSQL bağlı kayıtları siler, çağıran da commit sonrası Store modelini temizler.
 - `modules` sıralı modülleri ve onaydan sonra çekilecek sayfaları saklar.
 - `lessons` sıralı ders planlarını, üretilen blokları ve uyarlama notunu saklar.

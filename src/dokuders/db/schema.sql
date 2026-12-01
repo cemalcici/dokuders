@@ -153,6 +153,8 @@ CREATE TABLE IF NOT EXISTS glossary (
     source_url text,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+-- İndeks açık sahip terimlerini tekilleştirir. Ziyaretçi nonce değerleri her
+-- yazıda değiştiği için eşdeğer terimleri Curriculum doğrulayıcısı ayıklar.
 CREATE UNIQUE INDEX IF NOT EXISTS glossary_course_term_idx ON glossary (course_id, lower(term));
 
 -- Öğrencinin ders durumunu ve zamanlarını saklar. Öğrenme süreci içerik

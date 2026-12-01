@@ -482,6 +482,7 @@ source = { editable = "." }
 dependencies = [
     { name = "arize-phoenix-client" },
     { name = "beautifulsoup4" },
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "langchain" },
@@ -507,6 +508,7 @@ dev = [
 requires-dist = [
     { name = "arize-phoenix-client", specifier = ">=3.8.0" },
     { name = "beautifulsoup4", specifier = ">=4.15.0" },
+    { name = "cryptography", specifier = ">=46" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "langchain", specifier = ">=1.5.2" },

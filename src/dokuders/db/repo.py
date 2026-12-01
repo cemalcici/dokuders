@@ -3,6 +3,14 @@
 Public site için erişim denetimi sınırı bu repository'dir. Özel işlemler
 çağıranın learner_id değerini kullanır. Vitrin sorguları yalnız yayınlanan
 sahip kurslarının açık alanlarını döndürür.
+
+Ziyaretçi kayıtlarında kimlikler (oturum özeti dahil), pozisyonlar, modül,
+ders ve sözlük satırı sayıları, durumlar, alıştırma verdict değeri, quiz
+tamsayıları ve doğruluğu, olay türü ve zaman damgaları görünür. Belge kaynağını
+gösteren source_id, llm_model, embedding_model, thread_id, modül başına
+URL sayısı, alanların NULL olup olmadığı ve şifreli içeriğin 64 baytlık
+uzunluk kovası da görünür.
+Sahibin kendi verisi ve vitrin açık kalır.
 """
 
 import logging
@@ -10,12 +18,13 @@ import re
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import timedelta
-from hashlib import sha256
 
 from psycopg import Connection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from pydantic import ValidationError
 
+from dokuders.crypto import LearnerCipher, derive_keys, require_cipher
 from dokuders.learners import BackgroundSummary
 from dokuders.lessons.schemas import Block, Curriculum, ExerciseBlock, LessonContent, QuizBlock, public_view
 
@@ -32,7 +41,7 @@ _EVENT_WRITE_LOCK = 0x444F4B01
 
 
 @contextmanager
-def _event_transaction(conn: Connection, learner_id: int) -> Iterator[None]:
+def _event_transaction(conn: Connection, learner_id: int, cipher: LearnerCipher | None) -> Iterator[None]:
     """Olay yazısını sıralar, ilişkili değişikliklerin birlikte kalmasını sağlar.
 
     Önce global olay kilidini, sonra öğrenci ve kurs satırı kilitlerini al.
@@ -46,12 +55,14 @@ def _event_transaction(conn: Connection, learner_id: int) -> Iterator[None]:
     Args:
         conn: Açık PostgreSQL bağlantısı.
         learner_id: Olayı kaydedilecek öğrencinin kimliği.
+        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Yields:
         Yazı kilidi alınmış transaction kapsamı.
 
     Raises:
         LookupError: Öğrenci bulunamazsa.
+        ValueError: Şifreleyici öğrenciye uygun değilse.
     """
     # Normal bağlantıda transaction'ı çağırana bırak, autocommit'te kendimiz aç.
     if not conn.autocommit:
@@ -60,8 +71,8 @@ def _event_transaction(conn: Connection, learner_id: int) -> Iterator[None]:
         if conn.autocommit:
             conn.execute("SELECT pg_advisory_xact_lock(%s)", (_EVENT_WRITE_LOCK,))
         # Olay yazılırken öğrenci silinemez, son görülme zamanı güncellenebilir.
-        if conn.execute("SELECT id FROM learners WHERE id = %s FOR KEY SHARE", (learner_id,)).fetchone() is None:
-            raise LookupError("Öğrenci bulunamadı.")
+        kind = get_learner_kind(conn, learner_id, key_share=True)
+        require_cipher(kind, learner_id, cipher, writing=True)
         yield
 
 
@@ -74,11 +85,30 @@ def get_owner_id(conn: Connection) -> int:
     return row["id"]
 
 
+def get_learner_kind(conn: Connection, learner_id: int, *, key_share: bool = False) -> str:
+    """Öğrencinin türünü veritabanından okur, istenirse satırı silmeye karşı kilitler.
+
+    Raises:
+        LookupError: Öğrenci bulunamazsa.
+    """
+    query = "SELECT kind FROM learners WHERE id = %s"
+    if key_share:
+        query += " FOR KEY SHARE"
+    with conn.cursor(row_factory=dict_row) as cursor:
+        row = cursor.execute(query, (learner_id,)).fetchone()
+    if row is None:
+        raise LookupError("Öğrenci bulunamadı.")
+    return row["kind"]
+
+
 def get_or_create_visitor(conn: Connection, session_token: str) -> int:
     """Oturumun ziyaretçisini açar veya son görülme zamanını yeniler.
 
     Tek sorguda eklemek veya güncellemek, aynı oturumun eşzamanlı
     isteklerinin aynı öğrenci kimliğini almasını sağlar.
+    F14, sunucunun secrets ile ürettiği 256 bitlik anahtarı çereze koyar.
+    Anahtarı her zaman sunucu seçer. Biçim denetimi yanlışlıkla zayıf
+    anahtar kullanımını önler, rastgeleliği secrets sağlar.
 
     Args:
         conn: Açık PostgreSQL bağlantısı.
@@ -88,13 +118,11 @@ def get_or_create_visitor(conn: Connection, session_token: str) -> int:
         Ziyaretçinin öğrenci kimliği.
 
     Raises:
-        ValueError: Oturum anahtarı 32 karakterden kısaysa.
+        ValueError: Oturum anahtarının biçimi geçersizse.
         LookupError: Oturum özeti bir ziyaretçi satırına bağlı değilse.
     """
     # Saklamadan önce anahtarı doğrula ve yalnız SHA-256 özetini gönder.
-    if not isinstance(session_token, str) or len(session_token) < 32:
-        raise ValueError("Oturum anahtarı en az 32 karakter olmalı.")
-    session_hash = sha256(session_token.encode()).hexdigest()
+    session_hash, _ = derive_keys(session_token)
     # shortcut: Ziyaretçi oluşturma sıklığı burada sınırlanmıyor, sınırı F14'te ekle.
     # Çakışmada aynı satırı kullan ve etkinlik zamanını yenile.
     with conn.cursor(row_factory=dict_row) as cursor:
@@ -137,7 +165,8 @@ def _sanitize_event_payload(payload: object) -> object:
 
 
 def log_event(
-    conn: Connection, learner_id: int, kind: str, payload: dict | None, *, course_id: int | None = None, lesson_id: int | None = None
+    conn: Connection, learner_id: int, kind: str, payload: dict | None, *,
+    course_id: int | None = None, lesson_id: int | None = None, cipher: LearnerCipher | None = None,
 ) -> int:
     """Öğrenme günlüğüne değiştirilemez bir olay ekler.
 
@@ -157,21 +186,23 @@ def log_event(
         payload: Olayın JSON olarak saklanan içeriği.
         course_id: Varsa olayın ait olduğu kursun kimliği.
         lesson_id: Varsa olayın ait olduğu dersin kimliği.
+        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Returns:
         Eklenen olayın kimliği.
 
     Raises:
-        ValueError: Olay türü tanımsızsa, gizli bilgi anahtarı varsa veya ders belirtilen kursa ait değilse.
+        ValueError: Olay türü, gizli bilgi alanı, ders-kurs ilişkisi veya
+            öğrenciye verilen şifreleyici geçersizse.
         LookupError: Öğrenci yoksa ya da referans verilen kurs veya ders ona ait değilse.
     """
     # Veritabanına gitmeden önce bilinmeyen türe açık bir hata ver.
     if not isinstance(kind, str) or kind not in _EVENT_KINDS:
-        raise ValueError(f"Bilinmeyen öğrenme olayı: {kind}")
+        raise ValueError("Bilinmeyen öğrenme olayı.")
     sanitized_payload = _sanitize_event_payload(payload)
 
     # Kilidi ve yazıyı autocommit bağlantıda da aynı transaction'da tut.
-    with _event_transaction(conn, learner_id), conn.cursor(row_factory=dict_row) as cursor:
+    with _event_transaction(conn, learner_id, cipher), conn.cursor(row_factory=dict_row) as cursor:
         # Dersin kursu zaten doğrulanmışsa aynı satırı tekrar sorgulama.
         lesson_course_id = None
         if lesson_id is not None:
@@ -181,28 +212,82 @@ def log_event(
                 _owned_course(conn, learner_id, course_id, lock=True)
             elif course_id != lesson_course_id:
                 raise ValueError("Ders belirtilen kursa ait değil.")
+        # Gizli değer denetimi açık yükte tamamlandıktan sonra şifrele.
+        stored_payload = cipher.seal_json(sanitized_payload, "learning_events.payload") if cipher else sanitized_payload
         row = cursor.execute(
             """
             INSERT INTO learning_events (learner_id, kind, payload, course_id, lesson_id)
             VALUES (%s, %s, %s, %s, %s) RETURNING id
             """,
-            (learner_id, kind, Jsonb(sanitized_payload), course_id, lesson_id),
+            (learner_id, kind, Jsonb(stored_payload), course_id, lesson_id),
         ).fetchone()
     return row["id"]
 
 
-def events_since(conn: Connection, learner_id: int, after_id: int, limit: int = 500) -> list[dict]:
-    """Verilen kimlikten sonraki olayları kimlik sırasıyla ve sınırlı sayıda döndürür."""
+def events_since(
+    conn: Connection, learner_id: int, after_id: int, limit: int = 500, *, cipher: LearnerCipher | None = None,
+) -> list[dict]:
+    """Verilen kimlikten sonraki olayları sırayla açar.
+
+    Sol birleşim, henüz olayı olmayan bir ziyaretçinin de aynı sorguda
+    şifreleyici denetiminden geçmesini sağlar.
+
+    Args:
+        conn: Açık PostgreSQL bağlantısı.
+        learner_id: Olayların ait olduğu öğrenci.
+        after_id: Hariç tutulan son olay kimliği.
+        limit: Bir çağrıda okunacak en fazla olay sayısı.
+        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
+
+    Returns:
+        Yükleri açılmış olaylar veya öğrenci ya da olay yoksa boş liste.
+
+    Raises:
+        ValueError: Şifreleyici öğrenciye uygun değilse.
+        DecryptError: Ziyaretçi olayının yükü açılamazsa.
+    """
+    # Öğrenci türünü sayfalanmış olaylarla aynı sorguda oku.
     with conn.cursor(row_factory=dict_row) as cursor:
-        return cursor.execute(
-            "SELECT * FROM learning_events WHERE learner_id = %s AND id > %s ORDER BY id LIMIT %s",
-            (learner_id, after_id, limit),
+        rows = cursor.execute(
+            """
+            SELECT learners.kind AS learner_kind, events.*
+            FROM learners LEFT JOIN LATERAL (
+                SELECT * FROM learning_events
+                WHERE learner_id = learners.id AND id > %s ORDER BY id LIMIT %s
+            ) AS events ON true
+            WHERE learners.id = %s ORDER BY events.id
+            """,
+            (after_id, limit, learner_id),
         ).fetchall()
 
+    if not rows:
+        # Silinmiş öğrenci için boş listeyi koru, yanlış kimliğe bağlı anahtarı reddet.
+        if cipher is not None and cipher.learner_id != learner_id:
+            raise ValueError("Şifreleyici başka bir öğrenciye bağlı.")
+        return []
+    require_cipher(rows[0]["learner_kind"], learner_id, cipher, writing=False)
 
-def record_background_import(conn: Connection, learner_id: int, summary: BackgroundSummary) -> int:
+    # Yalnız gerçek olayları döndür ve ziyaretçi yükünü bellekte aç.
+    events = []
+    for row in rows:
+        if row["id"] is not None:
+            row.pop("learner_kind")
+            if cipher:
+                row["payload"] = cipher.open_json(row["payload"], "learning_events.payload")
+            events.append(row)
+    return events
+
+
+def record_background_import(
+    conn: Connection, learner_id: int, summary: BackgroundSummary, *, cipher: LearnerCipher | None = None,
+) -> int:
     """Ham özgeçmiş yerine yalnız yapılandırılmış öğrenci beyanını günlüğe ekler."""
-    return log_event(conn, learner_id, "background_imported", summary.model_dump(mode="json"))
+    return log_event(conn, learner_id, "background_imported", summary.model_dump(mode="json"), cipher=cipher)
+
+
+def _seal_text(value: str | None, cipher: LearnerCipher | None, location: str) -> str | None:
+    """Ziyaretçi metnini şifreler ve SQL NULL değerini korur."""
+    return cipher.seal_text(value, location) if cipher and value is not None else value
 
 
 def _owned_course(conn: Connection, learner_id: int, course_id: int, *, lock: bool = False) -> dict:
@@ -226,7 +311,11 @@ def _owned_course(conn: Connection, learner_id: int, course_id: int, *, lock: bo
     # Yazı için doğrulamayla aynı sorguda satırı kilitle.
     with conn.cursor(row_factory=dict_row) as cursor:
         row = cursor.execute(
-            "SELECT * FROM courses WHERE id = %s AND learner_id = %s" + (" FOR UPDATE" if lock else ""),
+            """
+            SELECT courses.*, learners.kind AS learner_kind FROM courses
+            JOIN learners ON learners.id = courses.learner_id
+            WHERE courses.id = %s AND courses.learner_id = %s
+            """ + (" FOR UPDATE OF courses" if lock else ""),
             (course_id, learner_id),
         ).fetchone()
     if row is None:
@@ -256,9 +345,10 @@ def _owned_lesson(conn: Connection, learner_id: int, lesson_id: int, *, lock: bo
     with conn.cursor(row_factory=dict_row) as cursor:
         row = cursor.execute(
             """
-            SELECT courses.id AS course_id, lessons.content
+            SELECT courses.id AS course_id, lessons.content, learners.kind AS learner_kind
             FROM courses JOIN modules ON modules.course_id = courses.id
             JOIN lessons ON lessons.module_id = modules.id
+            JOIN learners ON learners.id = courses.learner_id
             WHERE courses.learner_id = %s AND lessons.id = %s
             """ + (" FOR UPDATE OF courses, lessons" if lock else ""),
             (learner_id, lesson_id),
@@ -268,12 +358,12 @@ def _owned_lesson(conn: Connection, learner_id: int, lesson_id: int, *, lock: bo
     return row
 
 
-def record_grilling_answer(conn: Connection, learner_id: int, course_id: int, question: str, answer: str) -> int:
+def record_grilling_answer(conn: Connection, learner_id: int, course_id: int, question: str, answer: str, *, cipher: LearnerCipher | None = None) -> int:
     """Grilling sorusunu ve öğrencinin cevabını kursa bağlı bir olay olarak kaydeder."""
-    return log_event(conn, learner_id, "grilling_answer", {"question": question, "answer": answer}, course_id=course_id)
+    return log_event(conn, learner_id, "grilling_answer", {"question": question, "answer": answer}, course_id=course_id, cipher=cipher)
 
 
-def record_chat_question(conn: Connection, learner_id: int, lesson_id: int, question: str) -> int:
+def record_chat_question(conn: Connection, learner_id: int, lesson_id: int, question: str, *, cipher: LearnerCipher | None = None) -> int:
     """Öğrencinin sohbet sorusunu dersine ve kursuna bağlı bir olay olarak kaydeder.
 
     Kurs bağlantısı dersten çözülür ki aynı soru kurs dökümünde de bulunabilsin.
@@ -283,17 +373,19 @@ def record_chat_question(conn: Connection, learner_id: int, lesson_id: int, ques
         learner_id: Verinin ait olduğu öğrencinin kimliği.
         lesson_id: Sorunun sorulduğu dersin kimliği.
         question: Öğrencinin sorduğu soru.
+        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Returns:
         Eklenen olayın kimliği.
 
     Raises:
         LookupError: İstenen kayıt öğrenciye ait değilse veya bulunamazsa.
+        ValueError: Şifreleyici öğrenciye uygun değilse.
     """
     # Kursu çözmeden önce diğer olay yazılarıyla aynı kilit sırasını kullan.
-    with _event_transaction(conn, learner_id):
+    with _event_transaction(conn, learner_id, cipher):
         course_id = _owned_lesson(conn, learner_id, lesson_id, lock=True)["course_id"]
-        return log_event(conn, learner_id, "chat_question", {"question": question}, course_id=course_id, lesson_id=lesson_id)
+        return log_event(conn, learner_id, "chat_question", {"question": question}, course_id=course_id, lesson_id=lesson_id, cipher=cipher)
 
 
 def create_course(
@@ -307,6 +399,8 @@ def create_course(
     embedding_model: str,
     llm_model: str | None = None,
     level: str | None = None,
+    scope_report: dict | None = None,
+    cipher: LearnerCipher | None = None,
 ) -> int:
     """Kaynak kataloğundaki slug ile bir kurs açar ve kurs kimliğini döndürür.
 
@@ -319,39 +413,49 @@ def create_course(
         title: Kursun başlığı.
         goal: Öğrencinin kendi sözleriyle hedefi.
         source_slug: Kayıtlı doküman kaynağının slug değeri.
-        thread_id: Kurs ajanının LangGraph thread kimliği.
+        thread_id: Kurs ajanının LangGraph thread kimliği. Ziyaretçiler için
+            rastgele olmalı. F07 bu alana uuid4 ile üretilen kimliği verir.
         embedding_model: Kursun arayacağı koleksiyonun embedding modeli.
         llm_model: Öğrencinin kurs için seçtiği LLM modeli.
         level: Öğrencinin biliniyorsa seviyesi.
+        scope_report: Varsa kursun yapılandırılmış kapsam raporu.
+        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Returns:
         Oluşturulan kursun kimliği.
 
     Raises:
-        ValueError: Kaynak slug değeri katalogda yoksa.
+        ValueError: Kaynak slug değeri katalogda yoksa veya şifreleyici öğrenciye uygun değilse.
         LookupError: Öğrenci bulunamazsa.
     """
-    with _event_transaction(conn, learner_id):
+    with _event_transaction(conn, learner_id, cipher):
+        # İçerik alanlarını SQL'e vermeden önce şifrele.
+        if cipher and scope_report is not None:
+            scope_report = cipher.seal_json(scope_report, "courses.scope_report")
         # Kaynağı aynı sorguda çözerek yalnız var olan kaynağa kurs bağla.
         with conn.cursor(row_factory=dict_row) as cursor:
             row = cursor.execute(
                 """
-                INSERT INTO courses (learner_id, title, goal, source_id, thread_id, embedding_model, llm_model, level, updated_at)
-                SELECT %s, %s, %s, id, %s, %s, %s, %s, clock_timestamp() FROM sources WHERE slug = %s
+                INSERT INTO courses (learner_id, title, goal, source_id, thread_id, embedding_model, llm_model, level, scope_report, updated_at)
+                SELECT %s, %s, %s, id, %s, %s, %s, %s, %s, clock_timestamp() FROM sources WHERE slug = %s
                 RETURNING id
                 """,
-                (learner_id, title, goal, thread_id, embedding_model, llm_model, level, source_slug),
+                (
+                    learner_id, _seal_text(title, cipher, "courses.title"), _seal_text(goal, cipher, "courses.goal"),
+                    thread_id, embedding_model, llm_model, _seal_text(level, cipher, "courses.level"),
+                    Jsonb(scope_report) if scope_report is not None else None, source_slug,
+                ),
             ).fetchone()
 
         # Kaynak bulunmadığında INSERT hiçbir satır oluşturmaz.
         if row is None:
-            raise ValueError(f"Bilinmeyen kaynak: {source_slug}")
+            raise ValueError("Bilinmeyen kaynak.")
         # Kurs isteğini kurs kaydıyla birlikte sakla.
-        log_event(conn, learner_id, "course_requested", {"goal": goal, "level": level, "source_slug": source_slug}, course_id=row["id"])
+        log_event(conn, learner_id, "course_requested", {"goal": goal, "level": level, "source_slug": source_slug}, course_id=row["id"], cipher=cipher)
     return row["id"]
 
 
-def save_curriculum(conn: Connection, learner_id: int, course_id: int, curriculum: Curriculum) -> None:
+def save_curriculum(conn: Connection, learner_id: int, course_id: int, curriculum: Curriculum, *, cipher: LearnerCipher | None = None) -> None:
     """Kursun onay öncesi müfredatını ve sözlüğünü değiştirir.
 
     Kurs satırını kilitlemek, eski taslak silinirken onayın araya girmesini
@@ -362,14 +466,16 @@ def save_curriculum(conn: Connection, learner_id: int, course_id: int, curriculu
         learner_id: Verinin ait olduğu öğrencinin kimliği.
         course_id: Taslağı güncellenecek kursun kimliği.
         curriculum: Öğrenme sırasındaki modüller, dersler ve sözlük.
+        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Raises:
         LookupError: İstenen kayıt öğrenciye ait değilse veya bulunamazsa.
-        ValueError: Kurs öğrenciye açılmışsa.
+        ValueError: Kurs öğrenciye açılmışsa veya şifreleyici öğrenciye uygun değilse.
     """
     # Müfredat değişikliğini ve onayı aynı kurs satırı üzerinde sırala.
     with (conn.transaction() if conn.autocommit else nullcontext()), conn.cursor(row_factory=dict_row) as cursor:
         course = _owned_course(conn, learner_id, course_id, lock=True)
+        require_cipher(course["learner_kind"], learner_id, cipher, writing=True)
         if course["status"] in ("active", "completed"):
             raise ValueError("Müfredat yalnız onay öncesinde değiştirilebilir.")
 
@@ -384,18 +490,34 @@ def save_curriculum(conn: Connection, learner_id: int, course_id: int, curriculu
                 INSERT INTO modules (course_id, position, title, summary, page_urls)
                 VALUES (%s, %s, %s, %s, %s) RETURNING id
                 """,
-                (course_id, position, module.title, module.summary, module.page_urls),
+                (
+                    course_id, position,
+                    _seal_text(module.title, cipher, "modules.title"),
+                    _seal_text(module.summary, cipher, "modules.summary"),
+                    [cipher.seal_text(url, "modules.page_urls") for url in module.page_urls] if cipher else module.page_urls,
+                ),
             ).fetchone()
             cursor.executemany(
                 "INSERT INTO lessons (module_id, position, title, objective) VALUES (%s, %s, %s, %s)",
                 (
-                    (row["id"], lesson_position, lesson.title, lesson.objective)
+                    (
+                        row["id"], lesson_position,
+                        _seal_text(lesson.title, cipher, "lessons.title"),
+                        _seal_text(lesson.objective, cipher, "lessons.objective"),
+                    )
                     for lesson_position, lesson in enumerate(module.lessons, start=1)
                 ),
             )
         cursor.executemany(
             "INSERT INTO glossary (course_id, term, explanation, source_url) VALUES (%s, %s, %s, %s)",
-            ((course_id, entry.term, entry.explanation, entry.source_url) for entry in curriculum.glossary),
+            (
+                (
+                    course_id, _seal_text(entry.term, cipher, "glossary.term"),
+                    _seal_text(entry.explanation, cipher, "glossary.explanation"),
+                    _seal_text(entry.source_url, cipher, "glossary.source_url"),
+                )
+                for entry in curriculum.glossary
+            ),
         )
 
         # Bütün taslak yazılınca yeniden öğrenci onayına aç.
@@ -405,7 +527,7 @@ def save_curriculum(conn: Connection, learner_id: int, course_id: int, curriculu
         )
 
 
-def approve_course(conn: Connection, learner_id: int, course_id: int) -> None:
+def approve_course(conn: Connection, learner_id: int, course_id: int, *, cipher: LearnerCipher | None = None) -> None:
     """Kursu etkinleştirir ve derslerin ilk ilerleme kayıtlarını açar.
 
     Tekrar onay geldiğinde var olan ilerlemeyi korumak, aynı isteğin
@@ -415,14 +537,16 @@ def approve_course(conn: Connection, learner_id: int, course_id: int) -> None:
         conn: Çağıranın açık PostgreSQL bağlantısı.
         learner_id: Verinin ait olduğu öğrencinin kimliği.
         course_id: Onaylanacak kursun kimliği.
+        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Raises:
         LookupError: İstenen kayıt öğrenciye ait değilse veya bulunamazsa.
-        ValueError: Kursun durumu onay bekleyen ya da etkin değilse.
+        ValueError: Kursun durumu onay bekleyen ya da etkin değilse veya şifreleyici öğrenciye uygun değilse.
     """
     # Durumu müfredat yazılarıyla aynı kurs kilidi altında denetle.
     with (conn.transaction() if conn.autocommit else nullcontext()):
         course = _owned_course(conn, learner_id, course_id, lock=True)
+        require_cipher(course["learner_kind"], learner_id, cipher, writing=True)
         if course["status"] not in ("awaiting_approval", "active"):
             raise ValueError("Kurs onaya uygun durumda değil.")
         if course["status"] == "active":
@@ -452,7 +576,8 @@ def _touch_course(conn: Connection, course_id: int) -> None:
 
 
 def save_lesson_content(
-    conn: Connection, learner_id: int, lesson_id: int, content: LessonContent, adaptation_note: str | None = None
+    conn: Connection, learner_id: int, lesson_id: int, content: LessonContent, adaptation_note: str | None = None,
+    *, cipher: LearnerCipher | None = None,
 ) -> None:
     """Doğrulanmış içeriği dersin üretim bilgileriyle birlikte kaydeder.
 
@@ -465,14 +590,20 @@ def save_lesson_content(
         lesson_id: İçeriğin yazılacağı dersin kimliği.
         content: Doğrulanmış ders blokları.
         adaptation_note: Önceki sonuçların dersi nasıl değiştirdiği.
+        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Raises:
         LookupError: İstenen kayıt öğrenciye ait değilse veya bulunamazsa.
-        ValueError: Derse ait quiz denemesi veya alıştırma cevabı varsa.
+        ValueError: Derse ait quiz denemesi veya alıştırma cevabı varsa veya şifreleyici öğrenciye uygun değilse.
     """
     # Müfredat işlemleriyle aynı kilit sırasını koru, sonra yanıt yazılarını bekle.
     with (conn.transaction() if conn.autocommit else nullcontext()):
-        course_id = _owned_lesson(conn, learner_id, lesson_id, lock=True)["course_id"]
+        lesson = _owned_lesson(conn, learner_id, lesson_id, lock=True)
+        require_cipher(lesson["learner_kind"], learner_id, cipher, writing=True)
+        course_id = lesson["course_id"]
+        # Ders JSON'unu ve uyarlama notunu SQL'e göndermeden önce şifrele.
+        data = content.model_dump(mode="json")
+        stored_content = cipher.seal_json(data, "lessons.content") if cipher else data
         # Yanıtlar blok indeksine bağlıdır. Denetimi ders kilidini aldıktan sonra yap.
         updated = conn.execute(
             """
@@ -481,14 +612,14 @@ def save_lesson_content(
               AND NOT EXISTS (SELECT 1 FROM quiz_attempts WHERE lesson_id = lessons.id)
               AND NOT EXISTS (SELECT 1 FROM exercise_submissions WHERE lesson_id = lessons.id)
             """,
-            (Jsonb(content.model_dump(mode="json")), adaptation_note, lesson_id),
+            (Jsonb(stored_content), _seal_text(adaptation_note, cipher, "lessons.adaptation_note"), lesson_id),
         )
         if updated.rowcount == 0:
             raise ValueError("Quiz denemesi veya alıştırma cevabı olan dersin içeriği değiştirilemez.")
         _touch_course(conn, course_id)
 
 
-def set_lesson_status(conn: Connection, learner_id: int, lesson_id: int, status: str) -> None:
+def set_lesson_status(conn: Connection, learner_id: int, lesson_id: int, status: str, *, cipher: LearnerCipher | None = None) -> None:
     """Dersin üretim durumunu ve bağlı kursun güncelleme zamanını değiştirir.
 
     Üretim başarısız olsa da durumun kaydedilebilmesi için bu işlem
@@ -499,46 +630,63 @@ def set_lesson_status(conn: Connection, learner_id: int, lesson_id: int, status:
         learner_id: Verinin ait olduğu öğrencinin kimliği.
         lesson_id: Güncellenecek dersin kimliği.
         status: Yeni üretim durumu.
+        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Raises:
         LookupError: İstenen kayıt öğrenciye ait değilse veya bulunamazsa.
         psycopg.errors.CheckViolation: Üretim durumu şemada tanımlı değilse.
+        ValueError: Üretim durumu ziyaretçi için geçersizse veya şifreleyici öğrenciye uygun değilse.
     """
     # Onay ve müfredat işlemleriyle aynı kilit sırasını kullan.
     with (conn.transaction() if conn.autocommit else nullcontext()):
-        course_id = _owned_lesson(conn, learner_id, lesson_id, lock=True)["course_id"]
+        lesson = _owned_lesson(conn, learner_id, lesson_id, lock=True)
+        require_cipher(lesson["learner_kind"], learner_id, cipher, writing=True)
+        # Geçersiz ziyaretçi metni PostgreSQL hata kaydına girmesin.
+        if cipher and status not in ("planned", "generating", "ready", "failed"):
+            raise ValueError("Ders üretim durumu geçersiz.")
+        course_id = lesson["course_id"]
         _touch_course(conn, course_id)
         # Üretim durumunu ders içeriğine dokunmadan yaz.
         conn.execute("UPDATE lessons SET status = %s WHERE id = %s", (status, lesson_id))
 
 
-def _read_lesson_content(data: dict) -> LessonContent:
-    """Eski dersleri eksik kavram alanlarıyla birlikte doğrular.
+def _read_lesson_content(data: dict, cipher: LearnerCipher | None) -> LessonContent:
+    """Ders içeriğini açar ve eski dersleri eksik kavram alanlarıyla doğrular.
 
     F06'nın ilk sürümü kavram eşlemesi kaydetmiyordu. Aynı bloklar
     okunabilir ve cevaplanabilir, ancak terim kanıtı üretilmez.
 
     Args:
         data: PostgreSQL'de saklanan ders JSON değeri.
+        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Returns:
         Doğrulanmış ders içeriği.
 
     Raises:
-        ValidationError: Saklanmış içerik ders şemasına uymuyorsa.
+        ValidationError: Sahip içeriği ders şemasına uymuyorsa.
+        ValueError: Ziyaretçi içeriği ders şemasına uymuyorsa.
+        DecryptError: Ziyaretçi içeriği açılamazsa.
     """
-    # shortcut: Eski bloklar hakimiyet sinyali üretmez, terimler ancak kaynaklı eşleme yapılınca eklenebilir.
-    if isinstance(data, dict) and isinstance(data.get("blocks"), list):
-        blocks = [
-            {"concepts": [], **block}
-            if isinstance(block, dict) and block.get("type") in ("quiz", "exercise") else block
-            for block in data["blocks"]
-        ]
-        return LessonContent.model_validate({**data, "blocks": blocks}, context={"legacy_concepts": True})
-    return LessonContent.model_validate(data)
+    if cipher:
+        data = cipher.open_json(data, "lessons.content")
+    try:
+        # shortcut: Eski bloklar hakimiyet sinyali üretmez, terimler ancak kaynaklı eşleme yapılınca eklenebilir.
+        if isinstance(data, dict) and isinstance(data.get("blocks"), list):
+            blocks = [
+                {"concepts": [], **block}
+                if isinstance(block, dict) and block.get("type") in ("quiz", "exercise") else block
+                for block in data["blocks"]
+            ]
+            return LessonContent.model_validate({**data, "blocks": blocks}, context={"legacy_concepts": True})
+        return LessonContent.model_validate(data)
+    except ValidationError:
+        if cipher:
+            raise ValueError("ziyaretçi içeriği doğrulanamadı") from None
+        raise
 
 
-def get_lesson_content(conn: Connection, learner_id: int, lesson_id: int) -> LessonContent | None:
+def get_lesson_content(conn: Connection, learner_id: int, lesson_id: int, *, cipher: LearnerCipher | None = None) -> LessonContent | None:
     """Saklanmış ders içeriğini tekrar doğrulayarak döndürür.
 
     Veritabanındaki JSON, mevcut blok sözleşmesiyle uyumluysa ders olarak
@@ -548,21 +696,26 @@ def get_lesson_content(conn: Connection, learner_id: int, lesson_id: int) -> Les
         conn: Çağıranın açık PostgreSQL bağlantısı.
         learner_id: Verinin ait olduğu öğrencinin kimliği.
         lesson_id: Okunacak dersin kimliği.
+        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Returns:
         Doğrulanmış içerik veya içerik yoksa None.
 
     Raises:
         LookupError: İstenen kayıt öğrenciye ait değilse veya bulunamazsa.
-        ValidationError: Saklanmış içerik ders şemasına uymuyorsa.
+        ValidationError: Sahip içeriği ders şemasına uymuyorsa.
+        ValueError: Ziyaretçi içeriği şemaya uymuyorsa veya şifreleyici uygun değilse.
+        DecryptError: Ziyaretçi içeriği açılamazsa.
     """
     # Yalnız istenen dersin içeriğini oku.
     row = _owned_lesson(conn, learner_id, lesson_id)
+    require_cipher(row["learner_kind"], learner_id, cipher, writing=False)
     # İçeriği üretilmemiş dersin JSON alanı boş kalır.
-    return None if row["content"] is None else _read_lesson_content(row["content"])
+    data = row["content"]
+    return None if data is None else _read_lesson_content(data, cipher)
 
 
-def _lesson_block(content: dict | None, block_index: int) -> Block:
+def _lesson_block(content: dict | None, block_index: int, cipher: LearnerCipher | None) -> Block:
     """Kilitli dersten kayıt sırasında kullanılacak bloğu doğrulayarak döndürür.
 
     Yanıt yazılırken dersin içeriğinin değişmesini engeller. Quiz için
@@ -571,6 +724,7 @@ def _lesson_block(content: dict | None, block_index: int) -> Block:
     Args:
         content: Kilitli dersin veritabanında saklanan içeriği.
         block_index: Bloğun sıfırdan başlayan indeksi.
+        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Returns:
         Doğrulanmış ders bloğu.
@@ -582,13 +736,13 @@ def _lesson_block(content: dict | None, block_index: int) -> Block:
         raise ValueError("Ders içeriği bulunamadı.")
 
     # Negatif indeksin Python'da listenin sonuna erişmesini engelle.
-    blocks = _read_lesson_content(content).blocks
+    blocks = _read_lesson_content(content, cipher).blocks
     if type(block_index) is not int or not 0 <= block_index < len(blocks):
         raise ValueError("Blok indeksi dersin aralığında olmalı.")
     return blocks[block_index]
 
 
-def record_quiz_attempt(conn: Connection, learner_id: int, lesson_id: int, block_index: int, chosen_option: int) -> dict:
+def record_quiz_attempt(conn: Connection, learner_id: int, lesson_id: int, block_index: int, chosen_option: int, *, cipher: LearnerCipher | None = None) -> dict:
     """Quiz cevabını değerlendirir ve sıradaki denemeyi kaydeder.
 
     Doğruluk dersin cevap anahtarından hesaplanır. Ders kilidi iki isteğin
@@ -600,6 +754,7 @@ def record_quiz_attempt(conn: Connection, learner_id: int, lesson_id: int, block
         lesson_id: Quiz içeren dersin kimliği.
         block_index: Quiz bloğunun sıfırdan başlayan indeksi.
         chosen_option: Seçilen seçeneğin sıfırdan başlayan indeksi.
+        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Returns:
         Doğruluk, deneme numarası ve seçilen seçeneğin açıklaması. Doğru
@@ -607,12 +762,13 @@ def record_quiz_attempt(conn: Connection, learner_id: int, lesson_id: int, block
 
     Raises:
         LookupError: İstenen kayıt öğrenciye ait değilse veya bulunamazsa.
-        ValueError: Ders içeriği, quiz bloğu veya seçenek indeksi geçersizse.
+        ValueError: Ders içeriği, quiz bloğu veya seçenek indeksi geçersizse veya şifreleyici öğrenciye uygun değilse.
+        DecryptError: Ziyaretçi içeriği açılamazsa.
     """
-    with _event_transaction(conn, learner_id):
+    with _event_transaction(conn, learner_id, cipher):
         lesson = _owned_lesson(conn, learner_id, lesson_id, lock=True)
         # Blok ve seçenek aralığını denetle, doğruluğu kayıtlı cevaptan hesapla.
-        block = _lesson_block(lesson["content"], block_index)
+        block = _lesson_block(lesson["content"], block_index, cipher)
         if (
             not isinstance(block, QuizBlock)
             or type(chosen_option) is not int
@@ -638,7 +794,7 @@ def record_quiz_attempt(conn: Connection, learner_id: int, lesson_id: int, block
             "block_index": block_index, "question": block.question, "chosen_option": chosen_option,
             "chosen_text": block.options[chosen_option].text, "is_correct": is_correct,
             "attempt_no": row["attempt_no"], "concepts": block.concepts,
-        }, course_id=lesson["course_id"], lesson_id=lesson_id)
+        }, course_id=lesson["course_id"], lesson_id=lesson_id, cipher=cipher)
 
     # Yalnız seçilen seçeneğin açıklamasını ve doğruysa cevap indeksini ver.
     result = {
@@ -651,7 +807,7 @@ def record_quiz_attempt(conn: Connection, learner_id: int, lesson_id: int, block
     return result
 
 
-def add_exercise_submission(conn: Connection, learner_id: int, lesson_id: int, block_index: int, answer: str) -> int:
+def add_exercise_submission(conn: Connection, learner_id: int, lesson_id: int, block_index: int, answer: str, *, cipher: LearnerCipher | None = None) -> int:
     """Alıştırma cevabını değerlendirme öncesinde kaydeder.
 
     Blok türü doğrulanır ki quiz veya anlatım bloklarına açık uçlu cevap
@@ -663,18 +819,21 @@ def add_exercise_submission(conn: Connection, learner_id: int, lesson_id: int, b
         lesson_id: Alıştırma içeren dersin kimliği.
         block_index: Alıştırma bloğunun sıfırdan başlayan indeksi.
         answer: Öğrencinin açık uçlu cevabı.
+        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Returns:
         Kaydedilen cevabın kimliği.
 
     Raises:
         LookupError: İstenen kayıt öğrenciye ait değilse veya bulunamazsa.
-        ValueError: Belirtilen blok geçerli bir alıştırma değilse.
+        ValueError: Belirtilen blok geçerli bir alıştırma değilse veya şifreleyici öğrenciye uygun değilse.
+        DecryptError: Ziyaretçi içeriği açılamazsa.
     """
     with (conn.transaction() if conn.autocommit else nullcontext()), conn.cursor(row_factory=dict_row) as cursor:
         # Ders içeriği kilitliyken bloğun alıştırma olduğunu doğrula.
         lesson = _owned_lesson(conn, learner_id, lesson_id, lock=True)
-        if not isinstance(_lesson_block(lesson["content"], block_index), ExerciseBlock):
+        require_cipher(lesson["learner_kind"], learner_id, cipher, writing=True)
+        if not isinstance(_lesson_block(lesson["content"], block_index, cipher), ExerciseBlock):
             raise ValueError("Belirtilen blok bir alıştırma olmalı.")
 
         # Değerlendirme alanları daha sonra doldurulmak üzere boş bırakılır.
@@ -683,7 +842,7 @@ def add_exercise_submission(conn: Connection, learner_id: int, lesson_id: int, b
             INSERT INTO exercise_submissions (lesson_id, block_index, answer)
             VALUES (%s, %s, %s) RETURNING id
             """,
-            (lesson_id, block_index, answer),
+            (lesson_id, block_index, _seal_text(answer, cipher, "exercise_submissions.answer")),
         ).fetchone()
         return row["id"]
 
@@ -718,7 +877,7 @@ def _touch_submission_course(conn: Connection, learner_id: int, submission_id: i
         raise LookupError(f"Alıştırma cevabı bulunamadı: {submission_id}")
 
 
-def save_exercise_feedback(conn: Connection, learner_id: int, submission_id: int, verdict: str, feedback: str) -> None:
+def save_exercise_feedback(conn: Connection, learner_id: int, submission_id: int, verdict: str, feedback: str, *, cipher: LearnerCipher | None = None) -> None:
     """Alıştırmanın değerlendirme sonucunu, geri bildirimini ve zamanını kaydeder.
 
     Sonuç var olan cevaba eklenir. Bu sayede değerlendirme tamamlanmadan da
@@ -730,12 +889,18 @@ def save_exercise_feedback(conn: Connection, learner_id: int, submission_id: int
         submission_id: Değerlendirilen cevabın kimliği.
         verdict: Değerlendiricinin sonucu.
         feedback: Öğrenciye yönelik geri bildirim.
+        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Raises:
         LookupError: İstenen kayıt öğrenciye ait değilse veya bulunamazsa.
         psycopg.errors.CheckViolation: Sonuç şemada tanımlı değilse.
+        ValueError: Sonuç ziyaretçi için geçersizse veya şifreleyici öğrenciye uygun değilse.
+        DecryptError: Ziyaretçi içeriği açılamazsa.
     """
-    with _event_transaction(conn, learner_id):
+    with _event_transaction(conn, learner_id, cipher):
+        # Geçersiz ziyaretçi metni PostgreSQL hata kaydına girmesin.
+        if cipher and verdict not in ("correct", "partial", "incorrect"):
+            raise ValueError("Alıştırma sonucu geçersiz.")
         # Olay kilidinden sonra kursu kilitle ve etkinlik zamanını güncelle.
         _touch_submission_course(conn, learner_id, submission_id)
         # Blok etiketlerini mevcut cevabın bağlı olduğu ders içeriğinden oku.
@@ -747,21 +912,21 @@ def save_exercise_feedback(conn: Connection, learner_id: int, submission_id: int
                 WHERE exercise_submissions.id = %s AND lessons.id = exercise_submissions.lesson_id
                 RETURNING lesson_id, block_index, modules.course_id, lessons.content
                 """,
-                (verdict, feedback, submission_id),
+                (verdict, _seal_text(feedback, cipher, "exercise_submissions.feedback"), submission_id),
             ).fetchone()
         if row is None:
             raise LookupError(f"Alıştırma cevabı bulunamadı: {submission_id}")
-        block = _read_lesson_content(row["content"]).blocks[row["block_index"]]
+        block = _lesson_block(row["content"], row["block_index"], cipher)
         if not isinstance(block, ExerciseBlock):
             raise ValueError("Belirtilen blok bir alıştırma olmalı.")
 
         # Değerlendirme ve ona dayanan olay birlikte commit edilir.
         log_event(conn, learner_id, "exercise_feedback", {
             "block_index": row["block_index"], "verdict": verdict, "concepts": block.concepts, "submission_id": submission_id,
-        }, course_id=row["course_id"], lesson_id=row["lesson_id"])
+        }, course_id=row["course_id"], lesson_id=row["lesson_id"], cipher=cipher)
 
 
-def set_progress(conn: Connection, learner_id: int, lesson_id: int, status: str) -> None:
+def set_progress(conn: Connection, learner_id: int, lesson_id: int, status: str, *, cipher: LearnerCipher | None = None) -> None:
     """Öğrencinin ders durumunu ve ilgili zamanları ekler veya günceller.
 
     İlk başlangıç, sonraki durum geçişlerinde de saklanır. Tamamlanma
@@ -773,12 +938,17 @@ def set_progress(conn: Connection, learner_id: int, lesson_id: int, status: str)
         learner_id: Verinin ait olduğu öğrencinin kimliği.
         lesson_id: İlerlemesi güncellenecek dersin kimliği.
         status: Öğrencinin yeni ders durumu.
+        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Raises:
         LookupError: İstenen kayıt öğrenciye ait değilse veya bulunamazsa.
         psycopg.errors.CheckViolation: İlerleme durumu şemada tanımlı değilse.
+        ValueError: İlerleme durumu ziyaretçi için geçersizse veya şifreleyici öğrenciye uygun değilse.
     """
-    with _event_transaction(conn, learner_id):
+    with _event_transaction(conn, learner_id, cipher):
+        # Geçersiz ziyaretçi metni PostgreSQL hata kaydına girmesin.
+        if cipher and status not in ("not_started", "in_progress", "completed"):
+            raise ValueError("Ders ilerleme durumu geçersiz.")
         # Onayla aynı sırada önce kursu kilitle ve zamanını güncelle.
         course_id = _owned_lesson(conn, learner_id, lesson_id, lock=True)["course_id"]
         _touch_course(conn, course_id)
@@ -805,10 +975,10 @@ def set_progress(conn: Connection, learner_id: int, lesson_id: int, status: str)
 
         # Tekrarlanan tamamlanma yazıları olay üretmez, yeniden bitirme üretir.
         if status == "completed" and (previous is None or previous["status"] != "completed"):
-            log_event(conn, learner_id, "lesson_completed", {}, course_id=course_id, lesson_id=lesson_id)
+            log_event(conn, learner_id, "lesson_completed", {}, course_id=course_id, lesson_id=lesson_id, cipher=cipher)
 
 
-def get_course_tree(conn: Connection, learner_id: int, course_id: int) -> dict:
+def get_course_tree(conn: Connection, learner_id: int, course_id: int, *, cipher: LearnerCipher | None = None) -> dict:
     """Kurs satırını, sıralı müfredatı, ilerleme durumlarını ve sözlüğü döndürür.
 
     Özet görünümü ders içeriğinden ayrı okumak, kurs ağacının büyük JSON
@@ -818,16 +988,20 @@ def get_course_tree(conn: Connection, learner_id: int, course_id: int) -> dict:
         conn: Çağıranın açık PostgreSQL bağlantısı.
         learner_id: Verinin ait olduğu öğrencinin kimliği.
         course_id: Okunacak kursun kimliği.
+        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Returns:
         Kurs alanları, modül ve ders listeleri, sözlük.
 
     Raises:
         LookupError: İstenen kayıt öğrenciye ait değilse veya bulunamazsa.
+        ValueError: Şifreleyici öğrenciye uygun değilse.
+        DecryptError: Ziyaretçi içeriği açılamazsa.
     """
     with conn.cursor(row_factory=dict_row) as cursor:
         # Kursun üst bilgilerini öğrenciye göre sınırla.
         course = _owned_course(conn, learner_id, course_id)
+        require_cipher(course.pop("learner_kind"), learner_id, cipher, writing=False)
 
         # Onaysız dersleri de göster. Modül ve dersleri aynı sorguda okuyarak
         # eşzamanlı taslak değişikliğinde iki farklı müfredat sürümünü karıştırma.
@@ -860,6 +1034,24 @@ def get_course_tree(conn: Connection, learner_id: int, course_id: int) -> dict:
             """,
             (course_id, learner_id),
         ).fetchall()
+    # Şifreli alanları bellekte aç ve sözlüğü gerçek terimlerle sırala.
+    if cipher:
+        for field in ("title", "goal", "level"):
+            if course[field] is not None:
+                course[field] = cipher.open_text(course[field], f"courses.{field}")
+        if course["scope_report"] is not None:
+            course["scope_report"] = cipher.open_json(course["scope_report"], "courses.scope_report")
+        for module in modules:
+            module["title"] = cipher.open_text(module["title"], "modules.title")
+            module["summary"] = cipher.open_text(module["summary"], "modules.summary")
+            module["page_urls"] = [cipher.open_text(url, "modules.page_urls") for url in module["page_urls"]]
+            for lesson in module["lessons"]:
+                lesson["title"] = cipher.open_text(lesson["title"], "lessons.title")
+        for entry in glossary:
+            for field in ("term", "explanation", "source_url"):
+                if entry[field] is not None:
+                    entry[field] = cipher.open_text(entry[field], f"glossary.{field}")
+        glossary.sort(key=lambda entry: entry["term"].lower())
     return {**course, "modules": modules, "glossary": glossary}
 
 
@@ -878,10 +1070,10 @@ def set_showcase(conn: Connection, learner_id: int, course_id: int, flag: bool) 
         LookupError: Kurs öğrenciye ait değilse veya bulunamazsa.
         ValueError: Öğrenci sitenin sahibi değilse.
     """
-    # Önce kursu çağırana göre doğrula, ardından vitrin yetkisini denetle.
+    # Kurs sahibi ve öğrenci türünü aynı kilit sorgusunda doğrula.
     with (conn.transaction() if conn.autocommit else nullcontext()):
-        _owned_course(conn, learner_id, course_id, lock=True)
-        if learner_id != get_owner_id(conn):
+        course = _owned_course(conn, learner_id, course_id, lock=True)
+        if course["learner_kind"] != "owner":
             raise ValueError("Vitrine yalnız sahip kursları eklenebilir.")
         conn.execute("UPDATE courses SET is_showcase = %s WHERE id = %s", (flag, course_id))
 
@@ -944,7 +1136,7 @@ def get_showcase_lesson(conn: Connection, lesson_id: int) -> dict:
         ).fetchone()
     if row is None:
         raise LookupError(f"Vitrin dersi bulunamadı: {lesson_id}")
-    return public_view(_read_lesson_content(row["content"]))
+    return public_view(_read_lesson_content(row["content"], None))
 
 
 def delete_learner(conn: Connection, learner_id: int) -> list[str]:

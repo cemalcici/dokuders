@@ -1,14 +1,18 @@
 """Kurslar arası öğrenci modelini PostgreSQL olmadan sınar."""
 
+from unittest.mock import Mock
+
 import pytest
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 from pydantic import ValidationError
 
+from dokuders import memory
+from dokuders.crypto import DecryptError, LearnerCipher, is_sealed
 from dokuders.memory import (
     LearnerModel, Observation, ProfileUpdate, apply_mastery, apply_profile_update,
-    context_for_prompt, delete_learner_threads, get_learner_model, put_learner_model,
+    context_for_prompt, delete_learner_threads, get_learner_model, put_learner_model, tracing_allowed,
 )
 
 
@@ -54,9 +58,12 @@ def test_mastery_skips_entire_malformed_event(caplog):
         }}
         for event_id, concepts in [(1, ["Fixture"]), (2, ["Fixture", None]), (3, ["Fixture"])]
     ]
+    marker = "GIZLI_ISARET_42"
+    events.append({"id": 4, "kind": "exercise_feedback", "payload": {"verdict": marker}})
     result = apply_mastery(LearnerModel(), events)
     assert result.concepts["fixture"].evidence == [1, 3]
-    assert "2 kimlikli" in caplog.text
+    assert "2 kimlikli" in caplog.text and "4 kimlikli" in caplog.text
+    assert marker not in caplog.text
 
 
 @pytest.fixture
@@ -65,10 +72,12 @@ def observation_data():
     return {"kind": "goal", "text": "Birim testlerini öğrenmek", "evidence": [1, 2], "confidence": 0.7}
 
 
-def test_add_edit_retire_and_store(observation_data):
+def test_add_edit_retire_and_store(observation_data, monkeypatch):
     """Gözlem değişikliklerinin ve emekliye ayrılan kaydın Store'da kaldığını doğrular."""
+    conn = object()
+    monkeypatch.setattr(memory, "get_learner_kind", Mock(return_value="owner"))
     store = InMemoryStore()
-    model = get_learner_model(store, 1)
+    model = get_learner_model(conn, store, 1)
     assert model == LearnerModel()
     added = apply_profile_update(model, ProfileUpdate(add=[observation_data]), {1, 2})
     observation = added.observations[0]
@@ -92,9 +101,9 @@ def test_add_edit_retire_and_store(observation_data):
         "id": observation.id, "kind": "goal", "text": "Test yazmak", "evidence": [1, 2, 3, 4],
         "confidence": 0.9, "status": "retired", "first_seen": 2, "last_seen": 4, "locked_by_learner": False,
     }
-    put_learner_model(store, 1, retired)
+    put_learner_model(conn, store, 1, retired)
     assert store.get(("learner", "1"), "model").value == retired.model_dump()
-    assert get_learner_model(store, 1) == retired
+    assert get_learner_model(conn, store, 1) == retired
 
 
 @pytest.mark.parametrize(("operation", "invalid"), [
@@ -185,6 +194,13 @@ def test_prompt_keeps_untrusted_values_inside_delimiters(observation_data):
     ]
 
 
+def test_visitor_checkpointer_is_shared():
+    """Ziyaretçi isteklerinin aynı bellek içi checkpoint deposunu kullandığını doğrular."""
+    saver = memory.get_visitor_checkpointer()
+    assert isinstance(saver, InMemorySaver)
+    assert memory.get_visitor_checkpointer() is saver
+
+
 def test_delete_learner_threads():
     """Verilen kursların checkpoint kayıtlarını siler ve diğer kursu korur."""
     saver = InMemorySaver()
@@ -210,3 +226,51 @@ def test_background_claim_is_not_mastery():
         "concepts": ["SQL"], "is_correct": True, "attempt_no": 1,
     }}
     assert apply_mastery(model, [claim]).concepts == model.concepts
+
+
+def test_visitor_store_seals_model_and_requires_matching_cipher(observation_data, monkeypatch):
+    """Ziyaretçi modelini Store'da şifreler ve hatalı çağrıları reddeder."""
+    conn = object()
+    kinds = {1: "visitor", 2: "visitor", 3: "owner"}
+    lookup = Mock(side_effect=lambda connection, learner_id: kinds[learner_id])
+    monkeypatch.setattr(memory, "get_learner_kind", lookup)
+    store = InMemoryStore()
+    marker = "GIZLI_ISARET_42"
+    observation_data["text"] = marker
+    model = apply_profile_update(LearnerModel(), ProfileUpdate(add=[observation_data]), {1, 2})
+    cipher = LearnerCipher(bytes(32), 1)
+
+    # Boş Store dahi ziyaretçinin anahtarsız okunmasına izin vermemeli.
+    with pytest.raises(ValueError, match="şifresiz okunamaz"):
+        get_learner_model(conn, store, 1)
+    with pytest.raises(ValueError, match="şifresiz yazılamaz"):
+        put_learner_model(conn, store, 1, model)
+    with pytest.raises(ValueError):
+        put_learner_model(conn, store, 3, model, cipher=LearnerCipher(bytes(32), 3))
+    with pytest.raises(ValueError):
+        put_learner_model(conn, store, 2, model, cipher=cipher)
+
+    # Saklanan zarf yalnız anahtarla açılmalı.
+    put_learner_model(conn, store, 1, model, cipher=cipher)
+    raw = store.get(("learner", "1"), "model").value
+    assert is_sealed(raw) and marker not in repr(raw)
+    assert get_learner_model(conn, store, 1, cipher=cipher) == model
+    with pytest.raises(DecryptError):
+        get_learner_model(conn, store, 1, cipher=LearnerCipher(b"x" * 32, 1))
+    lookup.assert_any_call(conn, 1)
+    assert tracing_allowed("owner") and not tracing_allowed("visitor") and not tracing_allowed("unknown")
+
+
+def test_invalid_sealed_learner_model_hides_content(monkeypatch):
+    """Şifreli öğrenci modeli şemaya uymadığında hata içeriği gizler."""
+    conn = object()
+    monkeypatch.setattr(memory, "get_learner_kind", Mock(return_value="visitor"))
+    store = InMemoryStore()
+    cipher = LearnerCipher(bytes(32), 1)
+    marker = "GIZLI_ISARET_42"
+    store.put(("learner", "1"), "model", cipher.seal_json({"observations": marker}, "store.learner_model"))
+    with pytest.raises(ValueError) as error:
+        get_learner_model(conn, store, 1, cipher=cipher)
+    assert str(error.value) == "ziyaretçi içeriği doğrulanamadı"
+    assert marker not in str(error.value)
+    assert error.value.__suppress_context__
