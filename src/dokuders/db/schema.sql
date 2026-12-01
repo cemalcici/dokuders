@@ -124,3 +124,22 @@ CREATE TABLE IF NOT EXISTS exercise_submissions (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS exercise_submissions_lesson_block_idx ON exercise_submissions (lesson_id, block_index);
+
+-- Öğrenme günlüğü yalnız eklenir. Repository'de bu tablo için UPDATE veya DELETE işlevi yoktur.
+-- Kurs veya ders silinse de olayın içeriği ve öğrenciye ait kanıt korunur.
+CREATE TABLE IF NOT EXISTS learning_events (
+    id bigserial PRIMARY KEY,
+    course_id int NULL REFERENCES courses(id) ON DELETE SET NULL,
+    lesson_id int NULL REFERENCES lessons(id) ON DELETE SET NULL,
+    kind text NOT NULL CHECK (kind IN (
+        'course_requested', 'grilling_answer', 'quiz_attempt', 'exercise_feedback',
+        'chat_question', 'lesson_completed', 'learner_correction'
+    )),
+    payload jsonb NOT NULL DEFAULT '{}',
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX IF NOT EXISTS learning_events_course_idx ON learning_events (course_id);
+-- Kurs silinince aynı statement hem course_id hem lesson_id için SET NULL çalıştırır;
+-- lesson_id kontrolü anında yapılırsa silinmekte olan derse takılır. Kontrol commit'e ertelenir.
+ALTER TABLE learning_events ALTER CONSTRAINT learning_events_lesson_id_fkey DEFERRABLE INITIALLY DEFERRED;
+ALTER TABLE learning_events ALTER CONSTRAINT learning_events_course_id_fkey DEFERRABLE INITIALLY DEFERRED;

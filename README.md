@@ -100,7 +100,9 @@ Komutları Compose projesinin kökünde çalıştırın. API konteyneri OpenRout
 - `quiz_attempts` quiz seçeneklerini, sonuçları ve deneme sırasını saklar.
 - `exercise_submissions` açık uçlu cevapları ve değerlendirme sonuçlarını saklar.
 
-Öğrenci profili aynı PostgreSQL veritabanındaki LangGraph Store'da, `("courses", str(course_id))` namespace'i ve `"profile"` anahtarı altında tutulur.
+- `learning_events` kurslar arası öğrenme sinyallerini yalnız eklenen bir olay günlüğünde saklar.
+- Öğrenci modeli, bu günlükten türetilen kavram hakimiyetini ve kanıtlı gözlemleri LangGraph Store'da `("learner",)` ad alanında `"model"` anahtarıyla tutar.
+- `refresh_learner_model` modelin tek yazarıdır. Yeni olayları sırayla işler, öğrenci düzeltmelerini uygular ve F11 yansıtıcısına bir bağlantı noktası sağlar.
 
 Compose PostgreSQL servisi çalışırken repository testlerini aşağıdaki komutla çalıştırın.
 

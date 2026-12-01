@@ -6,9 +6,9 @@ Union ve Literal alanları, oneOf ve discriminator üretimini önler. Türkçe
 alan açıklamaları, modelin her alanda ne yazacağını belirtir.
 """
 
-from typing import Literal, Self, Union
+from typing import Annotated, Literal, Self, Union
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, Field, ValidationInfo, field_validator, model_validator
 
 
 class SourceRef(BaseModel):
@@ -33,6 +33,34 @@ class QuizOption(BaseModel):
     explanation: str = Field(description="Bu seçeneğin neden doğru veya yanlış olduğu. Denemeden sonra gösterilir.")
 
 
+def _validate_concepts(concepts: list[str], info: ValidationInfo) -> list[str]:
+    """Terimlerin yazımını koruyarak boşlukları ve tam tekrarları temizler.
+
+    Boş terim listesi, yeni bir değerlendirmeden hakimiyet sinyali
+    çıkarılmasını engeller. Eski dersler aynı cevap anahtarıyla okunabilir.
+
+    Args:
+        concepts: Ölçülen İngilizce sözlük terimleri.
+        info: Doğrulamanın eski bir ders okumasından gelip gelmediği.
+
+    Returns:
+        İlk görülme sırasındaki benzersiz terimler.
+
+    Raises:
+        ValueError: Yeni blokta boş olmayan terim bulunmazsa.
+    """
+    # İngilizce terimin sözlükteki yazımını değiştirmeden tekilleştir.
+    cleaned = list(dict.fromkeys(term for concept in concepts if (term := concept.strip())))
+    # Eski ders okumalarında eksik kavramlar boş listeyle temsil edilir.
+    if not cleaned and not (info.context or {}).get("legacy_concepts"):
+        raise ValueError("Blok en az bir kavram içermeli.")
+    return cleaned
+
+
+Concepts = Annotated[list[str], AfterValidator(_validate_concepts)]
+_CONCEPTS_DESCRIPTION = "Bu sorunun ölçtüğü kavramlar. İngilizce terimleri kurs sözlüğünde geçtiği biçimiyle yaz."
+
+
 class QuizBlock(BaseModel):
     """Tek doğru seçenekli, kaynaklı bir quiz sorusunu taşır."""
 
@@ -40,6 +68,7 @@ class QuizBlock(BaseModel):
     question: str = Field(description="Öğrenciye sorulacak tek seçimli soru.")
     options: list[QuizOption] = Field(description="İki ile beş arasında quiz seçeneği.")
     correct_option: int = Field(description="Doğru seçeneğin sıfırdan başlayan indeksi.")
+    concepts: Concepts = Field(description=_CONCEPTS_DESCRIPTION)
     sources: list[SourceRef] = Field(description="Soruyu ve doğru cevabı destekleyen en az bir doküman bölümü.")
 
     @model_validator(mode="after")
@@ -80,6 +109,7 @@ class ExerciseBlock(BaseModel):
     type: Literal["exercise"] = Field(description="Alıştırma bloğunun türü: exercise.")
     prompt: str = Field(description="Öğrencinin açık uçlu olarak cevaplayacağı alıştırma.")
     rubric: str = Field(description="İyi bir cevabın içermesi gerekenler. Yalnız değerlendiriciye verilir.")
+    concepts: Concepts = Field(description=_CONCEPTS_DESCRIPTION)
     sources: list[SourceRef] = Field(description="Alıştırmayı ve değerlendirme ölçütlerini destekleyen en az bir doküman bölümü.")
 
 
@@ -184,6 +214,7 @@ def public_view(content: LessonContent) -> dict:
 
     Arayüz ve sohbet aynı görünümü kullanabildiğinde cevap anahtarı,
     seçenek gerekçeleri, tahmin sonucu ve değerlendirme ölçütleri saklı kalır.
+    Ölçülen sözlük terimleri öğrenci görünümünde de kalır.
 
     Args:
         content: Cevapları da içeren doğrulanmış ders.

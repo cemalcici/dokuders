@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from dokuders.lessons.schemas import Curriculum, LessonContent, public_view
+from dokuders.memory import ProfileUpdate
 
 
 @pytest.fixture
@@ -17,7 +18,7 @@ def lesson_data():
         "blocks": [
             {"type": "explanation", "markdown": "Bir test yaz.", "sources": sources},
             {
-                "type": "quiz", "question": "Hangisi test girdisidir?", "correct_option": 0,
+                "type": "quiz", "question": "Hangisi test girdisidir?", "correct_option": 0, "concepts": ["Fixture"],
                 "options": [
                     {"text": "Girdi", "explanation": "Test girdisi budur."},
                     {"text": "Çıktı", "explanation": "Çıktı karşılaştırılır."},
@@ -28,7 +29,7 @@ def lesson_data():
                 "type": "code", "language": "python", "code": "print(1)",
                 "predict_prompt": "Ne yazdırır?", "explanation": "1 yazdırır.", "sources": sources,
             },
-            {"type": "exercise", "prompt": "Bir örnek yaz.", "rubric": "Girdi ekle.", "sources": sources},
+            {"type": "exercise", "prompt": "Bir örnek yaz.", "rubric": "Girdi ekle.", "concepts": ["Fixture"], "sources": sources},
         ],
     }
 
@@ -124,7 +125,7 @@ def test_curriculum_rejects_duplicate_glossary_terms():
         Curriculum(modules=modules, glossary=glossary)
 
 
-@pytest.mark.parametrize("model", [LessonContent, Curriculum])
+@pytest.mark.parametrize("model", [LessonContent, Curriculum, ProfileUpdate])
 def test_provider_schema_omits_unsupported_keywords(model):
     """Sağlayıcının kabul etmediği JSON Schema anahtarlarını iç içe denetler."""
     unsupported = {
@@ -132,3 +133,17 @@ def test_provider_schema_omits_unsupported_keywords(model):
         "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
     }
     assert not unsupported.intersection(keys_in(model.model_json_schema()))
+
+
+@pytest.mark.parametrize("block_index", [1, 3])
+def test_concepts_are_stripped_deduped_and_required(lesson_data, block_index):
+    """Quiz ve alıştırmalar en az bir boş olmayan sözlük terimi ölçmelidir."""
+    block = lesson_data["blocks"][block_index]
+    block["concepts"] = [" Fixture  ", "Fixture", "", "  ", "Mock"]
+    assert LessonContent.model_validate(lesson_data).blocks[block_index].concepts == ["Fixture", "Mock"]
+    block["concepts"] = [" "]
+    with pytest.raises(ValidationError, match="en az bir kavram"):
+        LessonContent.model_validate(lesson_data)
+    del block["concepts"]
+    with pytest.raises(ValidationError):
+        LessonContent.model_validate(lesson_data)
