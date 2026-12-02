@@ -21,6 +21,7 @@ from dokuders.agents.course.agent import build_course_agent, first_message, lear
 from dokuders.agents.course.design import MAX_PROPOSALS, NO_COVERAGE, PROPOSAL_LIMIT, build_design_agent, first_design_message
 from dokuders.agents.course.progress import ProgressBoard
 from dokuders.agents.course.tools import finished_brief, list_sources
+from dokuders.agents.reflector.agent import make_reflector
 from dokuders.api.background import read_background, summarize_background
 from dokuders.api.learner import CurrentLearner, LearnerContext, make_llm
 from dokuders.db import repo
@@ -28,6 +29,7 @@ from dokuders.learners import BackgroundSummary
 from dokuders.lessons.schemas import CourseBrief
 from dokuders.observability import traced_for
 from dokuders.rag.lazy import ingest_course_pages
+from dokuders.teaching_notes import TeachingNotesBackend
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -127,7 +129,8 @@ def graph_for(conn, ctx: LearnerContext, course: dict):
     """Kurs thread'ini, seçili kaynağı ve öğrenci checkpoint deposunu grafiğe bağlar."""
     checkpointer = memory.checkpointer_for(conn, ctx.learner_id)
     with traced_for(ctx), model_errors():
-        graph = build_course_agent(make_llm(ctx), checkpointer)
+        store = memory.get_store()
+        graph = build_course_agent(make_llm(ctx), checkpointer, TeachingNotesBackend(store, ctx))
     return graph, {
         "configurable": {"thread_id": course["thread_id"], "source_slug": course["source_slug"]},
         "recursion_limit": 100,
@@ -430,8 +433,17 @@ def run_design(ctx: LearnerContext, course_id: int, decision: dict | None, inges
                         design_progress.set_status(course_id, "error")
                         return
 
-                # Onay aracı commit edildikten sonra işi aynı arka plan thread'i devralır.
+                # Onay commit edildikten sonra profili aynı işte güncelle. Kaynaklar hazır
+                # işaretlenmeden önce yansıtmak, elle başlatılan ilk dersi de korur.
                 design_progress.set_status(course_id, "ingesting")
+                try:
+                    memory.refresh_learner_model(
+                        conn, memory.get_store(), ctx.learner_id, reflect=make_reflector(ctx), cipher=ctx.cipher,
+                    )
+                except Exception as error:
+                    # Sağlayıcı hatasında olay konumu ilerlemez, sonraki yansıtma aynı olayları yeniden işler;
+                    # kursun kaynak yüklemesi ve ilk dersi yansıtma yüzünden durmamalı.
+                    logger.warning("Onay sonrası yansıtma tamamlanamadı (%s).", type(error).__name__)
                 ready = ingest_course_pages(ctx, course_id, lambda stage, text: design_progress.add(course_id, stage, text))
                 if ready:
                     try:
@@ -675,6 +687,8 @@ def delete_learner(ctx: CurrentLearner) -> None:
     """
     if ctx.kind != "visitor":
         raise HTTPException(403, "Bu işlem yalnız ziyaretçiler için kullanılabilir.")
+    from dokuders.api.lessons import discard_reflections
+
     with learner_connection(ctx) as conn, course_lock(conn, ctx):
         # DB kimliği silinmeden önce doğru yardımcı depoları hazırla.
         store = memory.get_store()
@@ -682,3 +696,4 @@ def delete_learner(ctx: CurrentLearner) -> None:
         thread_ids = repo.delete_learner(conn, ctx.learner_id)
         memory.delete_learner_threads(checkpointer, thread_ids)
         memory.delete_learner_memory(store, ctx.learner_id)
+    discard_reflections(ctx.learner_id)

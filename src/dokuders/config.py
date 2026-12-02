@@ -30,6 +30,7 @@ EMBEDDING_PREFIXES = {
     "openai/text-embedding-3-small": ("", ""),
 }
 LLM_MODEL = os.getenv("LLM_MODEL", "anthropic/claude-haiku-5.5")
+REFLECTOR_LLM_MODEL = os.getenv("REFLECTOR_LLM_MODEL", LLM_MODEL)
 # F07 grilling ölçümünde (evals/results/grilling_summary.md) adaylar.
 LLM_CANDIDATES = [
     "anthropic/claude-sonnet-5.5",
@@ -38,14 +39,15 @@ LLM_CANDIDATES = [
     "google/gemini-3.5-flash-lite",
     "deepseek/deepseek-v4.1-flash",
 ]
-# Ölçümde bütün kalite kontrollerini geçenler, hıza göre sıralı. Haiku seviye dayanağını
-# (özgeçmiş yokken "beyan") yanlış yazdı, Gemini kapsam sorusunu atladı; ikisi seçilemez.
+# Ölçümde bütün kalite kontrollerini geçenler. Haiku seviye dayanağını (özgeçmiş yokken
+# "beyan") yanlış yazdı, Gemini kapsam sorusunu atladı; ikisi seçilemez. İlk eleman varsayılan:
+# Cemal'in kararıyla (2026-12-03) maliyet için Luna; Sonnet daha hızlı ama yaklaşık 8-10 kat pahalı.
 ALLOWED_LLMS = [
-    "anthropic/claude-sonnet-5.5",
     "openai/gpt-5.6-luna",
+    "anthropic/claude-sonnet-5.5",
     "deepseek/deepseek-v4.1-flash",
 ]
-# Sahibin kurs ajanı modeli: ölçümde en hızlı kusursuz model.
+# Sahibin kurs ajanı modeli: ortam değişkeni yoksa listedeki varsayılan.
 COURSE_LLM_MODEL = os.getenv("COURSE_LLM_MODEL", ALLOWED_LLMS[0])
 # OpenRouter fiyatları, 2026-12-01
 LLM_PRICES = {

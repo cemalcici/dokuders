@@ -128,6 +128,47 @@ def test_rejects_invalid_update_atomically(observation_data, operation, invalid)
     assert initial.model_dump() == snapshot
 
 
+def test_reflection_skips_changes_to_retired_and_background_observations(observation_data, caplog):
+    """Emekli kayıt ve beyan korunurken etkin hedefin geçerli güncellemesi uygulanır."""
+    model = LearnerModel(observations=[
+        Observation(**(observation_data | {"kind": kind}), id=key, status=status, first_seen=2, last_seen=2)
+        for key, kind, status in (
+            ("old", "goal", "retired"), ("claim", "background", "active"), ("goal", "goal", "active"),
+        )
+    ])
+    update = ProfileUpdate(update=[
+        {"id": key, "text": "Güncel metin", "confidence": 0.9, "evidence": [3]}
+        for key in ("old", "claim", "goal")
+    ], retire=[
+        {"id": key, "reason": "Güncel değil.", "evidence": [3]} for key in ("old", "claim")
+    ])
+
+    result = apply_profile_update(model, update, {3})
+
+    assert result.observations[:2] == model.observations[:2]
+    assert result.observations[2].text == "Güncel metin"
+    assert result.observations[2].evidence == [1, 2, 3]
+    assert sum(record.levelname == "WARNING" for record in caplog.records) == 4
+
+
+def test_reflection_background_add_requires_grilling_evidence_and_caps_confidence(observation_data, caplog):
+    """Yalnız görüşme kanıtlı beyanı saklar ve güveni beyan sınırına indirir."""
+    claim = observation_data | {"kind": "background", "confidence": 0.9}
+    update = ProfileUpdate(add=[
+        claim | {"text": "Beyan: İleri seviye", "evidence": [1, 2]},
+        claim | {"text": "Uzman", "evidence": [2]},
+        claim | {"text": "Beyan: Deneyimi var", "evidence": [2]},
+        observation_data,
+    ])
+
+    result = apply_profile_update(LearnerModel(), update, {1, 2}, grilling_event_ids={2})
+
+    assert [(item.text, item.confidence, item.evidence) for item in result.observations] == [
+        ("Beyan: Deneyimi var", 0.5, [2]), ("Birim testlerini öğrenmek", 0.7, [1, 2]),
+    ]
+    assert sum(record.levelname == "WARNING" for record in caplog.records) == 3
+
+
 @pytest.mark.parametrize("confidence", [-0.1, 1.1, float("nan")])
 def test_invalid_confidence(observation_data, confidence):
     """Yeni ve güncellenen gözlemlerde aralık dışı güveni reddeder."""

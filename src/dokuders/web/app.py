@@ -4,8 +4,8 @@ import reflex as rx
 from reflex.config import get_config
 
 from dokuders.api.main import create_api
-from dokuders.web import courses, home, learning, status
-from dokuders.web.ui import HOME_PATH, STATUS_PATH, layout
+from dokuders.web import courses, home, learning, profile, status
+from dokuders.web.ui import HOME_PATH, PROFILE_PATH, STATUS_PATH, layout
 
 
 def index() -> rx.Component:
@@ -21,6 +21,11 @@ def status_page() -> rx.Component:
 def new_course() -> rx.Component:
     """Ortak yerleşim içinde yeni kurs sayfasını açar."""
     return layout(courses.page())
+
+
+def profile_page() -> rx.Component:
+    """Ortak yerleşim içinde öğrenci profilini açar."""
+    return layout(profile.page())
 
 
 def course() -> rx.Component:
@@ -45,3 +50,4 @@ app.add_page(status_page, route=STATUS_PATH, title="Durum · dokuders", on_load=
 app.add_page(new_course, route=courses.COURSE_PATH, title="Yeni kurs · dokuders", on_load=courses.CourseState.load(True))
 app.add_page(course, route=learning.COURSE_ROUTE, title="Kurs · dokuders", on_load=learning.LearningState.load_learning)
 app.add_page(lesson, route=learning.LESSON_ROUTE, title="Ders · dokuders", on_load=learning.LearningState.load_learning)
+app.add_page(profile_page, route=PROFILE_PATH, title="Seni nasıl tanıyorum · dokuders", on_load=profile.ProfileState.load_profile)

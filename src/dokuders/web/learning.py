@@ -11,7 +11,8 @@ from dokuders.lessons.schemas import CoveredTopic, GlossaryEntry, MissingTopic
 from dokuders.web.courses import CourseState, call_service, error_message
 from dokuders.web.curriculum import PageLink, coverage_report, document_url, glossary_table
 from dokuders.web.ui import (
-    alert, busy_line, chip, empty_state, link_button, page_container, safe_markdown, section_title, skeleton_lines,
+    PROFILE_PATH, alert, busy_line, chip, empty_state, link_button, page_container, safe_markdown, section_title,
+    skeleton_lines,
 )
 
 COURSE_ROUTE = "/kurs/[course_id]"
@@ -115,6 +116,7 @@ class LearningState(CourseState):
     module_title: str = ""
     objective: str = ""
     summary: str = ""
+    adaptation_note: str = ""
     blocks: list[LessonBlock] = []
     quizzes: int = 0
     solved: int = 0
@@ -172,6 +174,7 @@ class LearningState(CourseState):
         self.next_href = f"/kurs/{self.viewing_course}/ders/{next_id}" if next_id else ""
         content = data["content"] or {}
         self.summary = content.get("summary", "")
+        self.adaptation_note = (data.get("adaptation_note") or "").strip()
         previous = {block.index: block for block in self.blocks}
         blocks = []
         for index, block in enumerate(content.get("blocks", [])):
@@ -929,6 +932,28 @@ def completion_banner() -> rx.Component:
     ))
 
 
+def adaptation_box() -> rx.Component:
+    """Ders yazarının uyarlama notunu ilk bloğun üstünde gösterir.
+
+    Not ders yazarının kanıta dayanan 1-2 cümlesidir ve iki durumdan birini anlatır: ders bu
+    öğrencinin önceki cevaplarına göre değişti (neyin, hangi kanıt yüzünden), ya da veri vardı
+    ama bu derse dokunmadığı için ders planlandığı gibi kaldı. Başlık bu yüzden tarafsızdır;
+    "uyarlandı" demek ikinci durumda notla çelişirdi. Model çıktısı olduğu için ham HTML
+    kapalı markdown ile çizilir. Bağlantı, öğrencinin kanıtı ve düzeltmeyi gördüğü panele gider.
+    """
+    return rx.callout.root(
+        rx.callout.icon(rx.icon("user-round-check", size=18)),
+        rx.flex(
+            rx.text("Bu ders için uyarlama notu", weight="bold", size="2"),
+            rx.box(safe_markdown(LearningState.adaptation_note), class_name="dd-prose",
+                   font_size="var(--font-size-2)"),
+            rx.link("Seni nasıl tanıdığımı gör", href=PROFILE_PATH, size="1", weight="medium"),
+            direction="column", spacing="1",
+        ),
+        color_scheme="iris", variant="surface", size="2", role="note", aria_label="Uyarlama notu",
+    )
+
+
 def lesson_body() -> rx.Component:
     """Ders durumuna göre üretim, hazırlık veya ders içeriğini seçer."""
     state = LearningState
@@ -964,6 +989,7 @@ def lesson_body() -> rx.Component:
                 rx.callout.text(state.summary),
                 variant="soft", color_scheme="gray",
             )),
+            rx.cond(state.adaptation_note != "", adaptation_box()),
             rx.foreach(state.blocks, lesson_block),
             completion_banner(),
             direction="column", spacing="4", width="100%",

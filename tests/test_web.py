@@ -352,3 +352,61 @@ def test_load_poll_error_keeps_lesson(learning, monkeypatch):
 
     state = asyncio.run(load())
     assert state.view_status == "ready" and len(state.blocks) == 1 and state.view_error
+
+
+def test_profile_stale_read_cannot_restore_cleared_notes(courses, monkeypatch):
+    """Temizlemeden önce başlayıp sonra dönen profil okuması silinen notu geri çizemez.
+
+    İlk okuma bekletilir; bu sırada notlar temizlenir ve yeni profil çizilir. Eski okuma
+    en son döndüğünde istek numarası eskidiği için sonucu atılmalıdır.
+    """
+    from reflex.event import Event
+    from reflex.istate.manager.memory import StateManagerMemory
+    from reflex.istate.manager.token import BaseStateToken
+    from reflex_base.event.processor import BaseStateEventProcessor
+    from reflex_base.utils.format import format_event_handler
+
+    from dokuders.web import profile
+
+    def snapshot(notes):
+        """Yalnız öğretme notu dolu, başka alanı boş bir servis profili üretir."""
+        return {"concepts": [], "observations": [], "teaching_notes": notes}
+
+    async def scenario():
+        """Eski okumayı temizlemeden sonra serbest bırakıp son durumu denetler."""
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def call(_call_service, _identity, operation, **_kwargs):
+            """İlk profil okumasını bekletir; temizleme sonrası okuma boş not döndürür."""
+            if operation is profile.service.get_profile and not started.is_set():
+                started.set()
+                await release.wait()
+                return snapshot("Eski not")
+            return None if operation is profile.service.clear_teaching_notes else snapshot("")
+
+        async def emit_update(update, token):
+            """Durum farklarını bu testte kullanmaz."""
+
+        monkeypatch.setattr(profile.asyncio, "to_thread", call)
+        manager = StateManagerMemory()
+        token = BaseStateToken(ident="profile-race", cls=profile.ProfileState)
+        processor = BaseStateEventProcessor().configure(
+            state_manager=manager, event_namespace=SimpleNamespace(emit_update=emit_update),
+        )
+        async with processor:
+            async with manager.modify_state(token) as root:
+                state = await root.get_state(profile.ProfileState)
+            load = await processor.enqueue(token.ident, Event(
+                name=format_event_handler(profile.ProfileState.load_profile), payload={},
+            ))
+            await asyncio.wait_for(started.wait(), timeout=1)
+            clear = await processor.enqueue(token.ident, Event(
+                name=format_event_handler(profile.ProfileState.clear_notes), payload={},
+            ))
+            await asyncio.wait_for(clear, timeout=1)
+            release.set()
+            await asyncio.wait_for(load, timeout=1)
+            assert state.teaching_notes == "" and state.profile_status == "empty" and not state.saving
+
+    asyncio.run(scenario())

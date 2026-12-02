@@ -11,6 +11,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 
 from dokuders.agents.course.tools import ask_learner, finish_grilling, get_toc, list_sources, page_outline
 from dokuders.memory import LearnerModel, context_for_prompt, strip_prompt_tags
+from dokuders.teaching_notes import mount_notes
 
 try:
     from deepagents import FilesystemMiddleware, create_deep_agent
@@ -108,7 +109,7 @@ def serialize_tool_calls(message, names: set[str]):
     return message
 
 
-def build_course_agent(llm, checkpointer):
+def build_course_agent(llm, checkpointer, notes=None):
     """LLM ve checkpoint deposunu yalnız bu istek için kurs ajanına bağlar.
 
     Öğrencinin anahtarı taşıyan model, istemciler arasında paylaşılmaz.
@@ -117,6 +118,7 @@ def build_course_agent(llm, checkpointer):
     Args:
         llm: Bu istekte kullanılacak LangChain sohbet modeli.
         checkpointer: Öğrenci türüne uygun LangGraph checkpoint deposu.
+        notes: Bu öğrencinin salt okunur öğretme notu backend’i.
 
     Returns:
         Kurs görüşmesini çalıştıran derlenmiş LangGraph grafiği.
@@ -130,14 +132,14 @@ def build_course_agent(llm, checkpointer):
     if SYSTEM_PROMPT is None:
         raise RuntimeError("Kurs ajanının sistem prompt'u bulunamadı.")
     # Sanal kökte /skills/ fiziksel olarak paket içindeki skills dizinini gösterir.
-    backend = ReadOnlyFilesystemBackend(root_dir=COURSE_AGENT_DIR, virtual_mode=True)
+    backend, note_middleware = mount_notes(ReadOnlyFilesystemBackend(root_dir=COURSE_AGENT_DIR, virtual_mode=True), notes)
     return create_deep_agent(
         model=llm, tools=[list_sources, get_toc, page_outline, ask_learner, finish_grilling], subagents=[],
         system_prompt=SYSTEM_PROMPT, skills=["/skills/"],
         backend=backend,
         middleware=[
             FilesystemMiddleware(backend=backend, tools=["read_file"]),
-            NoSubagents(), serialize_grilling_tools, stop_after_finish,
+            *note_middleware, NoSubagents(), serialize_grilling_tools, stop_after_finish,
         ],
         state_schema=CourseAgentState, checkpointer=checkpointer,
     )

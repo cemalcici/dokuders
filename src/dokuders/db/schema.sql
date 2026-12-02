@@ -287,3 +287,8 @@ BEGIN
 END;
 $$;
 CREATE INDEX IF NOT EXISTS learning_events_learner_id_idx ON learning_events (learner_id, id);
+
+-- Quiz ve değerlendirici bitiş yarışında her ders için tek yansıtma işi ayrılır.
+ALTER TABLE lessons
+    ADD COLUMN IF NOT EXISTS reflection_claimed boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS reflection_finished boolean NOT NULL DEFAULT false;

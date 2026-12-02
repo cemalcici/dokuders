@@ -227,7 +227,8 @@ def log_event(
 
 
 def events_since(
-    conn: Connection, learner_id: int, after_id: int, limit: int = 500, *, cipher: LearnerCipher | None = None,
+    conn: Connection, learner_id: int, after_id: int, limit: int = 500, *,
+    through_id: int | None = None, cipher: LearnerCipher | None = None,
 ) -> list[dict]:
     """Verilen kimlikten sonraki olayları sırayla açar.
 
@@ -239,6 +240,7 @@ def events_since(
         learner_id: Olayların ait olduğu öğrenci.
         after_id: Hariç tutulan son olay kimliği.
         limit: Bir çağrıda okunacak en fazla olay sayısı.
+        through_id: Yansıtma için son işlenmiş olay. Verilirse bu aralığın en yeni kayıtları seçilir.
         cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Returns:
@@ -248,18 +250,20 @@ def events_since(
         ValueError: Şifreleyici öğrenciye uygun değilse.
         DecryptError: Ziyaretçi olayının yükü açılamazsa.
     """
-    # Öğrenci türünü sayfalanmış olaylarla aynı sorguda oku.
+    # Hakimiyet eski olayları sırayla işler. Yansıtıcı bütçesi son olaylara öncelik verir.
+    order = "ASC" if through_id is None else "DESC"
     with conn.cursor(row_factory=dict_row) as cursor:
         rows = cursor.execute(
-            """
+            f"""
             SELECT learners.kind AS learner_kind, events.*
             FROM learners LEFT JOIN LATERAL (
                 SELECT * FROM learning_events
-                WHERE learner_id = learners.id AND id > %s ORDER BY id LIMIT %s
+                WHERE learner_id = learners.id AND id > %s AND (%s::bigint IS NULL OR id <= %s)
+                ORDER BY id {order} LIMIT %s
             ) AS events ON true
             WHERE learners.id = %s ORDER BY events.id
             """,
-            (after_id, limit, learner_id),
+            (after_id, through_id, through_id, limit, learner_id),
         ).fetchall()
 
     if not rows:
@@ -278,6 +282,50 @@ def events_since(
                 row["payload"] = cipher.open_json(row["payload"], "learning_events.payload")
             events.append(row)
     return events
+
+
+def selected_learning_events(
+    conn: Connection, learner_id: int, *, event_ids: list[int] | None = None,
+    lesson_id: int | None = None, kind: str | None = None, cipher: LearnerCipher | None = None,
+) -> list[dict]:
+    """Seçili kanıt olaylarını yalnız sahibinin kapsamından okur ve açar.
+
+    Args:
+        conn: Açık PostgreSQL bağlantısı.
+        learner_id: Olayların ait olması gereken öğrenci.
+        event_ids: Varsa doğrudan seçilecek kanıt kimlikleri.
+        lesson_id: Varsa olayların bağlı olduğu ders.
+        kind: Varsa seçilecek olay türü.
+        cipher: Ziyaretçinin isteğe özel şifreleyicisi.
+
+    Returns:
+        Öğrenciye ait ve bütün filtreleri karşılayan, sırayla açılmış kayıtlar.
+
+    Raises:
+        LookupError: Öğrenci bulunamazsa.
+        ValueError: Şifreleyici geçersizse veya seçim kapsamı belirtilmediyse.
+    """
+    # Bir çağıranın öğrenci günlüğünün tamamını yanlışlıkla açmasını önle.
+    require_cipher(get_learner_kind(conn, learner_id), learner_id, cipher, writing=False)
+    if event_ids is None and lesson_id is None:
+        raise ValueError("Kanıt kimlikleri veya ders gerekli.")
+    with conn.cursor(row_factory=dict_row) as cursor:
+        rows = cursor.execute(
+            """
+            SELECT id, kind, created_at, payload FROM learning_events
+            WHERE learner_id = %s
+              AND (%s::bigint[] IS NULL OR id = ANY(%s::bigint[]))
+              AND (%s::int IS NULL OR lesson_id = %s)
+              AND (%s::text IS NULL OR kind = %s)
+            ORDER BY id
+            """,
+            (learner_id, event_ids, event_ids, lesson_id, lesson_id, kind, kind),
+        ).fetchall()
+    # Vitrin veya ortak sorgulara açılmış yükü taşımadan yalnız çağırana ver.
+    if cipher:
+        for row in rows:
+            row["payload"] = cipher.open_json(row["payload"], "learning_events.payload")
+    return rows
 
 
 def record_background_import(
@@ -1053,6 +1101,54 @@ def lesson_transaction(
         yield
 
 
+def claim_lesson_reflection(conn: Connection, learner_id: int, lesson_id: int) -> bool:
+    """Tamamlanmış dersin yalnız ilk yansıtma tetikleyicisini ayırır.
+
+    Çağıran ders işlemi altında her alıştırmanın başarıyla değerlendirildiğini
+    doğrular. Başarısız değerlendirme, yeniden deneme için işareti boş bırakır.
+    İşaret, son quiz ve değerlendiricinin aynı dersi iki kez tetiklemesini önler.
+
+    Args:
+        conn: Dersi kilitlemiş transaction bağlantısı.
+        learner_id: Dersi tamamlayan öğrenci.
+        lesson_id: Yansıtılmaya hazır dersin kimliği.
+
+    Returns:
+        Bu işlem ilk tetikleyiciyi ayırdıysa doğru.
+    """
+    return conn.execute(
+        """
+        UPDATE lessons SET reflection_claimed = true
+        FROM modules, courses, progress
+        WHERE lessons.id = %s AND NOT lessons.reflection_claimed
+          AND modules.id = lessons.module_id AND courses.id = modules.course_id
+          AND courses.learner_id = %s AND progress.lesson_id = lessons.id AND progress.status = 'completed'
+        """, (lesson_id, learner_id),
+    ).rowcount == 1
+
+
+def finish_lesson_reflection(conn: Connection, learner_id: int, lesson_id: int) -> bool:
+    """Kalıcı profil yenilemesinden sonra aynı derse tek seferlik bitiş işareti koyar.
+
+    Args:
+        conn: Yansıtma yazısı commit edilmiş bağlantı.
+        learner_id: İşaretin yazılacağı dersin sahibi.
+        lesson_id: Yenilemesi tamamlanan ders.
+
+    Returns:
+        Bu iş ilk kez bitiş işareti yazdıysa doğru.
+    """
+    return conn.execute(
+        """
+        UPDATE lessons SET reflection_finished = true
+        FROM modules, courses
+        WHERE lessons.id = %s AND lessons.reflection_claimed AND NOT lessons.reflection_finished
+          AND modules.id = lessons.module_id AND courses.id = modules.course_id
+          AND courses.learner_id = %s
+        """, (lesson_id, learner_id),
+    ).rowcount == 1
+
+
 def get_lesson_activity(
     conn: Connection, learner_id: int, lesson_id: int, *, cipher: LearnerCipher | None = None,
 ) -> tuple[dict[int, list[dict]], set[int], str]:
@@ -1463,6 +1559,9 @@ def get_course_tree(conn: Connection, learner_id: int, course_id: int, *, cipher
                     'objective', lessons.objective,
                     'position', lessons.position,
                     'generation_error', lessons.generation_error,
+                    'adaptation_note', lessons.adaptation_note,
+                    'reflection_claimed', lessons.reflection_claimed,
+                    'reflection_finished', lessons.reflection_finished,
                     'status', lessons.status,
                     'progress_status', progress.status
                 ) ORDER BY lessons.position) FILTER (WHERE lessons.id IS NOT NULL),
@@ -1500,8 +1599,9 @@ def get_course_tree(conn: Connection, learner_id: int, course_id: int, *, cipher
             for lesson in module["lessons"]:
                 lesson["title"] = cipher.open_text(lesson["title"], "lessons.title")
                 lesson["objective"] = cipher.open_text(lesson["objective"], "lessons.objective")
-                if lesson["generation_error"] is not None:
-                    lesson["generation_error"] = cipher.open_text(lesson["generation_error"], "lessons.generation_error")
+                for field in ("generation_error", "adaptation_note"):
+                    if lesson[field] is not None:
+                        lesson[field] = cipher.open_text(lesson[field], f"lessons.{field}")
         for entry in glossary:
             for field in ("term", "explanation", "source_url"):
                 if entry[field] is not None:

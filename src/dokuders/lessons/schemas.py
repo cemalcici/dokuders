@@ -120,6 +120,9 @@ def rubric_lines(rubric: str) -> list[str]:
     return [line.strip() for line in rubric.splitlines() if re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip()]
 
 
+VERDICT_LABELS = {"correct": "Doğru", "partial": "Kısmen", "incorrect": "Eksik"}
+
+
 class ExerciseFeedback(BaseModel):
     """Rubrik indekslerini ve öğrenciye yönelik değerlendirmeyi taşır."""
 
@@ -127,7 +130,10 @@ class ExerciseFeedback(BaseModel):
     met: list[StrictInt] = Field(description="Karşılanan ölçütlerin sıfır tabanlı indeksleri.")
     missing: list[StrictInt] = Field(description="Eksik ölçütlerin sıfır tabanlı indeksleri.")
     feedback: str = Field(description="Türkçe, öğrenciye yönelik 2–6 cümle, en fazla 1200 karakter. Tam çözüm veya rubrik alıntısı verme.")
-    misconception: str | None = Field(description="Cevaptaki somut yanılgıyı açıklayan en fazla 300 karakterlik bir Türkçe cümle ya da null.")
+    misconception: str | None = Field(
+        description="Cevaptaki somut yanılgıyı açıklayan en fazla 300 karakterlik bir Türkçe cümle ya da null. "
+        "Rubrik maddesi ya da çözüm içermesin.",
+    )
 
     @field_validator("feedback")
     @classmethod

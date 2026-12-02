@@ -6,10 +6,12 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from threading import Lock
+from typing import Annotated
 
 from langchain.tools import ToolRuntime, tool
 from langchain_core.messages import ToolMessage
 from langchain_postgres import PGVector
+from pydantic import Field
 
 from dokuders.config import EMBEDDING_MODEL
 from dokuders.lessons.schemas import CodeBlock, ExerciseBlock, LessonContent, QuizBlock, rubric_lines
@@ -35,9 +37,17 @@ class LessonRun:
     store_lock: LockType = field(default_factory=Lock, init=False, repr=False)
 
 
+@dataclass
+class LessonSubmission:
+    """Doğrulanan dersi ve öğrenciye gösterilecek uyarlama gerekçesini taşır."""
+
+    content: LessonContent
+    adaptation_note: str | None
+
+
 @tool
 def get_lesson_inputs(runtime: ToolRuntime[LessonRun]) -> dict:
-    """Ders planını, modül sayfalarını, sözlüğü ve öğrenci modelini veri olarak ver."""
+    """Ders planını, modül sayfalarını, sözlüğü, öğrenci modelini ve önceki ders sonuçlarını veri olarak ver."""
     return runtime.context.inputs
 
 
@@ -94,14 +104,35 @@ def _meaningful_lines(text: str) -> list[str]:
 
 
 @tool
-def submit_lesson(content: LessonContent, runtime: ToolRuntime[LessonRun]) -> str | ToolMessage:
-    """Dersi doğrula ve teslim et. Hata dönerse belirtilen bloğu düzelt."""
+def submit_lesson(
+    content: LessonContent, runtime: ToolRuntime[LessonRun],
+    adaptation_note: Annotated[str | None, Field(max_length=400, description="Dersin nasıl uyarlandığını Türkçe açıkla.")] = None,
+) -> str | ToolMessage:
+    """Dersi doğrula ve teslim et. Hata dönerse belirtilen alanı düzelt.
+
+    Args:
+        content: Yayımlanacak yapılandırılmış ders.
+        runtime: Öğrenci girdilerini ve görülen kaynakları tutan araç bağlamı.
+        adaptation_note: Öğrenci modeli veya önceki sonuçlar varsa Türkçe uyarlama gerekçesi.
+
+    Returns:
+        Düzeltilebilir hata metni veya doğrulanmış ders teslimi.
+    """
     run = runtime.context
+    # Kişiselleştirme verisi varsa öğrenciye bunun dersi nasıl etkilediğini göster.
+    note = (adaptation_note or "").strip() or None
+    if not note and (run.inputs.get("learner_model") or run.inputs.get("previous_lesson_results")):
+        return "Öğrenci verisi varken Türkçe bir adaptation_note yaz."
+    if note and len(note) > 400:
+        return "adaptation_note en çok 400 karakter olmalı."
+
+    # İçeriğe yalnız bu çalışmada görülen kaynakların eklenmesini sağla.
     seen = {(chunk["url"], chunk["heading"]) for chunk in run.seen}
     for index, block in enumerate(content.blocks, 1):
         if not block.sources or any((source.url, source.heading) not in seen for source in block.sources):
             return f"{index}. blokta görülmemiş kaynak var. Aramadaki URL ve başlığı aynen kullan."
 
+    # Blok sayısı ve giriş sırası dersin öğrenci arayüzündeki akışını korur.
     counts = Counter(block.type for block in content.blocks)
     if not content.blocks or content.blocks[0].type != "explanation" or not (
         1 <= counts["explanation"] <= 3 and 1 <= counts["quiz"] <= 3
@@ -147,7 +178,9 @@ def submit_lesson(content: LessonContent, runtime: ToolRuntime[LessonRun]) -> st
     if sum(len(block.markdown.split()) for block in content.blocks if block.type == "explanation") > 600:
         return "Anlatım bloklarının toplamını 600 kelimeye indir."
 
-    return ToolMessage(content="ok", name="submit_lesson", tool_call_id=runtime.tool_call_id, artifact=content)
+    return ToolMessage(
+        content="ok", name="submit_lesson", tool_call_id=runtime.tool_call_id, artifact=LessonSubmission(content, note),
+    )
 
 
 submit_lesson.handle_validation_error = (

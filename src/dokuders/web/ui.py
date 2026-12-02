@@ -6,6 +6,7 @@ from reflex_components_core.react_router.dom import ReactRouterLink
 HOME_PATH = "/"
 NEW_COURSE_PATH = "/yeni-kurs"
 STATUS_PATH = "/durum"
+PROFILE_PATH = "/profil"
 HEADER_HEIGHT = "3.75rem"
 
 # Radix tema değişkenleriyle çalışır; açık ve koyu modda aynı kurallar geçerlidir.
@@ -61,6 +62,8 @@ a.dd-chip:hover { background: var(--accent-a3); color: var(--accent-11); border-
 .dd-sticky { position: sticky; top: 3.75rem; z-index: 5;
   background: color-mix(in oklab, var(--color-background) 90%, transparent);
   backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.dd-summary { cursor: pointer; color: var(--gray-11); width: fit-content; border-radius: var(--radius-2); }
+.dd-summary:hover { color: var(--accent-11); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
@@ -100,6 +103,7 @@ def header() -> rx.Component:
             rx.flex(
                 nav_link("Ana sayfa", HOME_PATH, "house"),
                 nav_link("Yeni kurs", NEW_COURSE_PATH, "circle-plus"),
+                nav_link("Seni tanıyorum", PROFILE_PATH, "user-round"),
                 nav_link("Durum", STATUS_PATH, "activity"),
                 rx.color_mode.button(aria_label="Açık veya koyu temaya geç", size="2", variant="ghost"),
                 spacing="1", align="center",

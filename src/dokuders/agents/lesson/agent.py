@@ -9,6 +9,7 @@ from dokuders.agents.course.agent import (
     FilesystemMiddleware, NoSubagents, ReadOnlyFilesystemBackend, create_deep_agent, serialize_tool_calls,
 )
 from dokuders.agents.lesson.tools import LessonRun, get_lesson_inputs, search_docs, submit_lesson
+from dokuders.teaching_notes import mount_notes
 
 try:
     from dokuders.agents.lesson.prompts import LESSON_SYSTEM_PROMPT
@@ -39,17 +40,19 @@ def stop_after_submit(state, runtime):
     return None
 
 
-def build_lesson_agent(llm):
+def build_lesson_agent(llm, notes=None):
     """Tek ders çalışması için checkpoint kullanmayan bir ajan kurar."""
     if create_deep_agent is None or LESSON_SYSTEM_PROMPT is None:
         raise RuntimeError("Ders yazarı sunucuda hazır değil.")
-    backend = ReadOnlyFilesystemBackend(root_dir=LESSON_AGENT_DIR, virtual_mode=True)
+    backend, note_middleware = mount_notes(ReadOnlyFilesystemBackend(root_dir=LESSON_AGENT_DIR, virtual_mode=True), notes)
+    files = ["read_file", "write_file", "edit_file"] if notes is not None else ["read_file"]
     return create_deep_agent(
         model=llm, tools=[get_lesson_inputs, search_docs, submit_lesson], subagents=[],
         system_prompt=LESSON_SYSTEM_PROMPT, skills=["/skills/"], backend=backend,
         context_schema=LessonRun,
         middleware=[
-            FilesystemMiddleware(backend=backend, tools=["read_file"]),
+            FilesystemMiddleware(backend=backend, tools=files),
+            *note_middleware,
             NoSubagents(), serialize_lesson_submission, stop_after_submit,
         ],
     )

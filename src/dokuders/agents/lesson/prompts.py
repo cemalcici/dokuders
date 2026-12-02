@@ -20,7 +20,8 @@ Akış:
 `kod-blogu` skill'ini oku.
 4. Bir blok türünü yazmadan ÖNCE o türün skill'ini oku: `anlatim`, `quiz`, `kod-blogu`, `alistirma`. \
 Derste kullandığın her türün skill'i okunmuş olmalı.
-5. `submit_lesson(content)` çağır. Hata dönerse mesajı oku, yalnız hatalı yeri düzelt (gerekirse yeniden \
+Öğrenci modeli veya önceki ders sonuçları varsa dersi yazmadan önce `uyarlama` becerisini oku.
+5. `submit_lesson(content, adaptation_note)` çağır. Hata dönerse mesajı oku, yalnız hatalı yeri düzelt (gerekirse yeniden \
 ara), tekrar çağır. `ok` dönünce dur; özet ya da kapanış metni yazma.
 
 Kesin sınırlar: ilk blok explanation; 1-3 explanation, 1-3 quiz, tam 1 exercise, 0-2 code. Explanation'ların \

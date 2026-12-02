@@ -8,7 +8,7 @@ from starlette.requests import Request
 
 from dokuders.api import learner
 from dokuders.agents.course import tools
-from dokuders.crypto import new_session_token
+from dokuders.crypto import LearnerCipher, new_session_token
 
 
 def request_with(**headers):
@@ -120,6 +120,7 @@ def test_course_api_interrupt_chain(monkeypatch, tmp_path, brief_data):
     from langchain_core.messages import AIMessage
     from langchain_core.outputs import ChatGeneration, ChatResult
     from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.store.memory import InMemoryStore
     from opentelemetry.context import _SUPPRESS_INSTRUMENTATION_KEY, get_value
 
     from dokuders.agents.course import agent
@@ -241,7 +242,7 @@ def test_course_api_interrupt_chain(monkeypatch, tmp_path, brief_data):
     ))
     monkeypatch.setenv("PG_DSN", "test")
     monkeypatch.setattr(courses.memory, "checkpointer_for", lambda *args: saver)
-    monkeypatch.setattr(courses.memory, "get_store", lambda: None)
+    monkeypatch.setattr(courses.memory, "get_store", InMemoryStore)
     monkeypatch.setattr(courses.memory, "get_learner_model", lambda *args, **kwargs: LearnerModel())
     monkeypatch.setattr(courses.memory, "refresh_learner_model", lambda *args, **kwargs: refreshed.append(True))
     monkeypatch.setattr(courses.repo, "create_course", create)
@@ -339,7 +340,7 @@ def test_course_api_interrupt_chain(monkeypatch, tmp_path, brief_data):
     assert len(seen_by_model) == 2
 
     # Ziyaretçi checkpoint kaybını ayrı durum olarak görür ve aynı kursu yeniden açar.
-    ctx = learner.LearnerContext(2, "visitor", None, "test-model", "secret")
+    ctx = learner.LearnerContext(2, "visitor", LearnerCipher(b"c" * 32, 2), "test-model", "secret")
     old_thread = saved["thread_id"]
     saver.delete_thread(old_thread)
     expired = client.get("/courses/3/grilling").json()

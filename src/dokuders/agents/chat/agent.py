@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import Literal, NotRequired
 
+from deepagents.backends import StateBackend
 from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware, AgentState
 from langchain.tools import ToolRuntime, tool
@@ -12,6 +13,7 @@ from dokuders.agents.course.design import load_skill_prompt
 from dokuders.agents.lesson.tools import LessonRun, search_approved_pages
 from dokuders.config import DISTANCE_THRESHOLD
 from dokuders.lessons.schemas import LessonContent, public_view
+from dokuders.teaching_notes import mount_notes
 
 _SKILLS = Path(__file__).parent
 ChatMode = Literal["ipucu", "normal"]
@@ -112,12 +114,13 @@ def _completed_answer(message) -> bool:
     return isinstance(message, AIMessage) and "chat_mode" in message.response_metadata and bool(message.text)
 
 
-def build_chat_agent(model, checkpointer, mode: ChatMode):
+def build_chat_agent(model, checkpointer, mode: ChatMode, notes=None):
     """Dosya araçları olmadan ders bağlamı ve kaynak araması sunan ajanı kurar."""
+    _, note_middleware = mount_notes(StateBackend(), notes)
     return create_agent(
         model=model, tools=[search_lesson_sources, get_lesson_context],
         system_prompt=load_skill_prompt(_SKILLS / "ders-sohbeti" / "SKILL.md"),
-        middleware=[HintModeMiddleware(mode)], checkpointer=checkpointer, context_schema=LessonRun,
+        middleware=[HintModeMiddleware(mode), *note_middleware], checkpointer=checkpointer, context_schema=LessonRun,
     )
 
 

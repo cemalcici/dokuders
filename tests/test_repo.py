@@ -505,7 +505,7 @@ def test_lesson_generation_claim_excludes_second_session(committed_learner_event
     assert repo.claim_lesson_generation(contender, learner_id, lesson_id, cipher=cipher)
 
 
-@pytest.mark.parametrize("failure", ["malformed_quiz", "missing_evidence", "none"])
+@pytest.mark.parametrize("failure", ["malformed_quiz", "missing_evidence", "invalid_schema"])
 def test_refresh_saves_mastery_despite_invalid_input(committed_learner_events, failure, caplog):
     """Bozuk deneme veya yansıtma çıktısı geçerli denemeleri ve watermark'ı durdurmaz."""
     conn, learner_id, course_id, store, cipher = committed_learner_events
@@ -522,12 +522,14 @@ def test_refresh_saves_mastery_despite_invalid_input(committed_learner_events, f
     }, course_id=course_id, cipher=cipher)
 
     def reflect(model, events):
-        """Günlükte olmayan kanıtı döndürür veya çıktı vermez."""
+        """Günlükte olmayan kanıtı veya tükenmiş şema denemelerini taklit eder."""
+        from dokuders.memory import ReflectionOutputError
+
         if failure == "missing_evidence":
             return ProfileUpdate(add=[{
                 "kind": "goal", "text": "Test yazmak.", "confidence": 0.8, "evidence": [bad],
             }])
-        return None
+        raise ReflectionOutputError("İkinci çıktı da geçersiz.")
 
     initial = repo.events_since(conn, learner_id, 0, cipher=cipher)[0]["id"]
     model = refresh_learner_model(conn, store, learner_id, None if failure == "malformed_quiz" else reflect, cipher=cipher)
@@ -616,14 +618,16 @@ def test_refresh_keeps_learner_corrections_across_batches(committed_learner_even
         model.observations.clear()
         raise RuntimeError("GIZLI_ISARET_42")
 
-    retired = refresh_learner_model(conn, store, learner_id, broken_reflect, cipher=cipher)
+    with pytest.raises(RuntimeError, match="GIZLI_ISARET_42"):
+        refresh_learner_model(conn, store, learner_id, broken_reflect, cipher=cipher)
+    retired = get_learner_model(conn, store, learner_id, cipher=cipher)
     assert retired.last_event_id == retirement
+    assert retired.last_reflected_event_id == competing.last_reflected_event_id
     assert retired.concepts["fixture"].score == 2 / 3
     assert retired.observations[1].status == "retired"
     assert retired.observations[1].locked_by_learner
     assert retired.observations[1].evidence == [first, chat, retirement]
     assert retired.observations[1].last_seen == retirement
-    assert "yansıtma atlandı" in caplog.text
     assert "GIZLI_ISARET_42" not in caplog.text
     assert get_learner_model(conn, store, learner_id, cipher=cipher) == retired
 
@@ -871,7 +875,11 @@ def test_refresh_imports_background_claims_and_preserves_locks(committed_learner
     repo.log_event(conn, learner_id, "quiz_attempt", {
         "is_correct": True, "attempt_no": 1, "concepts": ["dbt"],
     }, cipher=cipher)
-    baseline = refresh_learner_model(conn, store, learner_id, cipher=cipher)
+    def initial_reflection(model, events):
+        """İlk quizin yansıtma konumunu özgeçmişten önce ilerletir."""
+        return ProfileUpdate()
+
+    baseline = refresh_learner_model(conn, store, learner_id, initial_reflection, cipher=cipher)
     old = BackgroundSummary(
         headline="Veri uzmanı", roles=[{"title": "Analist", "years": None}],
         claimed_skills=[{"name": "dbt", "years": 2, "level": None}],
@@ -1435,3 +1443,202 @@ def test_f09_visitor_interactions_in_postgres(conn, learner_id, course_id, lesso
     assert cipher.open_json(row["payload"], "learning_events.payload") == prediction.model_dump()
     events = repo.events_since(conn, learner_id, 0, cipher=cipher)
     assert sum(event["kind"] == "lesson_completed" for event in events) == 1
+
+
+@pytest.mark.parametrize("kind, evaluation_first, evaluation_fails", [
+    ("owner", False, False), ("visitor", True, False), ("owner", True, True), ("visitor", False, True),
+])
+def test_f11_waits_for_evaluation_then_advances_only_owner(
+    conn, learner_id, curriculum, cipher, monkeypatch, kind, evaluation_first, evaluation_fails,
+):
+    """Gerçek ders kilidi altında son quiz ve değerlendirme sırasının sonucu değiştirmediğini sınar."""
+    from dokuders.api import lessons
+    from dokuders.api.learner import LearnerContext
+
+    if kind == "owner":
+        learner_id, cipher = repo.get_owner_id(conn), None
+    ctx = LearnerContext(learner_id, kind, cipher, "test-model", "test-key")
+    course_id = make_course(conn, learner_id, curriculum, cipher=cipher)
+    first = make_lesson(conn, learner_id, course_id, cipher=cipher)
+    modules = repo.get_course_tree(conn, learner_id, course_id, cipher=cipher)["modules"]
+    for module in modules:
+        repo.mark_module_ingested(conn, learner_id, module["id"])
+    next_id = modules[0]["lessons"][1]["id"]
+    jobs, calls = [], []
+    store = InMemoryStore()
+
+    def refresh(connection, store_arg, owner, *, reflect=None, cipher):
+        """Yansıtma çalışırken başarılı değerlendirmenin ve olayın kaydedildiğini denetler."""
+        if reflect is None:
+            return
+        states = repo.get_exercise_evaluations(connection, owner, first, cipher=cipher)
+        assert states[2]["evaluation"] == "done"
+        events = repo.selected_learning_events(connection, owner, lesson_id=first, cipher=cipher)
+        assert any(event["kind"] == "exercise_feedback" for event in events)
+        calls.append(("reflection", first))
+
+    def assess(*args):
+        """Gerçek sağlayıcı yerine başarılı çıktı veya içerik taşımayan hata üretir."""
+        if evaluation_fails:
+            raise ValueError("Sahte sağlayıcı hatası")
+        return SimpleNamespace(verdict="partial", feedback="Önce girdi ver.", misconception="Çıktıyı girdi sandı.")
+
+    monkeypatch.setattr(lessons, "learner_connection", lambda ctx: nullcontext(conn))
+    monkeypatch.setattr(lessons.memory, "get_store", lambda: store)
+    monkeypatch.setattr(lessons.memory, "refresh_learner_model", refresh)
+    monkeypatch.setattr(lessons, "exercise_sources", lambda *a: [])
+    monkeypatch.setattr(lessons, "make_llm", lambda ctx: object())
+    monkeypatch.setattr(lessons, "assess", assess)
+    monkeypatch.setattr(lessons, "_design_workers", set())
+    monkeypatch.setattr(lessons, "_reflection_queue", {})
+    monkeypatch.setattr(lessons, "Thread", lambda *, target, daemon: SimpleNamespace(start=lambda: jobs.append(target)))
+    monkeypatch.setattr(lessons, "generate_lesson", lambda ctx, course, lesson: calls.append(("generation", lesson)))
+    quiz = lessons.QuizRequest(block_index=1, chosen_option=0)
+    if not evaluation_first:
+        lessons.answer_quiz(course_id, first, quiz, ctx)
+    exercise = lessons.ExerciseRequest(block_index=2, answer="Bir örnek")
+    lessons.submit_exercise(course_id, first, exercise, ctx)
+    assert len(jobs) == 1 and calls == []
+    if kind == "owner" and not evaluation_first:
+        with pytest.raises(lessons.HTTPException, match="değerlendirmesi sürüyor"):
+            lessons.start_generation(course_id, next_id, ctx)
+    jobs.pop(0)()
+    if evaluation_first:
+        assert not jobs and calls == []
+        lessons.answer_quiz(course_id, first, quiz, ctx)
+    if evaluation_fails:
+        assert not jobs and calls == []
+        evaluation_fails = False
+        assert lessons.retry_evaluation(ctx, course_id, first, 2) == {"status": "pending"}
+        jobs.pop(0)()
+    assert len(jobs) == 1 and calls == []
+    if kind == "owner":
+        with pytest.raises(lessons.HTTPException, match="sonuçları işleniyor"):
+            lessons.start_generation(course_id, next_id, ctx)
+    lessons.submit_exercise(course_id, first, exercise, ctx)
+    assert len(jobs) == 1
+    jobs.pop(0)()
+    assert not jobs and calls == [("reflection", first)] + ([("generation", next_id)] if kind == "owner" else [])
+
+
+def test_f11_adaptation_reads_visitor_results_and_keeps_note_out_of_showcase(
+    conn, learner_id, course_id, lesson_id, curriculum, cipher, monkeypatch,
+):
+    """Yanlış şık ve yanılgıyı yalnız yazar girdisinde, uyarlama notunu özel derste doğrular."""
+    from dokuders.api import lessons
+    from dokuders.api.learner import LearnerContext
+
+    visitor = LearnerContext(learner_id, "visitor", cipher, "model", "test-key")
+    monkeypatch.setattr(lessons, "learner_connection", lambda ctx: nullcontext(conn))
+    repo.record_quiz_attempt(conn, learner_id, lesson_id, 1, 1, cipher=cipher)
+    repo.record_quiz_attempt(conn, learner_id, lesson_id, 1, 0, cipher=cipher)
+    submission = repo.add_exercise_submission(conn, learner_id, lesson_id, 2, "Cevap", cipher=cipher)
+    repo.save_exercise_feedback(
+        conn, learner_id, submission, "partial", "Girdiyi yeniden incele.", misconception="Girdi ile çıktı karıştı.", cipher=cipher,
+    )
+    tree = repo.get_course_tree(conn, learner_id, course_id, cipher=cipher)
+    module = tree["modules"][0]
+    previous = lessons._previous_lesson_results(conn, visitor, [(module, module["lessons"][0])])
+    assert previous == [{
+        "title": "Z dersi",
+        "quizzes": [{"question": "Girdi hangisi?", "wrong_choices": ["Çıktı"], "attempts": 2, "concepts": ["Fixture"]}],
+        "exercises": [{"verdict": "Kısmen", "misconception": "Girdi ile çıktı karıştı.", "feedback": "Girdiyi yeniden incele."}],
+    }]
+    view = lessons.get_lesson(course_id, lesson_id, visitor)
+    assert view["adaptation_note"] == "Önceki denemede girdi karıştırıldı."
+    assert "adaptation_note" not in view["content"]
+    assert is_sealed(conn.execute("SELECT adaptation_note FROM lessons WHERE id = %s", (lesson_id,)).fetchone()["adaptation_note"])
+    owner = repo.get_owner_id(conn)
+    owner_course = make_course(conn, owner, curriculum)
+    owner_lesson = make_lesson(conn, owner, owner_course)
+    repo.set_showcase(conn, owner, owner_course, True)
+    assert "adaptation_note" not in repo.get_showcase_lesson(conn, owner_lesson)
+
+
+def test_f11_postgres_store_teaching_notes_are_sealed(committed_learner_events, monkeypatch):
+    """Ziyaretçi notu ham Postgres Store satırına açık düşmez ve silmeyle gider."""
+    from langgraph.store.postgres import PostgresStore
+
+    from dokuders.api.learner import LearnerContext
+    from dokuders.teaching_notes import NOTE_KEY, TeachingNotesBackend, notes_namespace
+
+    conn, learner_id, _, _, cipher = committed_learner_events
+    monkeypatch.setenv("PG_DSN", os.environ["TEST_PG_DSN"])
+    store = PostgresStore(conn=conn)
+    store.setup()
+    ctx = LearnerContext(learner_id, "visitor", cipher, "model", "test-key")
+    notes = TeachingNotesBackend(store, ctx, writable=True)
+    marker = "GIZLI_OGRETME_NOTU_ISARETI"
+    try:
+        assert notes.write(NOTE_KEY, marker).error is None
+        raw = conn.execute(
+            "SELECT value FROM store WHERE prefix = %s AND key = %s",
+            (".".join(notes_namespace(learner_id)), NOTE_KEY),
+        ).fetchone()
+        assert raw is not None and is_sealed(raw["value"]) and marker not in repr(raw["value"])
+        assert notes.read_note() == marker
+    finally:
+        delete_learner_memory(store, learner_id)
+    assert store.get(notes_namespace(learner_id), NOTE_KEY) is None
+
+
+def test_f11_reflection_and_profile_corrections_on_committed_events(committed_learner_events, monkeypatch, caplog):
+    """Gerçek olaylar sahte LLM ile yansıtılır, profil özetlenir ve düzeltme kilitlenir."""
+    from fastapi.testclient import TestClient
+
+    from dokuders.agents.reflector import agent
+    from dokuders.api import learner, main, profile
+
+    conn, learner_id, _, store, cipher = committed_learner_events
+    ctx = learner.LearnerContext(learner_id, "visitor", cipher, "model", "test-key")
+    marker = "GIZLI_RUBRIK_KOD_ACIKLAMASI"
+    event = repo.log_event(conn, learner_id, "quiz_attempt", {
+        "question": "Girdi hangisi?", "is_correct": True, "attempt_no": 2, "concepts": ["Fixture"],
+        "rubric": marker, "correct_option": 1, "explanation": marker, "code_explanation": marker,
+    }, cipher=cipher)
+    # Hesaplama olayı önce tüketse bile yansıtıcının bağımsız konumu ilk denemeyi görür.
+    refresh_learner_model(conn, store, learner_id, cipher=cipher)
+    responses = iter([
+        {"add": [{"kind": "note", "text": "Girdide ikinci deneme.", "confidence": 0.7, "evidence": [event]}]},
+        {"add": [{"kind": "note", "text": "Geçersiz kanıt.", "confidence": 0.7, "evidence": [event + 10**9]}]},
+    ])
+    prompts = []
+
+    def invoke(payload):
+        """Ajanın gönderdiği olay ve model metnini kaydedip sağlayıcı çıktısını taklit eder."""
+        prompts.append(payload["messages"][0].content)
+        return {"structured_response": next(responses)}
+
+    monkeypatch.setattr(agent, "make_llm", lambda *a, **kw: object())
+    monkeypatch.setattr(agent, "create_agent", lambda **kw: SimpleNamespace(invoke=invoke))
+    first = refresh_learner_model(conn, store, learner_id, agent.make_reflector(ctx), cipher=cipher)
+    [observation] = first.observations
+    assert f'"id": {event}' in prompts[0]
+    repo.log_event(conn, learner_id, "quiz_attempt", {
+        "question": "Girdi hangisi?", "is_correct": False, "attempt_no": 1, "concepts": ["Fixture"],
+    }, cipher=cipher)
+    second = refresh_learner_model(conn, store, learner_id, agent.make_reflector(ctx), cipher=cipher)
+    assert second.observations == first.observations and second.concepts["fixture"].attempts == 2
+    assert marker not in caplog.text
+
+    monkeypatch.setattr(profile, "learner_connection", lambda context: nullcontext(conn))
+    monkeypatch.setattr(profile.memory, "get_store", lambda: store)
+    monkeypatch.setitem(main.app.dependency_overrides, learner.get_learner_context, lambda: ctx)
+    client = TestClient(main.app)
+    response = client.get("/learner/profile")
+    assert response.status_code == 200
+    assert marker not in response.text and "correct_option" not in response.text
+    [evidence] = response.json()["observations"][0]["evidence"]
+    assert evidence["summary"] == "Quiz: ‘Girdi hangisi?’ sorusunda 2. denemede doğru"
+
+    payload = {"observation_id": observation.id, "action": "edit", "text": "Artık girdiyi ayırt ediyorum."}
+    updated = client.post("/learner/corrections", json=payload).json()["observations"][0]
+    assert updated["locked"] and updated["text"] == payload["text"]
+    token = new_session_token()
+    other = repo.get_or_create_visitor(conn, token)
+    try:
+        other_context = learner.LearnerContext(other, "visitor", LearnerCipher(derive_keys(token)[1], other), "model", "test-key")
+        main.app.dependency_overrides[learner.get_learner_context] = lambda: other_context
+        assert client.post("/learner/corrections", json=payload).status_code == 404
+    finally:
+        repo.delete_learner(conn, other)

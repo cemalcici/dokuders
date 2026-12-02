@@ -2,7 +2,7 @@
 
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from copy import deepcopy
 from functools import lru_cache
 from threading import Lock
@@ -22,6 +22,7 @@ from dokuders.config import get_pg_dsn
 from dokuders.crypto import LearnerCipher, is_sealed, require_cipher
 from dokuders.db.repo import design_thread_id, events_since, get_learner_kind
 from dokuders.learners import BackgroundSummary
+from dokuders.teaching_notes import NOTE_KEY, notes_namespace
 
 if TYPE_CHECKING:
     from langgraph.store.postgres import PostgresStore
@@ -31,9 +32,11 @@ _LEARNER_KEY = "model"
 _BACKGROUND_ID_PREFIX = "background-"
 # Bu sabit, öğrenci kimliğiyle birlikte Store yenilemelerini öğrenci başına sıraya alır.
 _LEARNER_REFRESH_LOCK = 0x444F4B02
+_REFLECTION_LOCK = 0x444F4B12
 _LEARNER_CONTEXT_TAG = "ogrenci_modeli"
 _LEARNER_PROMPT_TAGS = re.compile(
-    r"<\s*/?\s*(?:ogrenci\s*_\s*(?:istegi|modeli)|kurs\s*_\s*ozeti)\s*>", re.IGNORECASE,
+    r"<\s*/?\s*(?:ogrenci\s*_\s*(?:istegi|modeli)|kurs\s*_\s*ozeti|olaylar|ogretme\s*_\s*notlari)\s*>",
+    re.IGNORECASE,
 )
 # İlk çağrılar eşzamanlı olsa bile aynı ziyaretçi deposunu döndür.
 _VISITOR_CHECKPOINTER = InMemorySaver()
@@ -95,6 +98,7 @@ class LearnerModel(BaseModel):
     concepts: dict[str, ConceptMastery] = Field(default_factory=dict, description="Küçük harfli terimlere göre kavram hakimiyeti.")
     observations: list[Observation] = Field(default_factory=list, description="Etkin ve emekliye ayrılmış gözlemler.")
     last_event_id: int = Field(default=0, description="İşlenen son öğrenme olayının kimliği.")
+    last_reflected_event_id: int = Field(default=0, description="Yansıtma için işlenen son olayın kimliği.")
 
 
 class ObservationChange(BaseModel):
@@ -120,6 +124,10 @@ class ProfileUpdate(BaseModel):
     add: list[NewObservation] = Field(default_factory=list, description="Eklenecek yeni gözlemler.")
     update: list[ObservationChange] = Field(default_factory=list, description="Güncellenecek mevcut gözlemler.")
     retire: list[ObservationRetire] = Field(default_factory=list, description="Emekliye ayrılacak mevcut gözlemler.")
+
+
+class ReflectionOutputError(ValueError):
+    """Yansıtıcının iki denemede de doğrulanabilir bir çıktı üretemediğini belirtir."""
 
 
 @lru_cache
@@ -265,8 +273,9 @@ def tracing_allowed(learner_kind: str) -> bool:
 
 
 def delete_learner_memory(store: BaseStore, learner_id: int) -> None:
-    """Yalnız verilen öğrencinin türetilmiş Store modelini siler."""
+    """Öğrencinin türetilmiş modelini ve öğretme notunu Store’dan siler."""
     store.delete(("learner", str(learner_id)), _LEARNER_KEY)
+    store.delete(notes_namespace(learner_id), NOTE_KEY)
 
 
 def delete_learner_threads(checkpointer: BaseCheckpointSaver, thread_ids: list[str]) -> None:
@@ -342,16 +351,26 @@ def _merge_evidence(observation: Observation, evidence: list[int]) -> None:
     observation.last_seen = max(observation.last_seen, observation.evidence[-1])
 
 
-def apply_profile_update(model: LearnerModel, update: ProfileUpdate, known_event_ids: set[int]) -> LearnerModel:
-    """Kanıtlı gözlem işlemlerini bütün olarak modelin bir kopyasına uygular.
+def apply_profile_update(
+    model: LearnerModel, update: ProfileUpdate, known_event_ids: Collection[int],
+    *, grilling_event_ids: Collection[int] = (),
+) -> LearnerModel:
+    """Kanıtı bütün öneri için doğrular ve izinli işlemleri modelin kopyasına uygular.
 
-    Önce bütün işlemleri doğrulamak, tek bir hatalı kanıt veya kimlik
-    yüzünden modelin yarım güncellenmesini önler.
+    Hatalı kanıt veya hedef kimliği bütün öneriyi geçersiz kılar. Bu
+    denetimden sonra, emekli gözlemi veya mevcut beyanı değiştirmeye çalışan
+    işlemler uyarıyla atlanır ve diğer geçerli işlemler uygulanır.
+
+    Özgeçmiş beyanını yapılandırılmış olaydan kod üretir. Grilling günlüğü
+    serbest metinli soru ve cevap taşıdığı için seviye beyanını yansıtıcı
+    çıkarır. Yeni beyan `Beyan: ` öneki ve yalnız grilling kanıtı gerektirir.
+    Uygun beyanın güveni, öğrenci kendi seviyesini bildirdiği için en çok 0.5 olur.
 
     Args:
         model: Güncellenecek gözlemleri taşıyan öğrenci modeli.
         update: Yeni gözlemler, değişiklikler ve emekliye ayırma istekleri.
         known_event_ids: Günlükte bulunduğu doğrulanan olay kimlikleri.
+        grilling_event_ids: Doğrulanmış olaylardan grilling cevabı olanların kimlikleri.
 
     Returns:
         Gözlem işlemleri uygulanmış bağımsız model kopyası.
@@ -363,7 +382,7 @@ def apply_profile_update(model: LearnerModel, update: ProfileUpdate, known_event
     observation_ids = {observation.id for observation in model.observations}
     for operation in (*update.add, *update.update, *update.retire):
         _require_evidence(operation.evidence)
-        unknown = set(operation.evidence) - known_event_ids
+        unknown = {event_id for event_id in operation.evidence if event_id not in known_event_ids}
         if unknown:
             raise ValueError(f"Bilinmeyen kanıt olayları: {sorted(unknown)}")
     for operation in (*update.update, *update.retire):
@@ -373,17 +392,33 @@ def apply_profile_update(model: LearnerModel, update: ProfileUpdate, known_event
     # Emekliye ayrılanlar dahil tüm eski gözlemleri kopyada tut.
     updated = model.model_copy(deep=True)
     observations = {observation.id: observation for observation in updated.observations}
+    protected_ids = {
+        item.id for item in updated.observations if item.status == "retired" or item.kind == "background"
+    }
     for item in update.add:
+        confidence = item.confidence
+        if item.kind == "background":
+            if not item.text.startswith("Beyan: ") or any(
+                event_id not in grilling_event_ids for event_id in item.evidence
+            ):
+                logger.warning("Grilling kaynağı veya beyan öneki geçersiz olan beyan eklenmedi.")
+                continue
+            if confidence > 0.5:
+                logger.warning("Grilling beyanının güveni 0.5 ile sınırlandı.")
+                confidence = 0.5
         observation_id = uuid4().hex[:8]
         while observation_id in observation_ids:
             observation_id = uuid4().hex[:8]
         observation_ids.add(observation_id)
         evidence = sorted(set(item.evidence))
         updated.observations.append(Observation(
-            id=observation_id, kind=item.kind, text=item.text, confidence=item.confidence,
+            id=observation_id, kind=item.kind, text=item.text, confidence=confidence,
             evidence=evidence, status="active", first_seen=evidence[-1], last_seen=evidence[-1],
         ))
     for change in update.update:
+        if change.id in protected_ids:
+            logger.warning("Emekli gözlem veya mevcut beyan için güncelleme atlandı.")
+            continue
         observation = observations[change.id]
         if change.text is not None:
             observation.text = change.text
@@ -391,6 +426,9 @@ def apply_profile_update(model: LearnerModel, update: ProfileUpdate, known_event
             observation.confidence = change.confidence
         _merge_evidence(observation, change.evidence)
     for retirement in update.retire:
+        if retirement.id in protected_ids:
+            logger.warning("Emekli gözlem veya mevcut beyan için emekliye ayırma atlandı.")
+            continue
         observation = observations[retirement.id]
         observation.status = "retired"
         _merge_evidence(observation, retirement.evidence)
@@ -494,10 +532,11 @@ def _apply_learner_events(model: LearnerModel, events: list[dict], *, visitor: b
         _merge_evidence(observation, [event_id])
 
 
-def _known_evidence(conn: Connection, learner_id: int, update: ProfileUpdate, watermark: int) -> set[int]:
+def _known_evidence(conn: Connection, learner_id: int, update: ProfileUpdate, watermark: int) -> dict[int, str]:
     """Yalnız yansıtıcının atıf yaptığı ve işlenmiş olan olayları doğrular.
 
     Eski olayların tamamını okumadan kanıtların günlükte bulunmasını sağlar.
+    Olay türü, beyanın grilling cevabına dayandığını yükü açmadan doğrular.
 
     Args:
         conn: Açık PostgreSQL bağlantısı.
@@ -506,7 +545,7 @@ def _known_evidence(conn: Connection, learner_id: int, update: ProfileUpdate, wa
         watermark: Bu yenilemede işlenen en büyük olay kimliği.
 
     Returns:
-        Atıf yapılan, günlükte var olan ve watermark'ı aşmayan kimlikler.
+        Atıf yapılan ve watermark'ı aşmayan günlük kimliklerinin olay türleri.
     """
     # Henüz işlenmemiş veya geçersiz kimlikler doğrulanmış kümeye giremez.
     cited = sorted({
@@ -514,13 +553,113 @@ def _known_evidence(conn: Connection, learner_id: int, update: ProfileUpdate, wa
         for event_id in operation.evidence if 0 < event_id <= watermark
     })
     if not cited:
-        return set()
+        return {}
     with conn.cursor(row_factory=dict_row) as cursor:
         rows = cursor.execute(
-            "SELECT id FROM learning_events WHERE learner_id = %s AND id = ANY(%s)",
+            "SELECT id, kind FROM learning_events WHERE learner_id = %s AND id = ANY(%s)",
             (learner_id, cited),
         ).fetchall()
-    return {row["id"] for row in rows}
+    return {row["id"]: row["kind"] for row in rows}
+
+
+def _refresh_computed(conn, store, learner_id, cipher) -> LearnerModel:
+    """Hakimiyeti ve öğrenci düzeltmelerini kısa bir Store yazısıyla günceller.
+
+    Args:
+        conn: Transaction dışında bulunan öğrenci bağlantısı.
+        store: Profilin LangGraph Store'u.
+        learner_id: Yenilenecek öğrencinin kimliği.
+        cipher: Ziyaretçi verisini açan şifreleyici.
+
+    Returns:
+        Commit edilmiş olaylardan hesaplanan güncel model.
+
+    Raises:
+        LookupError: Öğrenci silindiyse.
+        ValueError: Şifreleme veya öğrenci içeriği geçersizse.
+    """
+    with conn.transaction():
+        # Store yazılarını ve silmeyle yarışı yalnız hesaplama süresince sırala.
+        conn.execute("SELECT pg_advisory_xact_lock(%s, %s)", (_LEARNER_REFRESH_LOCK, learner_id))
+        kind = get_learner_kind(conn, learner_id, key_share=True)
+        model = get_learner_model(conn, store, learner_id, cipher=cipher)
+        # İlk sorgudan sonra eklenen olaylar bir sonraki yenilemede işlenebilir.
+        latest = conn.execute(
+            "SELECT max(id) AS watermark FROM learning_events WHERE learner_id = %s", (learner_id,),
+        ).fetchone()
+        # Bağlantının satır fabrikası API ve testlerde farklı olabilir.
+        watermark = latest["watermark"] if isinstance(latest, dict) else latest[0]
+        if watermark is None or watermark <= model.last_event_id:
+            return model
+        while model.last_event_id < watermark:
+            events = events_since(conn, learner_id, model.last_event_id, cipher=cipher)
+            events = [event for event in events if event["id"] <= watermark]
+            if not events:
+                break
+            model = apply_mastery(model, events)
+            _apply_learner_events(model, events, visitor=kind == "visitor")
+            model.last_event_id = events[-1]["id"]
+        put_learner_model(conn, store, learner_id, model, cipher=cipher)
+        return model
+
+
+def _observation_text_key(text: str) -> str:
+    """Korunan gözlemlerle karşılaştırmak için harfleri ve boşlukları eşitler."""
+    # Unicode casefold büyük İ harfini i ve birleşen nokta olarak açar.
+    return " ".join(text.casefold().replace("i\u0307", "i").split())
+
+
+def _save_reflection(conn, store, learner_id, cipher, events, update) -> LearnerModel:
+    """Öneriyi güncel modele, öğrencinin arada yaptığı düzeltmeleri koruyarak işler.
+
+    Kilitli veya emekli gözlemin yeniden eklenmesini önlemek için kod yalnız
+    normalize edilmiş metin eşitliğini yakalar. Farklı sözcüklerle aynı anlamı
+    taşıyan önerileri ayıklamak yansıtıcıya verilen model talimatıdır.
+
+    Args:
+        conn: Öğrenciye ait açık bağlantı.
+        store: Modeli saklayan LangGraph Store.
+        learner_id: Öneri ve kanıtların ait olduğu öğrenci.
+        cipher: Ziyaretçi verisini açan şifreleyici.
+        events: Bu yansıtmanın geçtiği sıralı olay aralığı.
+        update: Ajan önerisi, iki şema denemesi tükendiyse veya yansıtılabilir olay yoksa None.
+
+    Returns:
+        Yansıtma konumu ilerletilmiş güncel model.
+
+    Raises:
+        LookupError: Öğrenci yansıtma sırasında silindiyse.
+    """
+    watermark = events[-1]["id"]
+    with conn.transaction():
+        # LLM sürerken yapılan düzeltmeler dahil son modeli yeniden oku.
+        conn.execute("SELECT pg_advisory_xact_lock(%s, %s)", (_LEARNER_REFRESH_LOCK, learner_id))
+        get_learner_kind(conn, learner_id, key_share=True)
+        model = get_learner_model(conn, store, learner_id, cipher=cipher)
+        if update is not None:
+            locked = {item.id for item in model.observations if item.locked_by_learner}
+            protected_texts = {
+                _observation_text_key(item.text) for item in model.observations
+                if item.locked_by_learner or item.status == "retired"
+            }
+            if any(item.id in locked for item in (*update.update, *update.retire)):
+                logger.warning("Öğrencinin kilitlediği gözlem için yansıtma işlemi atlandı.")
+            update = update.model_copy(update={
+                "add": [item for item in update.add if _observation_text_key(item.text) not in protected_texts],
+                "update": [item for item in update.update if item.id not in locked],
+                "retire": [item for item in update.retire if item.id not in locked],
+            })
+            known = _known_evidence(conn, learner_id, update, watermark)
+            try:
+                model = apply_profile_update(
+                    model, update, known,
+                    grilling_event_ids={event_id for event_id, kind in known.items() if kind == "grilling_answer"},
+                )
+            except ValueError:
+                logger.warning("%s–%s kimlik aralığındaki olaylarda yansıtma atlandı.", events[0]["id"], watermark)
+        model.last_reflected_event_id = watermark
+        put_learner_model(conn, store, learner_id, model, cipher=cipher)
+        return model
 
 
 def refresh_learner_model(
@@ -528,12 +667,12 @@ def refresh_learner_model(
     reflect: Callable[[LearnerModel, list[dict]], ProfileUpdate] | None = None,
     *, cipher: LearnerCipher | None = None,
 ) -> LearnerModel:
-    """Sıradaki olay grubunu işler ve tek bir öğrenci modeli yazısı yapar.
+    """Hesaplanan profili yeniler ve istenirse bağımsız olay konumundan yansıtır.
 
-    Transaction kilidi, iki yenilemenin aynı watermark'tan başlayıp
-    birbirinin sonucunu ezmesini önler. Yansıtma ve Store yazısı kilit
-    tutulurken yapılır. Yansıtma başarısız olsa da hesaplanan hakimiyet,
-    öğrenci düzeltmeleri ve yeni watermark kaydedilir.
+    Hakimiyet, LLM beklenirken de güncellenebilir. Ayrı bağlantı kilidi
+    yansıtıcıları sıraya alır. Yansıtma başarısız olsa da hakimiyet ve
+    arada kaydedilen öğrenci düzeltmeleri korunur. Sağlayıcı veya ağ
+    hatası çağırana iletilir ve aynı olay aralığı yeniden denenebilir.
 
     Args:
         conn: Açık transaction'ı olmayan PostgreSQL bağlantısı.
@@ -546,53 +685,44 @@ def refresh_learner_model(
         Store'a kaydedilen model veya yeni olay yoksa mevcut model.
 
     Raises:
-        ValueError: Açık transaction varsa, şifreleyici uygun değilse veya ziyaretçi içeriği geçersizse.
-        DecryptError: Ziyaretçinin olayları veya modeli açılamazsa.
+        ValueError: Açık transaction varsa, şifreleyici veya içerik geçersizse.
         LookupError: Öğrenci bulunamazsa.
     """
     if conn.info.transaction_status != TransactionStatus.IDLE:
         raise ValueError("Öğrenci modelini commit sonrasında, transaction dışındaki bir bağlantıyla yenileyin.")
+    if reflect is None:
+        return _refresh_computed(conn, store, learner_id, cipher)
+
+    # Bağlantı kilidi yalnız başka yansıtıcıları bekletir. LLM çağrısında transaction açık kalmaz.
     with conn.transaction():
-        # Store'u okumadan önce eşzamanlı yenilemeleri sıraya al.
-        conn.execute("SELECT pg_advisory_xact_lock(%s, %s)", (_LEARNER_REFRESH_LOCK, learner_id))
-        # Silme işlemi Store yazısı tamamlanana kadar bekler.
-        kind = get_learner_kind(conn, learner_id, key_share=True)
-        model = get_learner_model(conn, store, learner_id, cipher=cipher)
-        events = events_since(conn, learner_id, model.last_event_id, cipher=cipher)
+        conn.execute("SELECT pg_advisory_lock(%s, %s)", (_REFLECTION_LOCK, learner_id))
+    try:
+        model = _refresh_computed(conn, store, learner_id, cipher)
+        with conn.transaction():
+            # shortcut: Uzun birikimde en yeni 500 olay bilinir, daha eski olaylar için toplu yansıtma ekle.
+            events = events_since(
+                conn, learner_id, model.last_reflected_event_id, through_id=model.last_event_id, cipher=cipher,
+            )
         if not events:
             return model
-        watermark = events[-1]["id"]
 
-        # Yansıtıcı çalışmasa da kodla hesaplanan sonuçları ve düzeltmeleri işle.
-        updated = apply_mastery(model, events)
-        _apply_learner_events(updated, events, visitor=kind == "visitor")
         reflectable = [event for event in events if event["kind"] != "background_imported"]
-        if reflect is not None and reflectable:
+        update = None
+        if reflectable:
             try:
-                # shortcut: Yavaş LLM aynı öğrencinin yenileme ve silme işlemlerini bekletir, gerekirse F11 kilit süresini kısaltır.
-                update = reflect(updated.model_copy(deep=True), deepcopy(reflectable))
+                update = reflect(model.model_copy(deep=True), deepcopy(reflectable))
                 if not isinstance(update, ProfileUpdate):
                     raise TypeError("Yansıtıcı ProfileUpdate döndürmeli.")
-                locked = {observation.id for observation in updated.observations if observation.locked_by_learner}
-                for operation in (*update.update, *update.retire):
-                    if operation.id in locked:
-                        logger.warning("Öğrencinin kilitlediği gözlem için yansıtma işlemi atlandı.")
-                # shortcut: Yansıtıcı benzer bir gözlemi yeniden ekleyebilir, F11 prompt'u kilitli ve emekliye ayrılmış kayıtları gösterecek.
-                update = update.model_copy(update={
-                    "update": [change for change in update.update if change.id not in locked],
-                    "retire": [retirement for retirement in update.retire if retirement.id not in locked],
-                })
-                # Kanıt sorgusu hata verirse ana transaction ve yenileme kilidi korunsun.
-                with conn.transaction():
-                    known = _known_evidence(conn, learner_id, update, watermark)
-                updated = apply_profile_update(updated, update, known)
-            except Exception:
-                # shortcut: Bu olaylarda yansıtma atlanır, F11 gerekirse aynı kimlik aralığını yeniden yansıtabilir.
-                logger.warning("%s–%s kimlik aralığındaki olaylarda yansıtma atlandı.", events[0]["id"], watermark)
-
-        updated.last_event_id = watermark
-        put_learner_model(conn, store, learner_id, updated, cipher=cipher)
-        return updated
+            except ReflectionOutputError:
+                # shortcut: İki geçersiz şema çıktısından sonra aralık geçilir, gerekirse aralık bazlı yeniden oynatma ekle.
+                logger.warning("%s–%s kimlik aralığındaki olaylarda yansıtma atlandı.", events[0]["id"], events[-1]["id"])
+        return _save_reflection(conn, store, learner_id, cipher, events, update)
+    finally:
+        try:
+            with conn.transaction():
+                conn.execute("SELECT pg_advisory_unlock(%s, %s)", (_REFLECTION_LOCK, learner_id))
+        except Exception as error:
+            logger.warning("Yansıtma kilidi bırakılamadı (%s).", type(error).__name__)
 
 
 def strip_prompt_tags(text: str) -> str:

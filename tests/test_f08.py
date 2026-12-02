@@ -355,6 +355,7 @@ def test_design_api_background_approve_and_retry(monkeypatch, design_script, kin
     monkeypatch.setattr(courses.memory, "checkpointer_for", lambda *args: saver)
     monkeypatch.setattr(courses.memory, "get_store", lambda: None)
     monkeypatch.setattr(courses.memory, "get_learner_model", lambda *a, **kw: LearnerModel())
+    monkeypatch.setattr(courses.memory, "refresh_learner_model", lambda *a, **kw: None)
     monkeypatch.setattr(courses.repo, "get_course_grilling", get)
     monkeypatch.setattr(courses.repo, "restart_course_design", retry)
     monkeypatch.setattr(courses.repo, "save_curriculum", lambda *a, **kw: captured.append(a[-1].model_dump()))

@@ -164,13 +164,14 @@ def test_lesson_graph_retries_and_stops(monkeypatch):
     submissions = [m for m in result["messages"] if isinstance(m, ToolMessage) and m.name == "submit_lesson"]
     assert "3–4" in submissions[0].content
     assert submissions[1].content == "ok"
-    assert submissions[1].artifact == LessonContent.model_validate(valid)
+    assert submissions[1].artifact == tools.LessonSubmission(LessonContent.model_validate(valid), None)
 
 
 @pytest.fixture
 def runtime_db(monkeypatch):
     """Sıralı müfredatı ve dersin kalıcı durumunu ağ bağlantısı olmadan taklit eder."""
     from contextlib import nullcontext
+    from langgraph.store.memory import InMemoryStore
     from dokuders.api import lessons
 
     lesson = {
@@ -197,7 +198,7 @@ def runtime_db(monkeypatch):
         transitions.append("generating")
         return True
 
-    def save(conn, learner_id, lesson_id, content, *, cipher):
+    def save(conn, learner_id, lesson_id, content, *, adaptation_note, cipher):
         """Başarılı ajan çalışmasından doğrulanmış şemayı bekler."""
         assert lesson["status"] == "generating" and isinstance(content, LessonContent)
         lesson["status"] = "ready"
@@ -214,7 +215,7 @@ def runtime_db(monkeypatch):
     monkeypatch.setattr(lessons.repo, "claim_lesson_generation", claim)
     monkeypatch.setattr(lessons.repo, "save_lesson_content", save)
     monkeypatch.setattr(lessons.repo, "set_lesson_status", fail)
-    monkeypatch.setattr(lessons.memory, "get_store", lambda: None)
+    monkeypatch.setattr(lessons.memory, "get_store", InMemoryStore)
     monkeypatch.setattr(lessons.memory, "get_learner_model", lambda *a, **kw: lessons.memory.LearnerModel())
     monkeypatch.setattr(lessons, "lesson_progress", lessons.ProgressBoard())
     monkeypatch.setattr(lessons, "_design_workers", set())
@@ -315,7 +316,7 @@ def test_generation_fails_without_exposing_details(runtime_db, monkeypatch, capl
         return {"messages": [SimpleNamespace(content="ÖZEL_MODEL_METNİ")]}
 
     monkeypatch.setattr(lessons, "make_llm", lambda ctx: None)
-    monkeypatch.setattr(lessons, "build_lesson_agent", lambda model: SimpleNamespace(invoke=invoke))
+    monkeypatch.setattr(lessons, "build_lesson_agent", lambda model, notes=None: SimpleNamespace(invoke=invoke))
     ctx = LearnerContext(42, "owner", None, "model", "key")
     assert lessons.generate_lesson(ctx, 7, 18) == "failed"
     assert transitions == ["generating", "failed"]
@@ -350,7 +351,7 @@ def test_generation_background_guard_and_cap(runtime_db, monkeypatch):
 
 @pytest.mark.parametrize("ingested", [False, True])
 def test_first_lesson_runs_after_ingestion_in_same_worker(runtime_db, monkeypatch, ingested):
-    """Yükleme bitmeden derse geçmez ve kimlik sırası yerine müfredat sırasını izler."""
+    """Yansıtma, yükleme ve ilk ders aynı işte müfredat sırasını izler."""
     from contextlib import nullcontext
     from threading import current_thread
     from dokuders.api import courses, lessons
@@ -364,6 +365,9 @@ def test_first_lesson_runs_after_ingestion_in_same_worker(runtime_db, monkeypatc
     monkeypatch.setattr(courses, "course_lock", lambda *a: nullcontext())
     monkeypatch.setattr(courses.repo, "get_course_grilling", lambda *a, **kw: {"status": "active"})
     monkeypatch.setattr(courses, "design_progress", courses.ProgressBoard())
+    monkeypatch.setattr(courses.memory, "refresh_learner_model", lambda *a, **kw: calls.append(
+        ("reflect", current_thread()),
+    ))
 
     def ingest(context, course_id, progress):
         """Yükleme sonucunu bırakır ve çağrı sırasını kaydeder."""
@@ -373,7 +377,7 @@ def test_first_lesson_runs_after_ingestion_in_same_worker(runtime_db, monkeypatc
     monkeypatch.setattr(courses, "ingest_course_pages", ingest)
     monkeypatch.setattr(lessons, "generate_lesson", lambda *args: calls.append(("lesson", *args, current_thread())))
     courses.run_design(ctx, 7, None, ingest_only=True)
-    expected = [("ingest", ctx, 7, current_thread())]
+    expected = [("reflect", current_thread()), ("ingest", ctx, 7, current_thread())]
     if ingested:
         expected.append(("lesson", ctx, 7, 18, current_thread()))
     assert calls == expected
@@ -394,10 +398,11 @@ def test_first_lesson_failure_keeps_design_ready(runtime_db, monkeypatch, progre
     monkeypatch.setattr(courses, "course_lock", lambda *a: nullcontext())
     monkeypatch.setattr(courses.repo, "get_course_grilling", lambda *a, **kw: course)
     monkeypatch.setattr(courses, "design_progress", courses.ProgressBoard())
+    monkeypatch.setattr(courses.memory, "refresh_learner_model", lambda *a, **kw: None)
     monkeypatch.setattr(courses, "ingest_course_pages", lambda *a: True)
     monkeypatch.setattr(lessons, "make_llm", lambda ctx: None)
 
-    def unavailable(model):
+    def unavailable(model, notes=None):
         """Tasarım ilerlemesini ders yazılırken okur ve model kurulumunu keser."""
         progress.append(courses.design_status(None, ctx, 7, course)["progress"][-1]["text"])
         raise RuntimeError("Model başlatılamadı.")
@@ -540,16 +545,22 @@ def test_reflex_load_keeps_answers_out_of_state(monkeypatch):
         assert secret not in state_text
 
 
-@pytest.mark.parametrize("skill", ["anlatim", "quiz", "kod-blogu", "alistirma"])
+@pytest.mark.parametrize("skill", ["anlatim", "quiz", "kod-blogu", "alistirma", "uyarlama"])
 def test_lesson_skill_frontmatter(skill):
-    """Ders yazarının becerilerinin paket içindeki başlık ve gövdesini doğrular."""
+    """Ders yazarının her becerisi pakette bulunmalı ve başlığındaki ad klasörüyle eşleşmeli.
+
+    Eksik dosya atlanmaz, hata verir: ajan beceriyi klasör adıyla yükler, ad uyuşmazsa ya da
+    dosya yoksa ders yazarı o beceriyi sessizce kaybeder.
+    """
+    import yaml
     from dokuders.agents.course.design import load_skill_prompt
     from dokuders.agents.lesson.agent import LESSON_AGENT_DIR
 
     path = LESSON_AGENT_DIR / "skills" / skill / "SKILL.md"
-    if not path.exists():
-        pytest.skip(f"Diğer yazar {skill} becerisini henüz eklemedi.")
+    assert path.is_file(), f"{skill} becerisi eksik: {path}"
     assert load_skill_prompt(path)
+    metadata = yaml.safe_load(path.read_text(encoding="utf-8").split("---")[1])
+    assert metadata["name"] == skill
 
 
 def test_code_prediction_payload_is_sealed_at_insert(runtime_db, monkeypatch):
