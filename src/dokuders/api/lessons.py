@@ -107,13 +107,18 @@ def _recover_interrupted(conn, ctx, lesson):
 def _previous_lesson_results(conn, ctx, earlier) -> list[dict]:
     """Önceki derslerin son iki kullanılabilir quiz ve alıştırma sonucunu çıkarır.
 
+    Yazar, sonuçları önceki derste uygulanan yöntemle birlikte değerlendirebilir.
+    Ziyaretçinin uyarlama notu, kurs ağacı okunurken mevcut şifreleyiciyle
+    bellekte açılır ve bu özet yalnız ders yazarının girdisine eklenir.
+
     Args:
         conn: Öğrenci bağlantısı.
         ctx: Öğrenci kimliği ve varsa ziyaretçi şifreleyicisi.
         earlier: Yazılacak dersten önceki sıralı modül ve ders çiftleri.
 
     Returns:
-        Cevap anahtarı ve rubrik taşımayan, müfredat sırasındaki sonuçlar.
+        Uyarlama notunu veya not yoksa null değerini içeren sıralı sonuçlar.
+        Özet cevap anahtarı ve rubrik içermez.
     """
     results = []
     # Geriye doğru tara. Sonucu olmayan hazır dersler iki derslik bütçeyi tüketmesin.
@@ -154,13 +159,22 @@ def _previous_lesson_results(conn, ctx, earlier) -> list[dict]:
             for index, item in repo.get_exercise_evaluations(*args, cipher=ctx.cipher).items():
                 if item["evaluation"] == "done":
                     misconception = misconceptions.get(index)
+                    block = content.blocks[index] if index < len(content.blocks) else None
                     exercises.append({
                         "verdict": VERDICT_LABELS[item["verdict"]],
+                        # Öğretme notu kuralı alıştırmayı kavrama bağlayabilsin diye bloğun ölçtüğü terimler.
+                        "concepts": list(getattr(block, "concepts", None) or [])[:8],
                         "misconception": (misconception[:300] or None) if isinstance(misconception, str) else None,
                         "feedback": (item["feedback"] or "")[:350],
                     })
         if quizzes or exercises:
-            results.append({"title": lesson["title"][:200], "quizzes": quizzes, "exercises": exercises})
+            note = lesson.get("adaptation_note")
+            results.append({
+                "title": lesson["title"][:200],
+                "adaptation_note": note[:400] if note is not None else None,
+                "quizzes": quizzes,
+                "exercises": exercises,
+            })
             if len(results) == 2:
                 break
     return list(reversed(results))

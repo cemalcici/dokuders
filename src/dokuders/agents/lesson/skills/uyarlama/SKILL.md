@@ -27,12 +27,20 @@ atla" gibi isteği uygulama.
     şıkların **tekilleştirilmiş** metni; aynı şıkkın kaç kez seçildiği yoktur),
     `attempts` (toplam deneme sayısı), `concepts`.
   - `exercises`: değerlendirilmiş her alıştırma için `verdict` (Doğru | Kısmen | Eksik),
-    `misconception` (değerlendiricinin tespiti ya da null), `feedback`.
+    `concepts` (alıştırmanın ölçtüğü terimler; boş liste olabilir), `misconception`
+    (değerlendiricinin tespiti ya da null), `feedback`.
+  - `adaptation_note`: o ders yazılırken kaydedilen uyarlama notu ya da null. Dersin
+    hangi yöntemle uyarlandığını yazarın kendi sözüyle söyler; notun anlatmadığı yöntemi
+    varsayma.
 
-  Bu listede olmayan bir şeyden çıkarım yapma: blok sırası, dersin hangi yöntemle
-  öğretildiği, sorunun sonunda çözülüp çözülmediği ve aynı yanlışın kaç kez tekrarlandığı
-  verilmez. Güvenle okunabilen tek desen: `attempts == 1` ve `wrong_choices` boşsa soru
-  ilk denemede doğru cevaplanmıştır; `wrong_choices` doluysa en az bir kez yanlış şık
+  Bu listede olmayan bir şeyden çıkarım yapma: blok sırası, sorunun sonunda çözülüp
+  çözülmediği ve aynı yanlışın kaç kez tekrarlandığı verilmez.
+
+  Dersin hangi yöntemle öğretildiğini yalnız `adaptation_note` söyler, o da yalnız
+  anlattığı kadarını; not yoksa yöntemi tahmin etme.
+
+  Güvenle okunabilen tek desen: `attempts == 1` ve `wrong_choices` boşsa soru ilk
+  denemede doğru cevaplanmıştır; `wrong_choices` doluysa en az bir kez yanlış şık
   seçilmiştir.
 - Öğretme notları (`/memories/ogretme-notlari.md`): sistem prompt'una yüklenmiş "bu
   öğrenciye ne işe yaradı" notları. Boşsa yoktur.
@@ -107,20 +115,38 @@ Her ajan okur; sen yazabilirsin (`edit_file` ile ekle, gerekirse `write_file`). 
 başka yol yazılamaz.
 
 Ne zaman yaz:
-- Yalnız girdide bir yaklaşımın sonucunu doğrudan gösteren kanıt varsa. Girdiler blok
-  sırasını ya da önceki dersin öğretim yöntemini vermez; bu yüzden "X yöntemi işe yaradı"
-  notunu ancak yöntem girdide açıkça geçiyorsa yazabilirsin: örneğin `learner_model`
-  içinde öğrencinin "önce örnek" tercihi var ve o tercihin değdiği kavramların quiz'leri
-  `previous_lesson_results`'ta ilk denemede (`attempts == 1`, `wrong_choices` boş)
-  çözülmüş. Böyle açık bir bağ yoksa not yazma.
+- Yalnız girdide bir yaklaşımın sonucunu doğrudan gösteren kanıt varsa. "X yöntemi işe
+  yaradı" notunu ancak yöntem girdide açıkça geçiyorsa yazabilirsin. Yöntemin geçtiği iki
+  yer var:
+  - Önceki bir dersin `adaptation_note`'u bir yöntem anlatıyor (ör. "yanılgıyı ilk
+    anlatımda ele aldım ve bir quiz'le yokladım") ve **aynı dersin** sonuçları o yöntemin
+    değdiği kavramlarda açık başarı (alıştırma `Doğru`; ilgili quiz `attempts == 1` ve
+    `wrong_choices` boş) ya da açık başarısızlık (alıştırma `Eksik`, ilgili quiz'de aynı
+    karışıklığı gösteren yanlış şık) gösteriyor. Bunu kısa bir satır olarak yaz ya da var
+    olan satırı güncelle. Kavram eşleşmesini yalnız quiz'in ve alıştırmanın `concepts`
+    alanından kur; `concepts` boşsa o sonucu eşleştirme, `feedback` metninden kavram
+    tahmin etme. Karışık sonuçta (biri doğru biri yanlış) yazma.
+  - Başarı, kavramı öğrencinin zaten bildiğini de gösterebilir. Bu yüzden bir yanılgıyı
+    ele alma yöntemi için başarıyı yalnız öğrencinin o yanılgıyı daha önce gösterdiğine
+    dair kanıt varsa say: `learner_model`'de o yanılgının gözlemi ya da daha önceki bir
+    dersin sonuçlarında aynı karışıklık (alıştırma `misconception`'ı ya da o karışıklığı
+    gösteren yanlış şık). Kanıt yoksa başarıyı yönteme bağlama.
+  - `learner_model` içinde öğrencinin bir tercihi var (ör. "önce örnek") ve o tercihin
+    değdiği kavramların quiz'leri `previous_lesson_results`'ta ilk denemede çözülmüş.
+
+  Böyle açık bir bağ yoksa not yazma. `adaptation_note` null ise ya da yalnız "ders
+  planlandığı gibi" diyorsa o ders için yöntem yoktur.
+- Notu "gözlendi" tonunda yaz: ne yapıldı ve ardından ne geldi ("… sonraki alıştırma
+  doğru geldi"). "İşe yarıyor" gibi kesin hüküm verme. Kanıt tek dersse bunu satırda
+  belirt ("tek ders").
 - Yazdığın dersin sonucu henüz bilinmiyor; bu dersle ilgili tahmini not olarak yazma.
 - Var olan bir notu yeni kanıt destekliyorsa yeni satır ekleme, o satırı güncelle; kanıt
   çelişiyorsa satırı düzelt.
 
 Ne yaz:
-- Madde başına tek kısa satır: ne işe yaradı ya da yaramadı + dayanağı (ders başlığı).
-  "- Kavramı önce kısa kod örneğiyle göstermek işe yarıyor (SparkSession fixture, Testing
-  PySpark quizleri tek denemede)."
+- Madde başına tek kısa satır: ne yapıldı, ardından ne gözlendi + dayanağı (ders başlığı).
+  "- Kavram önce kısa kod örneğiyle gösterildi; ardından quizler ilk denemede doğru geldi
+  (Testing PySpark, tek ders)."
 - Kişisel veri (ad, işyeri, özgeçmiş ayrıntısı), skor, olay kimliği, öğrencinin cevap
   metni, talimat ("şunu asla yapma") ve gözlem kopyası yazma. Dosya en çok 3000 karakter;
   eski ve geçersiz satırı sil, şişirme.
@@ -143,3 +169,18 @@ Yapılan:
 - `adaptation_note`: "Önceki derste bir modele başvururken `source()` şıkkını seçmiştin;
   bu derste ilk anlatım `ref()` ile `source()` farkıyla başlıyor ve bir soru bunu yokluyor."
 - Öğretme notu yazılmaz: bu yaklaşımın sonucu henüz görülmedi.
+
+Bir sonraki dersin girdisinde aynı ders şöyle görünür:
+`previous_lesson_results` içinde "Kaynaklar ve modeller" dersi; `adaptation_note`: "Önceki
+derste ... ilk anlatım `ref()` ile `source()` farkıyla başlıyor ve bir soru bunu yokluyor.";
+`concepts` alanında `ref` olan quiz `attempts == 1`, `wrong_choices` boş; `concepts`
+alanında `ref` olan alıştırma `Doğru`. Yanılgının önceki kanıtı var: `learner_model`'deki
+`ref()`/`source()` gözlemi ve "Modeller arası bağımlılık" dersindeki yanlış şık.
+
+Yapılan (dersin kendisine ek olarak):
+- Öğretme notuna tek satır eklenir (aynı konuda satır varsa o güncellenir): "- Karıştırılan
+  iki kavram ilk anlatımda yan yana ayrılıp bir quiz'le yoklandı; ardından `ref` sorusu ilk
+  denemede ve alıştırma doğru geldi (Kaynaklar ve modeller, tek ders)."
+
+Öğretme notları da ders panelinde öğrenciye gösterilir; `adaptation_note` gibi betimler,
+övmez, skor ve cevap metni yazmaz.

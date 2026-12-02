@@ -1524,7 +1524,11 @@ def test_f11_waits_for_evaluation_then_advances_only_owner(
 def test_f11_adaptation_reads_visitor_results_and_keeps_note_out_of_showcase(
     conn, learner_id, course_id, lesson_id, curriculum, cipher, monkeypatch,
 ):
-    """Yanlış şık ve yanılgıyı yalnız yazar girdisinde, uyarlama notunu özel derste doğrular."""
+    """Yazarın önceki yöntemi ve sonucu okuyabildiğini, notun vitrinden saklandığını doğrular.
+
+    Ziyaretçinin notu ham ders satırında şifreli kalır. Öğrencinin özel ders
+    ekranı notu ayrı bir alanda görür, dersin açık içerik görünümü ise dışarıda tutar.
+    """
     from dokuders.api import lessons
     from dokuders.api.learner import LearnerContext
 
@@ -1539,20 +1543,27 @@ def test_f11_adaptation_reads_visitor_results_and_keeps_note_out_of_showcase(
     tree = repo.get_course_tree(conn, learner_id, course_id, cipher=cipher)
     module = tree["modules"][0]
     previous = lessons._previous_lesson_results(conn, visitor, [(module, module["lessons"][0])])
+    note = "Önceki denemede girdi karıştırıldı."
     assert previous == [{
         "title": "Z dersi",
+        "adaptation_note": note,
         "quizzes": [{"question": "Girdi hangisi?", "wrong_choices": ["Çıktı"], "attempts": 2, "concepts": ["Fixture"]}],
-        "exercises": [{"verdict": "Kısmen", "misconception": "Girdi ile çıktı karıştı.", "feedback": "Girdiyi yeniden incele."}],
+        "exercises": [{"verdict": "Kısmen", "concepts": ["Fixture"], "misconception": "Girdi ile çıktı karıştı.", "feedback": "Girdiyi yeniden incele."}],
     }]
     view = lessons.get_lesson(course_id, lesson_id, visitor)
-    assert view["adaptation_note"] == "Önceki denemede girdi karıştırıldı."
+    assert view["adaptation_note"] == note
     assert "adaptation_note" not in view["content"]
-    assert is_sealed(conn.execute("SELECT adaptation_note FROM lessons WHERE id = %s", (lesson_id,)).fetchone()["adaptation_note"])
+    stored_note = conn.execute("SELECT adaptation_note FROM lessons WHERE id = %s", (lesson_id,)).fetchone()["adaptation_note"]
+    assert is_sealed(stored_note) and note not in stored_note
     owner = repo.get_owner_id(conn)
     owner_course = make_course(conn, owner, curriculum)
     owner_lesson = make_lesson(conn, owner, owner_course)
+    # Vitrin kontrolü boş geçmesin: sahibin kendi dersinde de bir uyarlama notu olsun.
+    owner_note = "SAHIP-UYARLAMA-NOTU"
+    conn.execute("UPDATE lessons SET adaptation_note = %s WHERE id = %s", (owner_note, owner_lesson))
     repo.set_showcase(conn, owner, owner_course, True)
-    assert "adaptation_note" not in repo.get_showcase_lesson(conn, owner_lesson)
+    showcase = repo.get_showcase_lesson(conn, owner_lesson)
+    assert "adaptation_note" not in showcase and owner_note not in repr(showcase) and note not in repr(showcase)
 
 
 def test_f11_postgres_store_teaching_notes_are_sealed(committed_learner_events, monkeypatch):

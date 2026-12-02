@@ -129,6 +129,41 @@ def test_lesson_writer_has_scoped_note_tools_and_requires_adaptation(monkeypatch
     assert outputs[-1].artifact.adaptation_note == "Önce bir karşı örnek ekledim."
 
 
+@pytest.mark.parametrize(("note", "expected"), [
+    ("Önce bir karşı örnek ekledim.", "Önce bir karşı örnek ekledim."),
+    (None, None),
+    ("a" * 401, "a" * 400),
+], ids=["kayitli-not", "not-yok", "uzun-not"])
+def test_lesson_writer_reads_previous_adaptation_note(runtime_db, monkeypatch, note, expected):
+    """Önceki quiz sonucuna kayıtlı yöntemi, not yoksa null değerini ekler.
+
+    Eski bir kayıt 400 karakteri aşarsa yalnız yazara verilen metin kısalır.
+    """
+    from types import SimpleNamespace
+
+    from test_f09 import lesson_data
+
+    from dokuders.agents.lesson.tools import get_lesson_inputs
+    from dokuders.api import lessons
+    from dokuders.api.learner import LearnerContext
+    from dokuders.lessons.schemas import LessonContent
+
+    first, tree, _ = runtime_db
+    first.update(status="ready", adaptation_note=note)
+    content = LessonContent.model_validate(lesson_data())
+    monkeypatch.setattr(lessons.repo, "get_lesson_content", lambda *a, **kw: content)
+    monkeypatch.setattr(lessons.repo, "get_lesson_activity", lambda *a, **kw: (
+        {1: [{"chosen_option": 1, "is_correct": False}]}, set(), "completed",
+    ))
+    module = tree["modules"][0]
+    second = module["lessons"][1]
+    ctx = LearnerContext(42, "owner", None, "model", "test-key")
+    _, _, index, ordered = lessons._locate(tree, second["id"])
+    run = lessons._lesson_run(None, ctx, tree, module, second, index, ordered)
+    (previous,) = get_lesson_inputs.func(SimpleNamespace(context=run))["previous_lesson_results"]
+    assert previous["adaptation_note"] == expected
+
+
 def test_notes_store_only_seals_visitor_and_fails_closed(monkeypatch):
     """Notun Store limiti, gizliliği ve silme yolu sağlayıcı olmadan birlikte sınanır."""
     from contextlib import nullcontext

@@ -23,6 +23,18 @@ description: Dokümandaki bir kod parçasını neredeyse aynen alıp "çalışt�
   ve yeni satır bu sınırı tüketir; kendi import'unu, verini, fonksiyonunu yazma.
 - Dokümanın çıktıyı gösteren satırlarını (sonuç yorumu, print çıktısı, tablo) bütünüyle sil;
   kısaltma ya da düzeltme. Düzenlenmiş satır artık eşleşmez.
+- Parça birden fazla dosyanın içeriğini gösteriyorsa (ör. `models/model_a.sql` ve
+  `models/model_b.sql`) dosya sınırı görünür kalsın; arka arkaya tek blokta verilen iki dosya
+  tek bir kod gibi okunur. İki yol var:
+  - Her dosyaya ayrı bir code bloğu: ancak dersin toplam 0-2 code bloğu sınırı aşılmıyorsa ve
+    her blok kendi başına en az 2 anlamlı satır taşıyorsa.
+  - Tek blokta, her dosyanın ilk satırından önce dosya adını dilin yorum biçimiyle yaz
+    (`-- models/model_a.sql`, `# tests/test_x.py`). Dosya adını parçadaki başlık ya da
+    metinden al, uydurma. Parçada geçmeyen yorum satırı da anlamlı satır sayılır ve
+    eşleşmez: N doküman satırı için en çok N/4 yorum satırı ekleyebilirsin (ör. 8 satıra
+    2 yorum). Dosya başına yalnız 2-3 satır varsa ya da dilin yorum sözdizimi yoksa (JSON)
+    bu yol sınırı aşar; ayrı code bloğu yolunu seç ya da konu dışı dosyayı bütünüyle çıkar.
+  Her iki yolda da dokümandaki kod satırlarını değiştirme; yalnız dosya sınırını görünür kıl.
 - `language`: kodun dili, ör. `"python"`.
 
 ## Tahmin ve açıklama

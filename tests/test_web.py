@@ -410,3 +410,14 @@ def test_profile_stale_read_cannot_restore_cleared_notes(courses, monkeypatch):
             assert state.teaching_notes == "" and state.profile_status == "empty" and not state.saving
 
     asyncio.run(scenario())
+
+
+def test_document_url_shows_dbt_html_page():
+    """dbt'nin ham Markdown adresi öğrenciye HTML sayfası olarak açılır, diğerleri değişmez."""
+    from dokuders.web.curriculum import document_url
+
+    assert document_url("https://docs.getdbt.com/reference/dbt-jinja-functions/ref.md") == (
+        "https://docs.getdbt.com/reference/dbt-jinja-functions/ref"
+    )
+    assert document_url("https://spark.apache.org/docs/latest/api.md") == "https://spark.apache.org/docs/latest/api.md"
+    assert document_url("javascript:alert(1)") == "" and document_url(None) == ""
