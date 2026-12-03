@@ -2,7 +2,7 @@
 
 🇬🇧 [English](../../../usage/showcase/)
 
-Vitrin (**Örnek kurslar**, `/vitrin`) bir kurulumun herkese açık tek parçasıdır. Sahibin yayımladığı kursları listeler. Herkes giriş yapmadan açabilir.
+Vitrin (**Örnek kurslar**, `/vitrin`) bir kurulumun herkese açık tek parçasıdır. Kurulumda yayımlanan kursları listeler. Herkes giriş yapmadan açabilir.
 
 ## Kurs yayımlama
 

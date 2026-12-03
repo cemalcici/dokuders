@@ -310,7 +310,7 @@ def own_course_card() -> rx.Component:
         rx.flex(
             rx.flex(
                 rx.heading("Kendi kursunu oluşturmak için kendi kurulumunu yap", as_="h2", size="4"),
-                rx.text("dokuders'i Docker ile kendi bilgisayarına ya da sunucuna kurarsın, kendi sahip şifrenle "
+                rx.text("dokuders'i Docker ile kendi bilgisayarına ya da sunucuna kurarsın, kendi kurulum şifrenle "
                         "girersin. Kurslar, cevaplar ve alıştırmalar orada senindir. ", INSTALL_NOTE,
                         size="2", color_scheme="gray"),
                 direction="column", spacing="1", flex="1", min_width="16rem",
@@ -370,7 +370,7 @@ def list_page() -> rx.Component:
             rx.cond(
                 state.courses.length() > 0,
                 rx.flex(rx.foreach(state.courses, course_card), direction="column", spacing="4"),
-                empty_state("library", "Vitrin şimdilik boş", "Sahip henüz bir kursu vitrine eklemedi."),
+                empty_state("library", "Vitrin şimdilik boş", "Henüz vitrine eklenmiş kurs yok."),
             ),
         ),
         own_course_card(),
@@ -443,8 +443,8 @@ def course_page() -> rx.Component:
                             rx.text(state.goal, size="3", color_scheme="gray"),
                             spacing="2",
                         ),
-                        rx.text("Sahibin kendisi için hazırladığı kurs. Dersleri ve çözümlü quiz örneklerini okuyabilirsin; "
-                                "hiçbir şey kaydedilmez, sahibin cevapları ve ilerlemesi gösterilmez.",
+                        rx.text("Bu kurulumda hazırlanmış kurs. Dersleri ve çözümlü quiz örneklerini okuyabilirsin; "
+                                "hiçbir şey kaydedilmez, kursu hazırlayanın cevapları ve ilerlemesi gösterilmez.",
                                 size="2", color_scheme="gray"),
                         rx.cond(state.first_href != "", link_button(
                             "İlk dersi oku", state.first_href, trailing="arrow-right", size="3", width="fit-content",

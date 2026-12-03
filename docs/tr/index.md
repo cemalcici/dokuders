@@ -4,7 +4,7 @@
 
 dokuders resmi teknik dokümantasyonu kişiye özel bir kursa dönüştürür. dbt, Apache Spark, PySpark ve Apache Airflow dokümanlarını okur, dokümanda neyin olup neyin olmadığını gösterir, onayına bir müfredat sunar ve kaynağa bağlı dersler yazar. Nasıl öğrendiğini öğrenir ve sonraki dersi buna göre uyarlar.
 
-**Kendi sunucunda çalıştırdığın (self-hosted), tek kullanıcılı** bir uygulamadır: kendi bilgisayarına ya da sunucuna kurarsın, bir sahip şifresiyle (`OWNER_KEY`) korursun ve model çağrılarını kendi OpenRouter anahtarınla (`OPENROUTER_API_KEY`) ödersin. Yayımladığın kursları herkes salt okunur vitrinde okuyabilir.
+**Kendi sunucunda çalıştırdığın (self-hosted), tek kullanıcılı** bir uygulamadır: kendi bilgisayarına ya da sunucuna kurarsın, bir kurulum şifresiyle (`OWNER_KEY`) korursun ve model çağrılarını kendi OpenRouter anahtarınla (`OPENROUTER_API_KEY`) ödersin. Yayımladığın kursları herkes salt okunur vitrinde okuyabilir.
 
 > **Not**
 >

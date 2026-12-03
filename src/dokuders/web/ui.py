@@ -11,6 +11,8 @@ STATUS_PATH = "/durum"
 PROFILE_PATH = "/profil"
 SHOWCASE_PATH = "/vitrin"
 OWNER_PATH = "/sahip"
+# Ana sayfadaki "Kendi kurulumunu yap" bölümünün çapası; üst çubuktaki "Nasıl kurulur" buraya gider.
+INSTALL_ID = "kurulum"
 HEADER_HEIGHT = "3.75rem"
 
 # Radix tema değişkenleriyle çalışır; açık ve koyu modda aynı kurallar geçerlidir.
@@ -74,20 +76,24 @@ a.dd-chip:hover { background: var(--accent-a3); color: var(--accent-11); border-
 """
 
 
-def nav_link(label: str, href: str, icon: str) -> rx.Component:
-    """Dar ekranda yalnız simgesi görünen, erişilebilir adı korunan gezinme bağlantısı."""
-    return rx.link(
-        rx.flex(
-            rx.icon(icon, size=16, aria_hidden="true"),
-            rx.text(label, as_="span", display=rx.breakpoints(initial="none", sm="inline")),
-            spacing="2", align="center",
-        ),
-        href=href, aria_label=label, class_name="dd-nav-link", size="2", weight="medium",
+def nav_link(label: str, href, icon: str, native: bool = False) -> rx.Component:
+    """Dar ekranda yalnız simgesi görünen, erişilebilir adı korunan gezinme bağlantısı.
+
+    `native` düz `<a>` üretir; başka sayfadaki çapaya giderken tarayıcı kendi kaydırmasını yapar.
+    """
+    content = rx.flex(
+        rx.icon(icon, size=16, aria_hidden="true"),
+        rx.text(label, as_="span", display=rx.breakpoints(initial="none", sm="inline")),
+        spacing="2", align="center",
     )
+    if native:
+        return rx.el.a(content, href=href, aria_label=label, class_name="dd-nav-link",
+                       font_size="var(--font-size-2)", font_weight="500")
+    return rx.link(content, href=href, aria_label=label, class_name="dd-nav-link", size="2", weight="medium")
 
 
-def brand() -> rx.Component:
-    """Marka işaretini ve adını ana sayfaya bağlar."""
+def brand(href=HOME_PATH) -> rx.Component:
+    """Marka işaretini ve adını verilen adrese bağlar."""
     return rx.link(
         rx.flex(
             rx.center(rx.icon("book-open-check", size=18, aria_hidden="true"),
@@ -97,23 +103,45 @@ def brand() -> rx.Component:
                     display=rx.breakpoints(initial="none", sm="inline")),
             spacing="2", align="center",
         ),
-        href=HOME_PATH, aria_label="dokuders ana sayfa", underline="none",
+        href=href, aria_label="dokuders ana sayfa", underline="none",
     )
 
 
+def _short(label: str) -> rx.Component:
+    """Düğme etiketini dar ekranda gizler; simge ve erişilebilir ad kalır."""
+    return rx.text(label, as_="span", display=rx.breakpoints(initial="none", sm="inline"))
+
+
 def header() -> rx.Component:
-    """Sabit üst çubuk: marka, gezinme ve renk modu düğmesi."""
+    """Sabit üst çubuk: marka, giriş durumuna göre gezinme ve renk modu düğmesi.
+
+    Erişim etiketi henüz denetlenmemişken ("") hiçbir bağlantı kümesi çizilmez; böylece
+    sayfa açılırken yanlış menü bir an bile görünmez.
+    """
+    # courses bu modülü içe aktarır; döngüyü önlemek için içeride içe aktarılır.
+    from dokuders.web.courses import CourseState
+
+    visitor = rx.flex(
+        nav_link("Örnek kurslar", SHOWCASE_PATH, "library"),
+        nav_link("Nasıl kurulur", f"{HOME_PATH}#{INSTALL_ID}", "server", native=True),
+        link_button(_short("Giriş"), OWNER_PATH, icon="log-in", size="2", variant="soft", aria_label="Giriş"),
+        spacing="1", align="center",
+    )
+    owner = rx.flex(
+        nav_link("Kurslarım", COURSES_PATH, "book-open"),
+        nav_link("Rotalarım", PATHS_PATH, "route"),
+        nav_link("Seni tanıyorum", PROFILE_PATH, "user-round"),
+        nav_link("Örnek kurslar", SHOWCASE_PATH, "library"),
+        link_button(_short("Yeni kurs"), NEW_COURSE_PATH, icon="plus", size="2", aria_label="Yeni kurs"),
+        rx.button(rx.icon("log-out", size=14, aria_hidden="true"), _short("Çıkış"), size="2", variant="soft",
+                  color_scheme="gray", aria_label="Çıkış", on_click=CourseState.owner_logout),
+        spacing="1", align="center",
+    )
     return rx.box(
         rx.flex(
-            brand(),
+            brand(rx.cond(CourseState.access == "owner", COURSES_PATH, HOME_PATH)),
             rx.flex(
-                nav_link("Ana sayfa", HOME_PATH, "house"),
-                nav_link("Örnek kurs", SHOWCASE_PATH, "library"),
-                nav_link("Yeni kurs", NEW_COURSE_PATH, "circle-plus"),
-                nav_link("Kurslarım", COURSES_PATH, "book-open"),
-                nav_link("Rotalarım", PATHS_PATH, "route"),
-                nav_link("Seni tanıyorum", PROFILE_PATH, "user-round"),
-                nav_link("Durum", STATUS_PATH, "activity"),
+                rx.match(CourseState.access, ("none", visitor), ("owner", owner), rx.fragment()),
                 rx.color_mode.button(aria_label="Açık veya koyu temaya geç", size="2", variant="ghost"),
                 spacing="1", align="center",
             ),
@@ -126,21 +154,13 @@ def header() -> rx.Component:
 
 
 def footer() -> rx.Component:
-    """Sayfa altında kısa ürün notu; sahip girişliyse çıkış düğmesi, değilse giriş bağlantısı."""
-    # courses bu modülü içe aktarır; döngüyü önlemek için içeride içe aktarılır.
-    from dokuders.web.courses import CourseState
-
+    """Sayfa altında kısa ürün notu ve herkese açık servis durumu bağlantısı."""
     return rx.box(
         rx.flex(
             rx.text("dokuders · Resmî dokümandan kişisel kurs", size="1", color_scheme="gray"),
             rx.flex(
                 rx.text("İçerik Türkçe, teknik terimler İngilizce", size="1", color_scheme="gray"),
-                rx.cond(
-                    CourseState.access == "owner",
-                    rx.button("Çıkış", size="1", variant="ghost", color_scheme="gray",
-                              on_click=CourseState.owner_logout),
-                    rx.link("Giriş", href=OWNER_PATH, size="1", color_scheme="gray"),
-                ),
+                rx.link("Durum", href=STATUS_PATH, size="1", color_scheme="gray"),
                 spacing="4", align="center", wrap="wrap",
             ),
             justify="between", spacing="2", wrap="wrap", class_name="dd-wrap", padding_y="1.5rem",

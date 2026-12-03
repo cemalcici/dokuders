@@ -520,9 +520,10 @@ def test_owner_login_and_logout_states(courses, monkeypatch):
 
 
 def test_login_page_and_lock_card(courses):
-    """Giriş sayfası kurulumun sahip şifresini ister; kilit kartı giriş ve vitrine yönlendirir."""
+    """Giriş sayfası kurulum şifresini ister; kilit kartı giriş ve vitrine yönlendirir."""
     page = rendered(courses.owner_page())
-    assert "Giriş" in page and "Bu kurulumun sahip şifresi" in page and "Sahip şifresi" in page
+    assert "Giriş" in page and "Kurulum şifrenle gir" in page and "Kurulum şifresi" in page
+    assert "Sahip" not in page and "Sahip olarak girdin" not in rendered(courses.access_bar())
     gate = rendered(courses.access_gate())
     assert "Giriş yap" in gate and '"/sahip"' in gate and "Örnek kursları gez" in gate and '"/vitrin"' in gate
 
@@ -1154,23 +1155,34 @@ def test_course_list_page_and_nav(courses):
     from dokuders.web import ui
 
     page = rendered(courses.courses_page())
-    assert "Kurslarım" in page and "Henüz kursun yok" in page and "Bu sayfa kurulumun sahibine açık" in page
+    assert "Kurslarım" in page and "Henüz kursun yok" in page and "Bu sayfa kurulum şifresiyle açılır" in page
     assert "Vitrinde" in page and "Rotadan" in page and '"/yeni-kurs"' in page
     nav = rendered(ui.header())
     assert nav.index('"/kurslar"') < nav.index('"/rota"')
     assert '"/kurslar"' in rendered(courses.active_course())
 
 
-def test_home_and_footer_follow_owner_access(courses):
-    """Ana sayfa ve alt bilgi sahip ve ziyaretçi görünümünü erişim etiketine göre seçer."""
+def test_header_footer_and_home_follow_access(courses):
+    """Üst çubuk erişime göre ayrılır, bilinmiyorken menü çizmez; alt bilgi Durum'a bağlar; ana sayfa yönlendirir."""
     from dokuders.web import home, ui
 
-    page = rendered(home.page())
-    assert "Kendi kurulumunu yap" in page and "Giriş" in page
-    assert "Kurslarım" in page and "Rotalarım" in page and '"/kurslar"' in page
-    assert page.count('"owner"') >= 3
+    nav = rendered(ui.header())
+    visitor, owner, unknown = nav.index('stringify("none")'), nav.index('stringify("owner")'), nav.index("default")
+    for label in ("Örnek kurslar", "Nasıl kurulur", "/#kurulum", '"/sahip"'):
+        assert visitor < nav.index(label) < owner, label
+    for label in ("Kurslarım", "Rotalarım", "Seni tanıyorum", '"/yeni-kurs"', "owner_logout"):
+        assert owner < nav.index(label, owner) < unknown, label
+    assert "Durum" not in nav and '"/durum"' not in nav
     foot = rendered(ui.footer())
-    assert "Çıkış" in foot and "Giriş" in foot and "owner_logout" in foot and '"owner"' in foot
+    assert '"/durum"' in foot and "Giriş" not in foot and "owner_logout" not in foot
+
+    page = rendered(home.page())
+    # Ana sayfanın tek sahip dalı boş kutudur; tanıtım ziyaretçiye ve denetlenmemiş duruma gösterilir.
+    assert "Kendi kurulumunu yap" in page and "Giriş" in page and page.count('"owner"') == 1
+    state = courses.CourseState(_reflex_internal_init=True)
+    assert courses.CourseState.open_home.fn(state) is None and state.access == "none"
+    state._owner_key = "sahip"
+    assert "/kurslar" in str(courses.CourseState.open_home.fn(state)) and state.access == "owner"
 
 
 def test_logout_reload_targets(courses):

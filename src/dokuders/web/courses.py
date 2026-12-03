@@ -259,8 +259,15 @@ class CourseState(rx.State):
 
     @rx.event
     def check_access(self):
-        """Yalnız erişim etiketine ihtiyaç duyan sayfalar için açılışta etiketi tazeler."""
+        """Her sayfanın açılışında etiketi tazeler; üst çubuk "" iken hiçbir menü çizmez."""
         self._refresh_access()
+
+    @rx.event
+    def open_home(self):
+        """Ana sayfa açılışı: girişliyse Kurslarım'a yönlendirir, değilse ziyaretçi sayfası kalır."""
+        if self._refresh_access():
+            return rx.redirect(COURSES_PATH)
+        return None
 
     def _page_reload(self):
         """Kimlik değiştikten sonra bulunulan sayfanın verisini yeniden yükleyen olayı seçer.
@@ -843,7 +850,7 @@ def model_select(field_id: str = "model") -> rx.Component:
 def access_gate() -> rx.Component:
     """Girişsiz kişiye 401 yerine kilit kartı gösterir: giriş bağlantısı ve vitrin.
 
-    Kurulumun kişisel sayfaları yalnız sahibe açıktır. Ziyaretçi kurs oluşturamaz;
+    Kurulumun kişisel sayfaları yalnız kurulum şifresiyle açılır. Ziyaretçi kurs oluşturamaz;
     yayımlanan örnek kursları vitrinde salt okunur gezebilir.
     """
     return rx.card(
@@ -853,8 +860,8 @@ def access_gate() -> rx.Component:
                           border_radius="var(--radius-3)", background="var(--accent-a3)", color="var(--accent-11)",
                           flex_shrink="0"),
                 rx.flex(
-                    rx.heading("Bu sayfa kurulumun sahibine açık", as_="h2", size="5"),
-                    rx.text("Kurslar, rotalar ve profil bu kurulumun sahip şifresiyle korunur. Örnek kursları "
+                    rx.heading("Bu sayfa kurulum şifresiyle açılır", as_="h2", size="5"),
+                    rx.text("Kurslar, rotalar ve profil bu kurulumun şifresiyle korunur. Örnek kursları "
                             "giriş yapmadan gezebilirsin.", size="2", color_scheme="gray"),
                     direction="column", spacing="1",
                 ),
@@ -872,24 +879,9 @@ def access_gate() -> rx.Component:
 
 
 def access_bar() -> rx.Component:
-    """Sahip girişliyken durumu ve çıkış düğmesini, varsa erişim bildirimini gösterir."""
+    """Varsa erişim bildirimini (ör. "Çıkış yapıldı.") gösterir; giriş durumu üst çubukta durur."""
     state = CourseState
-    return rx.fragment(
-        rx.cond(state.access_notice, alert(state.access_notice, tone="green", icon="circle-check", role="status")),
-        rx.cond(state.access == "owner", rx.card(
-            rx.flex(
-                rx.flex(
-                    rx.icon("shield-check", size=16, color="var(--accent-11)", aria_hidden="true"),
-                    rx.text("Sahip olarak girdin", size="2", weight="medium"),
-                    spacing="2", align="center",
-                ),
-                rx.button(rx.icon("log-out", size=14), "Çıkış", size="1", variant="soft", color_scheme="gray",
-                          on_click=state.owner_logout),
-                justify="between", align="center", spacing="3", wrap="wrap",
-            ),
-            size="1",
-        )),
-    )
+    return rx.cond(state.access_notice, alert(state.access_notice, tone="green", icon="circle-check", role="status"))
 
 
 def start_view() -> rx.Component:
@@ -1213,7 +1205,7 @@ def owner_page() -> rx.Component:
     """
     state = CourseState
     return page_container(
-        page_header("Giriş", "Bu kurulumun sahip şifresi", "Giriş", "log-in"),
+        page_header("Giriş", "Kurulum şifrenle gir", "Giriş", "log-in"),
         access_bar(),
         rx.match(
             state.access,
@@ -1226,7 +1218,7 @@ def owner_page() -> rx.Component:
             rx.card(
                 rx.form(
                     rx.flex(
-                        field_label("Sahip şifresi", "owner_key"),
+                        field_label("Kurulum şifresi", "owner_key"),
                         rx.input(id="owner_key", name="owner_key", type="password", auto_complete="current-password",
                                  max_length=512, size="3", required=True),
                         rx.cond(state.access_error, alert(state.access_error)),

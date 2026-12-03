@@ -7,7 +7,7 @@
 
 dokuders resmi teknik dokümantasyonu kişiye özel bir kursa dönüştürür. Ne öğrenmek istediğini söylersin; dokümanı (dbt, Apache Spark, PySpark, Apache Airflow) okur, dokümanda neyin olup neyin olmadığını gösterir, onayına bir müfredat sunar ve kaynağa bağlı dersler yazar: quiz, "çıktıyı tahmin et" kod bloğu ve alıştırma. Nasıl öğrendiğini öğrenir ve sonraki dersi buna göre uyarlar.
 
-Kendi sunucunda çalıştırdığın (self-hosted), tek kullanıcılı bir uygulamadır: kendi bilgisayarına ya da sunucuna kurarsın, bir sahip şifresiyle korursun ve model çağrılarını kendi [OpenRouter](https://openrouter.ai) anahtarınla ödersin.
+Kendi sunucunda çalıştırdığın (self-hosted), tek kullanıcılı bir uygulamadır: kendi bilgisayarına ya da sunucuna kurarsın, bir kurulum şifresiyle korursun ve model çağrılarını kendi [OpenRouter](https://openrouter.ai) anahtarınla ödersin.
 
 > Arayüz ve üretilen kurslar şimdilik Türkçe. Kaynak dokümantasyon İngilizce kalır.
 
@@ -37,7 +37,7 @@ cd dokuders
 cp .env.example .env
 ```
 
-`openssl rand -hex 32` ile bir sahip şifresi üret ve `.env` dosyasında iki satırı doldur:
+`openssl rand -hex 32` ile bir kurulum şifresi üret ve `.env` dosyasında iki satırı doldur:
 
 ```sh
 OWNER_KEY=<openssl rand -hex 32 çıktısı>

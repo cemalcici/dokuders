@@ -94,7 +94,7 @@ def resolve_learner(*, supplied_owner_key: str | None, model: str | None = None)
     """
     try:
         if supplied_owner_key is None or not verify_owner_key(supplied_owner_key):
-            raise HTTPException(401, "Sahip anahtarı gerekli veya geçersiz.")
+            raise HTTPException(401, "Kurulum şifresi gerekli veya geçersiz.")
     except HTTPException:
         if supplied_owner_key is not None:
             sleep(0.5)

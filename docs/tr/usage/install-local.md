@@ -20,7 +20,7 @@ dokuders'i Docker Compose ile kendi bilgisayarında çalıştır.
     cp .env.example .env
     ```
 
-2. Bir sahip şifresi üret ve `.env` dosyasına `OWNER_KEY` olarak yaz:
+2. Bir kurulum şifresi üret ve `.env` dosyasına `OWNER_KEY` olarak yaz:
 
     ```sh
     openssl rand -hex 32

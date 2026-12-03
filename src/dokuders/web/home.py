@@ -1,32 +1,20 @@
 """Ana sayfada ürünün ne yaptığını, kurs adımlarını ve "kendi kurulumun" modelini anlatır.
 
 dokuders artık herkesin kendi bilgisayarına ya da sunucusuna Docker ile kurduğu bir
-uygulamadır. Her kurulum kendi sahip şifresiyle (`OWNER_KEY`) korunur; kurs oluşturmak
-için o kurulumun sahibi olarak giriş yapılır. Ziyaretçi kurs oluşturamaz, yalnız sahibin
-vitrine eklediği örnek kursları salt okunur gezer.
-
-Sahip girişliyken ana sayfa kurulum ve giriş çağrıları yerine sahibin eylemlerini gösterir.
-Sayfa yalnız `CourseState.access` etiketini okur; ziyaretçiye hiçbir kişisel veri gitmez.
+uygulamadır. Her kurulum kendi kurulum şifresiyle (`OWNER_KEY`) korunur; kurs oluşturmak
+için o şifreyle giriş yapılır. Ziyaretçi kurs oluşturamaz, yalnız vitrine eklenmiş örnek
+kursları salt okunur gezer. Girişliyken ana sayfa açılmaz; `CourseState.open_home` Kurslarım'a yönlendirir.
 """
 
 import reflex as rx
 
-from dokuders.web.courses import CourseState
-from dokuders.web.ui import (
-    COURSES_PATH,
-    NEW_COURSE_PATH,
-    OWNER_PATH,
-    PATHS_PATH,
-    SHOWCASE_PATH,
-    link_button,
-)
+from dokuders.web.ui import INSTALL_ID, OWNER_PATH, SHOWCASE_PATH, link_button
 
-INSTALL_ID = "kurulum"
 # F18'de bu metin doküman sitesindeki kurulum sayfasının bağlantısıyla değişecek.
 INSTALL_NOTE = "Kurulum: README"
 INSTALL_STEPS = [
     ("container", "Docker ile kur", "Depoyu kendi bilgisayarına ya da VDS'ine indir, Docker Compose ile ayağa kaldır."),
-    ("key-round", "Sahip şifreni belirle", "Kurulumun .env dosyasına kendi OWNER_KEY'ini yaz; kurulum bu şifreyle korunur."),
+    ("key-round", "Kurulum şifreni belirle", "Kurulumun .env dosyasına kendi OWNER_KEY'ini yaz; kurulum bu şifreyle korunur."),
     ("log-in", "Giriş yap", "Kendi kurulumunda şifrenle gir; kurslarını, rotalarını ve profilini yalnız sen görürsün."),
 ]
 
@@ -52,21 +40,6 @@ def install_button(size: str) -> rx.Component:
     """Aynı sayfadaki kurulum bölümüne kaydıran düğme; düz çapa tarayıcının kendi kaydırmasını kullanır."""
     return rx.button(rx.el.a(rx.icon("server", size=16, aria_hidden="true"), "Kendi kurulumunu yap",
                              href=f"#{INSTALL_ID}"), as_child=True, size=size)
-
-
-def is_owner() -> rx.Var[bool]:
-    """Sahip girişi doğrulanmış mı? Etiket denetlenmeden önce ziyaretçi görünümü çizilir."""
-    return CourseState.access == "owner"
-
-
-def owner_actions(size: str) -> rx.Component:
-    """Sahibin ana sayfadaki eylemleri: yeni kurs, kursları ve rotaları."""
-    return rx.flex(
-        link_button("Yeni kurs", NEW_COURSE_PATH, icon="circle-plus", size=size),
-        link_button("Kurslarım", COURSES_PATH, icon="book-open", size=size, variant="soft"),
-        link_button("Rotalarım", PATHS_PATH, icon="route", size=size, variant="soft"),
-        spacing="3", align="center", wrap="wrap",
-    )
 
 
 def preview_lesson(title: str, status: str, tone: str) -> rx.Component:
@@ -125,22 +98,14 @@ def hero() -> rx.Component:
                     "olmadığını raporlar, müfredatı onayına sunar ve dersleri quizlerle birlikte hazırlar.",
                     size=rx.breakpoints(initial="3", md="4"), color_scheme="gray", max_width="34rem",
                 ),
-                rx.cond(
-                    is_owner(),
-                    owner_actions("4"),
-                    rx.fragment(
-                        rx.flex(
-                            install_button("4"),
-                            link_button("Örnek kursları gez", SHOWCASE_PATH, icon="library", size="4",
-                                        variant="soft"),
-                            link_button("Giriş", OWNER_PATH, icon="log-in", size="4", variant="ghost"),
-                            spacing="4", align="center", wrap="wrap",
-                        ),
-                        rx.text("Örnek kurslar giriş istemez. Kendi kursların için dokuders'i kendin kurarsın; "
-                                "kurulum senin şifrenle korunur.", size="2", color_scheme="gray",
-                                margin_top="-0.75rem"),
-                    ),
+                rx.flex(
+                    install_button("4"),
+                    link_button("Örnek kursları gez", SHOWCASE_PATH, icon="library", size="4", variant="soft"),
+                    link_button("Giriş", OWNER_PATH, icon="log-in", size="4", variant="ghost"),
+                    spacing="4", align="center", wrap="wrap",
                 ),
+                rx.text("Örnek kurslar giriş istemez. Kendi kursların için dokuders'i kendin kurarsın; "
+                        "kurulum senin şifrenle korunur.", size="2", color_scheme="gray", margin_top="-0.75rem"),
                 direction="column", spacing="5", justify="center",
             ),
             rx.flex(preview_card(), justify=rx.breakpoints(initial="start", md="end")),
@@ -211,8 +176,8 @@ def install() -> rx.Component:
         rx.flex(
             rx.text("Kendi kurulumun", size="2", weight="medium", color="var(--accent-11)"),
             rx.heading("Kendi kurulumunu yap", as_="h2", size="7", letter_spacing="-0.02em"),
-            rx.text("Kurs oluşturmak için dokuders'i kendin kurarsın. Bu sitedeki kurslar kurulumun sahibine "
-                    "aittir; ziyaretçi burada kurs oluşturamaz.", size="3", color_scheme="gray", max_width="40rem"),
+            rx.text("Kurs oluşturmak için dokuders'i kendin kurarsın. Bu sitedeki kurslar kurulum şifresiyle "
+                    "korunur; ziyaretçi burada kurs oluşturamaz.", size="3", color_scheme="gray", max_width="40rem"),
             direction="column", spacing="2", margin_bottom="1.5rem",
         ),
         rx.grid(
@@ -230,20 +195,20 @@ def closing() -> rx.Component:
         rx.heading("Kendi kurulumunda öğrenmek istediğin şeyi yazarak başla.", as_="h2", size="6",
                    text_align="center"),
         rx.text("Kurs, sen onaylamadan derse dönüşmez.", size="3", color_scheme="gray", text_align="center"),
-        rx.cond(
-            is_owner(),
-            owner_actions("3"),
-            rx.flex(
-                install_button("3"),
-                link_button("Örnek kursları gez", SHOWCASE_PATH, icon="library", size="3", variant="soft"),
-                link_button("Giriş", OWNER_PATH, icon="log-in", size="3", variant="ghost"),
-                spacing="3", justify="center", wrap="wrap",
-            ),
+        rx.flex(
+            install_button("3"),
+            link_button("Örnek kursları gez", SHOWCASE_PATH, icon="library", size="3", variant="soft"),
+            link_button("Giriş", OWNER_PATH, icon="log-in", size="3", variant="ghost"),
+            spacing="3", justify="center", wrap="wrap",
         ),
         direction="column", align="center", spacing="3", class_name="dd-wrap", padding_y="4rem",
     )
 
 
 def page() -> rx.Component:
-    """Ana sayfanın bölümlerini sırayla dizer; sahip zaten kurulum yaptığı için kurulum bölümünü görmez."""
-    return rx.box(hero(), how_it_works(), rx.cond(is_owner(), rx.fragment(), install()), principles(), closing())
+    """Ziyaretçi ana sayfasının bölümlerini sırayla dizer."""
+    # Ziyaretçi ve henüz denetlenmemiş durum tanıtımı görür (önizleme ve arama motoru için); girişli kişi Kurslarım'a yönlenir.
+    from dokuders.web.courses import CourseState
+
+    return rx.cond(CourseState.access == "owner", rx.box(min_height="60vh"),
+                   rx.box(hero(), how_it_works(), install(), principles(), closing()))

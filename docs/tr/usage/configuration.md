@@ -10,7 +10,7 @@ dokuders ortam değişkenleriyle yapılandırılır. Docker Compose ile proje k�
 
 | Değişken | Açıklama |
 | --- | --- |
-| `OWNER_KEY` | Sahip şifresi. En az 32 karakter ve en az 12 farklı karakter; yoksa uygulama açılmaz. `openssl rand -hex 32` ile üret. |
+| `OWNER_KEY` | Kurulum şifresi. En az 32 karakter ve en az 12 farklı karakter; yoksa uygulama açılmaz. `openssl rand -hex 32` ile üret. |
 | `OPENROUTER_API_KEY` | Bütün sohbet ve embedding çağrılarında kullanılan OpenRouter anahtarın. Yoksa uygulama açılır ve vitrin çalışır, ama model işlemleri başarısız olur. |
 
 ### Veritabanı ve servisler
@@ -49,7 +49,7 @@ dokuders ortam değişkenleriyle yapılandırılır. Docker Compose ile proje k�
 
 Varsayılanlar ölçümlerden gelir; değiştirmeden önce [Değerlendirme](../development/evals.md) sayfasına bak.
 
-## Sahip şifresi
+## Kurulum şifresi
 
 `OWNER_KEY` kurulumunun tek kapısıdır. Vitrin dışındaki her sayfa ve uç onu ister.
 

@@ -1544,7 +1544,7 @@ def set_showcase(conn: Connection, learner_id: int, course_id: int, flag: bool) 
     with (conn.transaction() if conn.autocommit else nullcontext()):
         course = _owned_course(conn, learner_id, course_id, lock=True)
         if course["learner_kind"] != "owner":
-            raise ValueError("Vitrine yalnız sahip kursları eklenebilir.")
+            raise ValueError("Vitrine yalnız bu kurulumun kursları eklenebilir.")
         conn.execute("UPDATE courses SET is_showcase = %s WHERE id = %s", (flag, course_id))
 
 
