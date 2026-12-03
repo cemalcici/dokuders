@@ -197,12 +197,16 @@ def glossary_row(entry: rx.Var[GlossaryEntry]) -> rx.Component:
     )
 
 
-def glossary_table(entries: rx.Var[list[GlossaryEntry]]) -> rx.Component:
-    """Terim sözlüğünü kaynak sütunuyla birlikte gösterir."""
+def glossary_table(entries: rx.Var[list[GlossaryEntry]], collapsed: bool = False) -> rx.Component:
+    """Terim sözlüğünü kaynak sütunuyla birlikte gösterir; `collapsed` verilirse kapalı başlar."""
     return rx.cond(
         entries.length() > 0,
-        rx.flex(
-            section_title("Sözlük", "book-a", rx.badge(entries.length(), " terim", radius="full", color_scheme="gray")),
+        rx.el.details(
+            rx.el.summary(
+                rx.heading("Sözlük", as_="h2", size="5", display="inline"),
+                rx.badge(entries.length(), " terim", radius="full", color_scheme="gray", margin_left="0.6rem"),
+                class_name="dd-summary",
+            ),
             rx.box(
                 rx.table.root(
                     rx.table.header(rx.table.row(
@@ -213,9 +217,9 @@ def glossary_table(entries: rx.Var[list[GlossaryEntry]]) -> rx.Component:
                     rx.table.body(rx.foreach(entries, glossary_row)),
                     variant="surface", width="100%", size="2",
                 ),
-                overflow_x="auto",
+                overflow_x="auto", margin_top="0.75rem",
             ),
-            direction="column", spacing="3", width="100%",
+            open=not collapsed, width="100%",
         ),
     )
 

@@ -41,6 +41,7 @@ from dokuders.web.ui import (
     alert,
     busy_line,
     chip,
+    decision_bar,
     empty_state,
     link_button,
     page_container,
@@ -826,7 +827,7 @@ def course_form() -> rx.Component:
             mode_choice(),
             field_label("Ne öğrenmek istiyorsun?", "goal"),
             rx.text_area(
-                id="goal", name="goal", rows="4", max_length=2000, size="3",
+                id="goal", name="goal", rows="3", max_length=2000, size="3",
                 placeholder=rx.cond(
                     path_mode, "Örneğin, dbt'yi biliyorum; dbt'yi Spark üzerinde çalıştırmak istiyorum.",
                     "Örneğin, PySpark ile birim testi yazmayı öğrenmek istiyorum.",
@@ -911,13 +912,13 @@ def access_bar() -> rx.Component:
 
 
 def start_view() -> rx.Component:
-    """Kurs formundan önce model seçimini ve özgeçmiş ekleme seçeneğini gösterir."""
+    """Kurs formunu başta, isteğe bağlı model ve özgeçmiş ayarlarını altında gösterir."""
     return rx.card(
         rx.flex(
+            course_form(),
+            rx.separator(size="4"),
             model_select(),
             rx.box(background_form(), border="1px solid var(--gray-a5)", border_radius="var(--radius-3)"),
-            rx.separator(size="4"),
-            course_form(),
             direction="column", spacing="4",
         ),
         size="3", width="100%",
@@ -1079,20 +1080,9 @@ def question_card(view=None, answer=None, label: str = "Tanışma görüşmesi")
 
 
 def decision_panel() -> rx.Component:
-    """Onay ve değişiklik isteğini öne çıkan bir kartta toplar."""
-    return rx.card(
-        rx.flex(
-            rx.flex(
-                rx.heading("Bu müfredatla devam edelim mi?", as_="h2", size="5"),
-                rx.text("Onaydan sonra yalnız onaylanan modüllerin sayfaları yüklenir.", size="2",
-                        color_scheme="gray"),
-                direction="column", spacing="1",
-            ),
-            rx.button(
-                rx.icon("check", size=18), "Onayla", size="3", width="fit-content", disabled=CourseState.busy,
-                on_click=CourseState.decide(CourseState.course_id, CourseState.proposal_number, "approve", ""),
-            ),
-            rx.separator(size="4"),
+    """Değişiklik isteğini kartta, onayı ekranın altındaki sabit çubukta gösterir."""
+    return rx.fragment(
+        rx.card(
             rx.form(
                 rx.flex(
                     field_label("Neyin değişmesini istersin?", "feedback"),
@@ -1106,9 +1096,15 @@ def decision_panel() -> rx.Component:
                     CourseState.course_id, CourseState.proposal_number, "reject", form.to(dict[str, str])["feedback"],
                 ),
             ),
-            direction="column", spacing="4",
+            size="3",
         ),
-        size="3", border="2px solid var(--accent-a7)",
+        decision_bar(
+            "Bu müfredatla devam edelim mi?", "Onaydan sonra yalnız onaylanan modüllerin sayfaları yüklenir.",
+            rx.button(
+                rx.icon("check", size=18), "Onayla", size="3", flex_shrink="0", disabled=CourseState.busy,
+                on_click=CourseState.decide(CourseState.course_id, CourseState.proposal_number, "approve", ""),
+            ),
+        ),
     )
 
 
@@ -1126,7 +1122,7 @@ def proposal_view() -> rx.Component:
                       rx.badge(CourseState.modules.length(), " modül", radius="full", color_scheme="gray")),
         rx.foreach(CourseState.modules, module_card),
         deferred_section(CourseState.deferred),
-        glossary_table(CourseState.glossary),
+        glossary_table(CourseState.glossary, collapsed=True),
         decision_panel(),
         direction="column", spacing="5", width="100%",
     )

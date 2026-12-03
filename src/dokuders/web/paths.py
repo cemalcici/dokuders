@@ -33,6 +33,7 @@ from dokuders.web.ui import (
     alert,
     busy_line,
     chip,
+    decision_bar,
     empty_state,
     link_button,
     page_container,
@@ -536,19 +537,10 @@ def path_tracker() -> rx.Component:
 
 
 def decision_panel() -> rx.Component:
-    """Rota önerisi için onay ve değişiklik isteği kartı."""
+    """Rota önerisinin değişiklik isteğini kartta, onayını ekranın altındaki sabit çubukta gösterir."""
     state = PathState
-    return rx.card(
-        rx.flex(
-            rx.flex(
-                rx.heading("Bu rotayla devam edelim mi?", as_="h2", size="5"),
-                rx.text("Onaydan sonra her aşamayı sen başlatırsın; her aşama kendi kısa görüşmesiyle kurs olur.",
-                        size="2", color_scheme="gray"),
-                direction="column", spacing="1",
-            ),
-            rx.button(rx.icon("check", size=18), "Onayla", size="3", width="fit-content", disabled=state.path_busy,
-                      on_click=state.decide(state.proposal_no, "approve", "")),
-            rx.separator(size="4"),
+    return rx.fragment(
+        rx.card(
             rx.form(
                 rx.flex(
                     field_label("Neyin değişmesini istersin?", "path-feedback"),
@@ -560,9 +552,14 @@ def decision_panel() -> rx.Component:
                 key=state.proposal_no.to_string(),
                 on_submit=lambda form: state.decide(state.proposal_no, "reject", form.to(dict[str, str])["feedback"]),
             ),
-            direction="column", spacing="4",
+            size="3",
         ),
-        size="3", border="2px solid var(--accent-a7)",
+        decision_bar(
+            "Bu rotayla devam edelim mi?",
+            "Onaydan sonra her aşamayı sen başlatırsın; her aşama kendi kısa görüşmesiyle kurs olur.",
+            rx.button(rx.icon("check", size=18), "Onayla", size="3", flex_shrink="0", disabled=state.path_busy,
+                      on_click=state.decide(state.proposal_no, "approve", "")),
+        ),
     )
 
 

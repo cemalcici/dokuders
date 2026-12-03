@@ -20,7 +20,8 @@ HEADER_HEIGHT = "3.75rem"
 # Radix tema değişkenleriyle çalışır; açık ve koyu modda aynı kurallar geçerlidir.
 # Dockerfile assets/ kopyalamadığı için stil dosyası yerine <head> içine yazılır.
 GLOBAL_CSS = """
-html { scroll-behavior: smooth; }
+/* Alt boşluk, klavyeyle gelinen alanın sabit onay çubuğunun altında kalmasını önler. */
+html { scroll-behavior: smooth; scroll-padding-bottom: 7rem; }
 .dd-wrap { box-sizing: border-box; width: 100%; max-width: 72rem; margin-inline: auto;
   padding-inline: clamp(1rem, 4vw, 2rem); }
 body { -webkit-font-smoothing: antialiased; }
@@ -275,6 +276,22 @@ def alert(message, tone: str = "red", icon: str = "circle-alert", role: str = "a
         rx.callout.icon(rx.icon(icon, size=16)),
         rx.callout.text(message),
         color_scheme=tone, role=role, variant="surface",
+    )
+
+
+def decision_bar(title: str, text: str, button: rx.Component) -> rx.Component:
+    """Onay sorusunu ve düğmesini öneri boyunca ekranın altında tutar; uzun öneride kaydırmak gerekmez."""
+    return rx.flex(
+        rx.flex(
+            rx.heading(title, as_="h2", size="4"),
+            rx.text(text, size="2", color_scheme="gray", display=rx.breakpoints(initial="none", sm="block")),
+            direction="column", spacing="1", flex="1", min_width="10rem",
+        ),
+        button,
+        justify="between", align="center", spacing="4",
+        position="sticky", bottom="0.75rem", z_index="5", padding="0.75rem 1rem",
+        background="var(--color-panel-solid)", border="1px solid var(--accent-8)",
+        border_radius="var(--radius-4)", box_shadow="var(--shadow-3)",
     )
 
 
