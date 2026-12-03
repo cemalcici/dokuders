@@ -33,6 +33,7 @@ Veritabanı testleri geliştirme veritabanına hiç yazmaz:
 - Parçalama, MCP adapter'ları (`tests/fixtures/` kayıtlı `llms.txt`, `objects.inv` ve HTML örneklerini tutar), şemalar ve korumalar için birim testleri.
 - Gerçek PostgreSQL'e karşı repository ve API testleri.
 - `tests/test_docstrings.py`: `src/dokuders` ve `tests` altındaki her modül, sınıf ve fonksiyonda docstring olmalı.
+- `tests/security/`: açık listede olmayan her API rotası kurulum şifresi ister, açık rotalar dış servise istek göndermez ve yanıtlar güvenlik başlıklarını taşır.
 - Ajan testleri sahte modeller kullanır; hiçbir test OpenRouter'ı çağırmaz.
 
 ## Lint
@@ -49,7 +50,9 @@ GitHub Actions her pull request'te ve her push'ta `.github/workflows/ci.yml`'i �
 - `ruff` lint,
 - PostgreSQL (pgvector) servis konteyneri ve `TEST_PG_DSN` ile pytest,
 - docstring testi (pytest'in parçası),
-- Git geçmişinde gitleaks ile sır taraması.
+- Git geçmişinde gitleaks ile sır taraması,
+- kilitli Python bağımlılıklarında `pip-audit`,
+- imajda `trivy` taraması; düzeltmesi olan yüksek ve kritik bulgular çalışmayı başarısız yapar. Kabul edilen bulgular gerekçesiyle `.trivyignore.yaml` dosyasına yazılır.
 
 `main` korumalıdır: birleştirmek için yeşil bir CI çalışması gerekir. Dependabot bağımlılıklar için güncelleme pull request'leri açar; bunlar da aynı denetimlerden geçer.
 

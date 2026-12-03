@@ -28,6 +28,7 @@ It is **self-hosted and single-user**: you run it on your own computer or server
 
 - [Install locally](usage/install-local.md)
 - [Install on a server (VDS)](usage/install-vds.md)
+- [Secure installation](usage/secure-install.md)
 - [Configuration](usage/configuration.md)
 - [Create a course](usage/create-course.md)
 - [Documentation sources](usage/sources.md)

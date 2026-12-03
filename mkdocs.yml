@@ -47,6 +47,7 @@ nav:
       - index.md
       - usage/install-local.md
       - usage/install-vds.md
+      - usage/secure-install.md
       - usage/configuration.md
       - usage/create-course.md
       - usage/sources.md

@@ -28,6 +28,7 @@ dokuders resmi teknik dokümantasyonu kişiye özel bir kursa dönüştürür. d
 
 - [Yerel kurulum](usage/install-local.md)
 - [Sunucuya kurulum (VDS)](usage/install-vds.md)
+- [Güvenli kurulum](usage/secure-install.md)
 - [Yapılandırma](usage/configuration.md)
 - [Kurs oluşturma](usage/create-course.md)
 - [Doküman kaynakları](usage/sources.md)

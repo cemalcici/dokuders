@@ -46,14 +46,14 @@ def test_published_docs_source(docs_site, monkeypatch, locale, prefix, usage, de
         "source": source,
         "format": "llms_txt",
         "title": "dokuders",
-        "total_entries": 13,
-        "sections": [{"section": usage, "count": 7}, {"section": development, "count": 6}],
+        "total_entries": 14,
+        "sections": [{"section": usage, "count": 8}, {"section": development, "count": 6}],
     }
     entries = asyncio.run(server.get_toc(source, section=usage))["entries"]
     page_url = f"{base}usage/install-local.md"
     assert [entry["url"] for entry in entries] == [
         f"{base}{path}.md" for path in (
-            "index", "usage/install-local", "usage/install-vds", "usage/configuration",
+            "index", "usage/install-local", "usage/install-vds", "usage/secure-install", "usage/configuration",
             "usage/create-course", "usage/sources", "usage/showcase",
         )
     ]

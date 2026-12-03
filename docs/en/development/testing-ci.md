@@ -33,6 +33,7 @@ Without `TEST_PG_DSN`, tests that need PostgreSQL are skipped and the others sti
 - Unit tests for chunking, the MCP adapters (`tests/fixtures/` holds saved `llms.txt`, `objects.inv` and HTML samples), schemas and guardrails.
 - Repository and API tests against a real PostgreSQL.
 - `tests/test_docstrings.py`: every module, class and function in `src/dokuders` and `tests` must have a docstring.
+- `tests/security/`: every API route outside the public list requires the owner password, public routes make no outbound calls, and responses carry the security headers.
 - Agent tests use fake models; no test calls OpenRouter.
 
 ## Lint
@@ -49,7 +50,9 @@ GitHub Actions runs `.github/workflows/ci.yml` on every pull request and every p
 - `ruff` lint,
 - pytest with a PostgreSQL (pgvector) service container and `TEST_PG_DSN`,
 - the docstring test (part of pytest),
-- a gitleaks secret scan of the Git history.
+- a gitleaks secret scan of the Git history,
+- `pip-audit` on the locked Python dependencies,
+- a `trivy` scan of the image; fixable high and critical findings fail the run. Accepted findings go into `.trivyignore.yaml` with a reason.
 
 `main` is protected: merging needs a green CI run. Dependabot opens update pull requests for dependencies; they go through the same checks.
 
