@@ -1,0 +1,66 @@
+# Doküman kaynakları
+
+🇬🇧 [English](../../../usage/sources/)
+
+Bir kurs her zaman kayıtlı tek bir doküman kaynağından kurulur. Kurs ajanı yalnız `sources` tablosundaki kaynaklarda gezinebilir; başka bir URL reddedilir.
+
+## Kayıtlı kaynaklar
+
+Bu satırlar API her açıldığında `src/dokuders/db/schema.sql`'den oluşturulur (ya da `slug`'a göre güncellenir):
+
+| `slug` | Ad | `docs_url` | `toc_format` |
+| --- | --- | --- | --- |
+| `dbt` | dbt | `https://docs.getdbt.com` | `llms_txt` |
+| `spark` | Apache Spark | `https://spark.apache.org/docs/latest/` | `html` |
+| `pyspark` | PySpark | `https://spark.apache.org/docs/latest/api/python/` | `sphinx` |
+| `airflow` | Apache Airflow | `https://airflow.apache.org/docs/apache-airflow/stable/` | `sphinx` |
+
+PySpark ayrı bir kaynaktır, çünkü rehberleri ayrı bir Sphinx sitesindedir; ana Spark sitesi onlara bağlantı vermez.
+
+## İçindekiler nasıl bulunur
+
+MCP aracı `get_toc` (`src/dokuders/mcp_server/server.py`) üç adapter'ı bu sırayla dener ve ilk çalışanı kullanır:
+
+1. **`llms_txt`**: `docs_url` host'unun kökündeki `/llms.txt`, ya da `llms.txt` ile bitiyorsa `docs_url`'nin kendisi. En geniş kapsam.
+2. **`sphinx`**: `docs_url` dizinindeki `objects.inv` (Sphinx'in yayımladığı envanter).
+3. **`html`**: `docs_url` sayfasının kendisindeki bağlantılar. Kapsam o sayfanın bağlantı verdikleriyle sınırlıdır; site taranmaz.
+
+`toc_format` sütunu hangi adapter'ın geçerli olduğunu kaydeder; `llms_txt`, `sphinx` ya da `html` olmalıdır. Sayfa gövdeleri `fetch_page` ile indirilir: HTML ana içeriği Markdown'a çevrilir, Markdown ve düz metin olduğu gibi kullanılır. Bütün indirmeler MCP sunucusunun SSRF denetimlerinden geçer; bu yüzden `docs_url` herkese açık bir `http`/`https` adresi olmalıdır.
+
+## Kaynak ekleme
+
+### 1. Sitenin hangi adapter'ı aldığını kontrol et
+
+Yığın çalışırken:
+
+```sh
+docker compose exec web python -c "
+import asyncio
+from dokuders.rag.ingest import call_mcp_tool
+toc = asyncio.run(call_mcp_tool('get_toc', url='https://docs.example.com/'))
+print(toc['format'], toc['total_entries'])
+print([s['section'] for s in toc['sections']][:20])
+"
+```
+
+Yazdırılan biçimi `toc_format` olarak kullan. `html` ve yalnız birkaç kayıt görürsen `docs_url` olarak gezinmesi daha dolu bir sayfayı (ör. belge ana sayfası) dene.
+
+### 2. Satırı ekle
+
+```sh
+docker compose exec postgres psql -U postgres -d dokuders -c \
+  "INSERT INTO sources (slug, name, docs_url, toc_format)
+   VALUES ('mytool', 'My Tool', 'https://docs.example.com/', 'sphinx');"
+```
+
+`slug` benzersiz olmalı. Yeniden başlatma gerekmez: ajan tabloyu her çalışmada okur ve yeni kaynak, yeni kurs sayfası yenilenince **Doküman kaynağı** listesinde görünür. Kendi eklediğin satırlar yeniden başlatmalarda korunur; açılıştaki upsert yalnız yukarıdaki dört slug'a dokunur.
+
+### 3. Katkı olarak gönder (isteğe bağlı)
+
+Bir kaynağı dokuders'le birlikte dağıtmak için onu `src/dokuders/db/schema.sql` içindeki `INSERT INTO sources` ifadesine ekle ve pull request aç. Hangi adapter'ı kullandığını ve onunla oluşturduğun bir kursu belirt.
+
+## Bilinen sınırlar
+
+- dbt'nin `.md` sayfalarına giden bağlantılar arayüzde HTML sayfaları olarak gösterilir. Bu eşleme `docs.getdbt.com` için koda gömülüdür (`src/dokuders/web/curriculum.py`); `.md` URL'leri listeleyen diğer `llms.txt` kaynaklarında bağlantılar olduğu gibi görünür.
+- `html` kaynakları yalnız tek sayfanın bağlantılarını kapsar. Site ne `llms.txt` ne `objects.inv` sunuyorsa `docs_url` olarak en dolu gezinme sayfasını seç.
+- Embedding ve arama kalitesi dbt, PySpark ve Airflow sayfalarında Türkçe sorularla ölçüldü. Başka sitelerde sonuçlar farklı olabilir.

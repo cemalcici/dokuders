@@ -52,7 +52,7 @@ services:
       OWNER_KEY: ${OWNER_KEY:?OWNER_KEY tanımlanmalı}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       MCP_URL: http://mcp:8001/mcp
-      # Üretimde Phoenix yok (gw01 belleği dar); izleme kapalı, Phoenix demosu yerel yığında.
+      # Üretimde Phoenix yok, izleme kapalı.
       PHOENIX_URL: ""
     networks:
       - default

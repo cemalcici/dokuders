@@ -1,0 +1,60 @@
+site_name: dokuders
+site_description: dokuders turns official technical documentation into personal courses.
+site_url: https://dokuders.cemalcici.com/
+repo_url: https://github.com/cemalcici/dokuders
+strict: true
+
+# Publish only localized docs and the custom domain file.
+exclude_docs: |
+  /*
+  !/en/
+  !/tr/
+  !/CNAME
+
+theme:
+  name: material
+  features:
+    - navigation.tabs
+
+extra:
+  version:
+    provider: mike
+
+hooks:
+  - docs/hooks/llms_txt.py
+
+plugins:
+  - search
+  - mike:
+      alias_type: copy
+  - i18n:
+      docs_structure: folder
+      languages:
+        - locale: en
+          name: English
+          default: true
+          build: true
+        - locale: tr
+          name: Türkçe
+          build: true
+          site_description: dokuders resmi teknik dokümantasyonu kişiye özel kurslara dönüştürür.
+          nav_translations:
+            Usage: Kullanım
+            Development: Geliştirme
+
+nav:
+  - Usage:
+      - index.md
+      - usage/install-local.md
+      - usage/install-vds.md
+      - usage/configuration.md
+      - usage/create-course.md
+      - usage/sources.md
+      - usage/showcase.md
+  - Development:
+      - development/architecture.md
+      - development/local-dev.md
+      - development/testing-ci.md
+      - development/skills.md
+      - development/evals.md
+      - development/releasing.md
