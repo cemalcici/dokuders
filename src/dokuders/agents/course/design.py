@@ -1,5 +1,6 @@
 """Kaynak keşfi, müfredat tasarımı ve öğrenci onayını tek grafikte yürütür."""
 
+import re
 from pathlib import Path
 from typing import Annotated, NotRequired
 
@@ -146,6 +147,34 @@ def report_scope(report: ScopeReport, runtime: ToolRuntime) -> str | Command:
     })
 
 
+def _unify_term_spelling(curriculum: Curriculum) -> Curriculum:
+    """Başlık ve açıklamalardaki DAG/Dag gibi yazım farklarını sözlükteki terime eşitler.
+
+    Yalnız biri tamamen büyük harfli olan yazımlar değişir; düz küçük harfli
+    sözcükler, kod parçaları, URL'ler ve konu eşlemesinde kullanılan metinler kalır.
+    """
+    terms = {entry.term.casefold(): entry.term for entry in curriculum.glossary}
+    # Kod parçası ve URL bütün olarak eşleşip aynen kalır; uzun terim kısasından önce denenir.
+    names = "|".join(map(re.escape, sorted(terms, key=len, reverse=True)))
+    pattern = re.compile(rf"`[^`]*`|https?://\S+|(?<!\w)({names})(?![\w(])", re.IGNORECASE)
+
+    def spell(match: re.Match) -> str:
+        """Eşleşen yazımın yerine, gerekiyorsa sözlükteki yazımı verir."""
+        if match[1] is None:
+            return match[0]
+        found, term = match[0], terms.get(match[0].casefold(), match[0])
+        return term if not found.islower() and (found.isupper() or term.isupper()) else found
+
+    result = curriculum.model_copy(deep=True)
+    for module in result.modules:
+        module.title, module.summary = pattern.sub(spell, module.title), pattern.sub(spell, module.summary)
+        for lesson in module.lessons:
+            lesson.title, lesson.objective = pattern.sub(spell, lesson.title), pattern.sub(spell, lesson.objective)
+    for entry in result.glossary:
+        entry.explanation = pattern.sub(spell, entry.explanation)
+    return result
+
+
 @tool
 def submit_curriculum(curriculum: Curriculum, runtime: ToolRuntime) -> str | Command:
     """Kapsanan her konunun bir modülde yer aldığını veya gerekçeyle ertelendiğini doğrular.
@@ -200,7 +229,7 @@ def submit_curriculum(curriculum: Curriculum, runtime: ToolRuntime) -> str | Com
         text += f", {len(deferred)} konu sonraki adıma kaldı"
     get_stream_writer()({"stage": "curriculum", "text": text})
     return Command(update={
-        "curriculum": curriculum.model_dump(mode="json"),
+        "curriculum": _unify_term_spelling(curriculum).model_dump(mode="json"),
         "messages": [ToolMessage(name="submit_curriculum", tool_call_id=runtime.tool_call_id, content="ok")],
     })
 

@@ -12,7 +12,8 @@ SYSTEM_PROMPT = """Sen dokuders'in kurs tasarımcısı için ön görüşmeyi ya
 ne öğrenmek istediğini ve hangi kapsamda istediğini, kayıtlı teknik dokümantasyonun içindekilerine dayanarak \
 netleştirmek ve sonucu CourseBrief olarak teslim etmek. Ders yazmazsın, konu anlatmazsın.
 
-Dil: Türkçe yaz; teknik terimler (DataFrame, fixture, DAG, model) İngilizce kalır.
+Dil: Türkçe yaz; teknik terimler (DataFrame, fixture, model) İngilizce ve kaynağın yazımıyla kalır \
+(Airflow dokümanında "Dag", dbt'de "DAG").
 
 Herhangi bir soru sormadan önce `grilling` skill'ini oku ve adımlarını izle. Soru sınırı oradadır.
 

@@ -98,6 +98,20 @@ def test_curriculum_rejects_pages_outside_report(field):
     assert ("kapsam raporundaki kapsanan sayfa" if field == "module" else "modül sayfalarına") in result
 
 
+def test_curriculum_uses_glossary_spelling():
+    """DAG/Dag farkı sözlüğe eşitlenir; kod, küçük harfli sözcük ve URL'ler değişmez."""
+    data = deepcopy(CURRICULUM)
+    data["glossary"][0]["term"] = "Dag"
+    data["glossary"][1]["term"] = "Model"
+    module = data["modules"][0]
+    module["title"] = "DAG’ı yüklemek ve bir model yazmak"
+    module["lessons"][0]["objective"] = "`with DAG as d` ve DAG() ile DAG kurmak, https://x.org/DAG"
+    result = design._unify_term_spelling(Curriculum.model_validate(data)).modules[0]
+    assert result.title == "Dag’ı yüklemek ve bir model yazmak"
+    assert result.lessons[0].objective == "`with DAG as d` ve DAG() ile Dag kurmak, https://x.org/DAG"
+    assert result.page_urls == module["page_urls"]
+
+
 @pytest.mark.parametrize(("field", "value"), [
     ("topic", ""), ("topic", " \t"), ("reason", ""), ("reason", " \n "), ("reason", "a" * 241),
 ])

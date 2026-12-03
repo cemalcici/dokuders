@@ -165,6 +165,9 @@ def test_profile_shows_quiz_attempt_before_lesson_completion(committed_learner_e
     result = profile.get_profile(learner.LearnerContext(owner, "owner", "test", ""))
     assert [(item["term"], item["source"], item["attempts"]) for item in result["concepts"]] == [("Snapshot", "dbt", 1)]
     assert memory.get_learner_model(conn, store, owner).last_event_id == event
+    # Profil, kısaltmanın yanında kaynağın görünen adını da verir.
+    conn.execute("UPDATE sources SET name = 'dbt Docs' WHERE slug = 'dbt'")
+    assert profile.get_profile(learner.LearnerContext(owner, "owner", "test", ""))["concepts"][0]["source_name"] == "dbt Docs"
 
 
 def test_apply_mastery_keeps_source_with_each_concept():

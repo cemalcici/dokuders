@@ -1379,6 +1379,12 @@ def set_progress(conn: Connection, learner_id: int, lesson_id: int, status: str)
                 save_path_state(conn, learner_id, path_id, status)
 
 
+def source_names(conn: Connection) -> dict[str, str]:
+    """Kayıtlı kaynakların görünen adlarını slug'a göre verir."""
+    with conn.cursor(row_factory=dict_row) as cursor:
+        return {row["slug"]: row["name"] for row in cursor.execute("SELECT slug, name FROM sources")}
+
+
 def list_courses(conn: Connection, learner_id: int) -> list[dict]:
     """Öğrencinin kurslarını müfredat, tamamlanma sayıları ve hazırlık durumuyla listeler.
 

@@ -123,10 +123,10 @@ değildir: `rota_hedefi`, `rota_seviyesi`, `asama_basligi`, `asama_hedefi`, `oda
 - `get_toc` özeti → üst düzey sayfalarda "Best Practices" (`section=""`,
   `best-practices.html`). Başlıkta "test" geçmediği için `query="test"` bunu ancak özeti
   anıyorsa bulurdu.
-- `page_outline` → sayfada "Testing a DAG" başlığı var.
+- `page_outline` → sayfada "Testing a Dag" başlığı var.
 - Kapsam sorusu: "Teste mi odaklanalım, temel kavramları da mı alalım?"
-  Seçenekler: "Yalnız Testing a DAG" / "Testing a DAG + core-concepts bölümü".
+  Seçenekler: "Yalnız Testing a Dag" / "Testing a Dag + core-concepts bölümü".
   `suggested=0`, why: "Beyanına göre DAG temellerini zaten biliyorsun."
 - `scope_include` = Best Practices sayfa girdisi (ikinci seçenekte core-concepts
-  bölümü açılır, sayfaları da eklenir), "Testing a DAG" odağı `goal`'de →
+  bölümü açılır, sayfaları da eklenir), "Testing a Dag" odağı `goal`'de →
   `finish_grilling` → dur.

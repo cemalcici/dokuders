@@ -132,7 +132,7 @@ class ProfileState(CourseState):
         # En düşük hakimiyet önce: öğrencinin çalışması gereken yer üstte görünür.
         self.concepts = [
             ConceptRow(
-                f"{item['term']} · {item['source']}" if item.get("source") else item["term"],
+                f"{item['term']} · {item.get('source_name') or item['source']}" if item.get("source") else item["term"],
                 round(item["score"] * 100), item["attempts"],
             )
             for item in sorted(data["concepts"], key=lambda item: (item["score"], item["term"].lower()))

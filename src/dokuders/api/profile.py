@@ -85,6 +85,7 @@ def get_profile(ctx: CurrentLearner) -> dict:
         ids = sorted({event_id for item in model.observations for event_id in item.evidence})
         events = repo.selected_learning_events(conn, ctx.learner_id, event_ids=ids) if ids else []
         notes = TeachingNotesBackend(store, ctx).read_note()
+        names = repo.source_names(conn) if model.concepts else {}
     evidence = {
         event["id"]: {
             "id": event["id"], "kind": event["kind"], "created_at": event["created_at"].isoformat(),
@@ -93,7 +94,10 @@ def get_profile(ctx: CurrentLearner) -> dict:
         for event in events
     }
     return {
-        "concepts": [item.model_dump(include={"term", "source", "score", "attempts"}) for item in model.concepts.values()],
+        "concepts": [
+            item.model_dump(include={"term", "source", "score", "attempts"}) | {"source_name": names.get(item.source)}
+            for item in model.concepts.values()
+        ],
         "observations": [
             item.model_dump(include={"id", "kind", "text", "confidence", "status"})
             | {"locked": item.locked_by_learner, "evidence": [evidence[key] for key in item.evidence if key in evidence]}
