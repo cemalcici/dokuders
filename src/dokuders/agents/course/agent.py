@@ -10,7 +10,7 @@ from langchain.agents.middleware import AgentMiddleware, AgentState, after_model
 from langchain_core.messages import AIMessage, ToolMessage
 
 from dokuders.agents.course.tools import ask_learner, finish_grilling, get_toc, list_sources, page_outline
-from dokuders.memory import LearnerModel, context_for_prompt, strip_prompt_tags
+from dokuders.memory import LearnerModel, context_for_prompt, course_history_for_prompt, strip_prompt_tags
 from dokuders.teaching_notes import mount_notes
 
 try:
@@ -145,22 +145,27 @@ def build_course_agent(llm, checkpointer, notes=None):
     )
 
 
-def first_message(model: LearnerModel, goal: str, source_slug: str | None) -> str:
-    """Varsa öğrenci modeli bağlamını, hedefi ve seçilen kaynağı birleştirir.
+def first_message(
+    model: LearnerModel, goal: str, source_slug: str | None = None, *, course_history: list[dict] | None = None,
+) -> str:
+    """Varsa öğrenci modeli ve kurs geçmişini hedef ve seçilen kaynakla birleştirir.
 
-    API ve değerlendirme aynı mesaj biçimini kullanır. Boş öğrenci modeli
-    gereksiz etiket ve talimat eklemeden yeni görüşme başlatır.
+    Rota, kurs ve değerlendirme aynı mesaj biçimini kullanır. Kayıtlı
+    geçmiş, öğrenci modeli bloğundan sonra ve yeni hedeften önce gelir.
 
     Args:
         model: Öğrencinin geçerli hakimiyet ve gözlem modeli.
         goal: Öğrencinin öğrenmek istediği konu.
         source_slug: Önceden seçilmiş doküman kaynağı varsa slug değeri.
+        course_history: Öğrencinin varsa önceki kurs ve ilerleme özetleri.
 
     Returns:
         Kurs ajanına verilecek ilk öğrenci mesajı.
     """
     # Yalnız etkin profil bilgisi varsa öğrenci modeli bloğunu ekle.
     parts = learner_prompt_parts(model)
+    if history_block := course_history_for_prompt(course_history or []):
+        parts.append(history_block)
     parts.append(f"<ogrenci_istegi>{strip_prompt_tags(goal)}</ogrenci_istegi>")
     if source_slug is not None:
         parts.append(f"Seçilen kaynak (sunucu): {source_slug}")

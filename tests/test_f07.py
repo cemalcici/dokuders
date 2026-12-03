@@ -43,7 +43,7 @@ def test_ask_rejects_invalid_question(monkeypatch, options, suggested, count):
         pytest.fail("Geçersiz soru öğrenciye soruldu.")
 
     monkeypatch.setattr(tools, "interrupt", unexpected)
-    runtime = SimpleNamespace(state={"question_count": count}, tool_call_id="soru")
+    runtime = SimpleNamespace(state={"question_count": count}, config={}, tool_call_id="soru")
     assert isinstance(tools.ask_learner.func("Neden?", options, suggested, "Amaç", "intent", runtime), str)
 
 
@@ -107,6 +107,21 @@ def test_course_brief_validators(brief_data, field, value):
     assert CourseBrief.model_validate(brief_data).model_dump() == brief_data
     with pytest.raises(ValidationError):
         CourseBrief.model_validate(brief_data | {field: value})
+
+
+def test_finish_grilling_accepts_path_level_basis(brief_data):
+    """Rota seviyesini kullanan brief, TOC doğrulamasından sonra aynı dayanakla döner."""
+    from dokuders.lessons.schemas import CourseBrief
+
+    brief = CourseBrief.model_validate(brief_data | {"level_basis": "path", "answers": []})
+    runtime = SimpleNamespace(
+        config={"configurable": {"source_slug": "dbt", "path_id": 12}},
+        state={"toc_entries": [brief_data["scope_include"][0] | {"source_slug": "dbt"}]},
+        tool_call_id="finish",
+    )
+    result = tools.finish_grilling.func(brief, runtime)
+    assert result.artifact["level_basis"] == "path"
+    assert result.artifact["level"] == "orta"
 
 
 def test_course_api_interrupt_chain(monkeypatch, tmp_path, brief_data):
@@ -247,6 +262,7 @@ def test_course_api_interrupt_chain(monkeypatch, tmp_path, brief_data):
     monkeypatch.setattr(courses.memory, "refresh_learner_model", lambda *args, **kwargs: refreshed.append(True))
     monkeypatch.setattr(courses.repo, "create_course", create)
     monkeypatch.setattr(courses.repo, "get_course_grilling", get)
+    monkeypatch.setattr(courses.repo, "learner_course_history", lambda *a, **kw: [])
     monkeypatch.setattr(courses.repo, "save_course_brief", save)
     def start_design(ctx, course_id, **kwargs):
         """Görüşmeden tasarıma geçişi arka plan işi açmadan kaydeder."""

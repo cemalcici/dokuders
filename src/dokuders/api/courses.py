@@ -1,5 +1,6 @@
 """Kurs görüşmesini HTTP istekleri arasında sürdürür ve öğrenci beyanlarını alır."""
 
+import json
 import logging
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -43,20 +44,24 @@ _design_workers = set()
 _design_workers_lock = Lock()
 
 
-class CourseRequest(BaseModel):
-    """Kurs hedefini ve isteğe bağlı kayıtlı kaynak seçimini taşır."""
+class GoalRequest(BaseModel):
+    """Kurs ve rota başlangıcındaki serbest metin hedefini sınırlar."""
 
     goal: str = Field(min_length=1, max_length=2000)
-    source_slug: str | None = None
 
     @field_validator("goal")
     @classmethod
     def validate_goal(cls, value: str) -> str:
         """Yalnız boşluktan oluşan hedefleri reddeder."""
         if not value.strip():
-            raise ValueError("Kurs hedefi boş olamaz.")
+            raise ValueError("Öğrenme hedefi boş olamaz.")
         return value.strip()
 
+
+class CourseRequest(GoalRequest):
+    """Kurs hedefini ve isteğe bağlı kayıtlı kaynak seçimini taşır."""
+
+    source_slug: str | None = None
 
 class AnswerRequest(BaseModel):
     """Cevabı ve yeniden gönderimde ekrandaki soru numarasını taşır."""
@@ -126,13 +131,20 @@ def course_lock(conn, ctx: LearnerContext):
 
 
 def graph_for(conn, ctx: LearnerContext, course: dict):
-    """Kurs thread'ini, seçili kaynağı ve öğrenci checkpoint deposunu grafiğe bağlar."""
+    """Kurs kaydındaki kimliği, kaynak seçimini ve checkpoint deposunu grafiğe bağlar.
+
+    Rota bağlantısını her istekte kayıttan taşır. Böylece ilk çağrı ve
+    checkpoint'ten devam aynı kaynak ve soru sınırını kullanır.
+    """
     checkpointer = memory.checkpointer_for(conn, ctx.learner_id)
     with traced_for(ctx), model_errors():
         store = memory.get_store()
         graph = build_course_agent(make_llm(ctx), checkpointer, TeachingNotesBackend(store, ctx))
+    bound = {"thread_id": course["thread_id"], "source_slug": course["source_slug"]}
+    if (path_id := course.get("path_id")) is not None:
+        bound.update(path_id=path_id, fixed_source=course["source_slug"])
     return graph, {
-        "configurable": {"thread_id": course["thread_id"], "source_slug": course["source_slug"]},
+        "configurable": bound,
         "recursion_limit": 100,
     }
 
@@ -222,10 +234,37 @@ def run_course(conn, ctx: LearnerContext, course_id: int, course: dict, graph, r
                 repo.set_grilling_runner(conn, ctx.learner_id, course_id, thread_id, running=False)
 
 
-def initial_payload(conn, ctx: LearnerContext, course: dict) -> dict:
-    """Kayıtlı hedef ve güncel öğrenci modelinden ilk mesajı oluşturur."""
+def initial_payload(conn, ctx: LearnerContext, course: dict, course_id: int) -> dict:
+    """Kayıtlı hedef, öğrenci modeli ve önceki kurslardan ilk mesajı oluşturur.
+
+    Görüşmesi başlatılan kurs geçmiş dışında tutulur. Rota kursunda seviye
+    onaylı rotadan alınır ve önceki atlanmayan aşamanın kursu varsa F15
+    ertelemeleri de okunur. Yeniden başlayan görüşme aynı bağlamı alır.
+    """
     model = memory.get_learner_model(conn, memory.get_store(), ctx.learner_id, cipher=ctx.cipher)
-    return {"messages": [("human", first_message(model, course["goal"], course["source_slug"]))]}
+    history = repo.learner_course_history(conn, ctx.learner_id, cipher=ctx.cipher, exclude_course_id=course_id)
+    message = first_message(model, course["goal"], course["source_slug"], course_history=history)
+    if (path_id := course.get("path_id")) is not None:
+        path = repo.get_learning_paths(conn, ctx.learner_id, path_id, cipher=ctx.cipher)[0]["path"]
+        index = course["path_stage"]
+        stage = path["stages"][index]
+        earlier = path["stages"][:index]
+        previous = next((pos for pos in reversed(range(index)) if not earlier[pos]["skip"]), None)
+        deferred = []
+        if previous is not None:
+            links = repo.path_course_states(conn, ctx.learner_id, path_id).get(path_id, {})
+            if link := links.get(previous):
+                tree = repo.get_course_tree(conn, ctx.learner_id, link["id"], cipher=ctx.cipher)
+                deferred = [item["topic"] for item in tree["deferred"]]
+        data = {
+            "rota_hedefi": path["goal"], "rota_seviyesi": path["level"],
+            "asama_basligi": stage["title"], "asama_hedefi": stage["goal"],
+            "odak_basliklari": [item["title"] for item in stage["focus"]],
+            "onceki_asamalar": [item["title"] for item in earlier],
+            "onceki_kursta_ertelenenler": deferred,
+        }
+        message += f"\n\n<rota_baglami>{memory.strip_prompt_tags(json.dumps(data, ensure_ascii=False))}</rota_baglami>"
+    return {"messages": [("human", message)]}
 
 
 @router.get("/sources")
@@ -246,28 +285,55 @@ def post_course(request: CourseRequest, ctx: CurrentLearner):
     return start_course(request, ctx)
 
 
-def start_course(request: CourseRequest, ctx: LearnerContext):
-    """Kursu kaydeder, öğrenci bağlamını okur ve ilk görüşme adımını çalıştırır."""
-    limit_model_operation(ctx)
+def start_course(
+    request: CourseRequest, ctx: LearnerContext, *, path_id: int | None = None, path_stage: int | None = None,
+):
+    """Kursu açar, isteğe bağlı rota bağlantısını ve ilk görüşme adımını oluşturur.
+
+    Aynı rota aşaması için mevcut kurs kısa istek kilidi altında aranır.
+    İlk model çağrısı kilit dışında çalışır. Eşzamanlı tekrar istekleri
+    böylece ikinci kurs oluşturmaz ve ilk görüşme bitene kadar beklemez.
+    """
+    link = {"path_id": path_id, "path_stage": path_stage} if path_id is not None else {}
+    if not link:
+        limit_model_operation(ctx)
     with learner_connection(ctx) as conn:
-        course = {"thread_id": str(uuid4()), "goal": request.goal, "source_slug": request.source_slug}
-        graph, run = graph_for(conn, ctx, course)
+        course = {"thread_id": str(uuid4()), "goal": request.goal, "source_slug": request.source_slug, **link}
         with course_lock(conn, ctx):
-            payload = initial_payload(conn, ctx, course)
-            try:
-                course_id = repo.create_course(
-                    conn, ctx.learner_id, title="Yeni kurs", goal=request.goal, source_slug=request.source_slug,
-                    thread_id=course["thread_id"], embedding_model=config.EMBEDDING_MODEL,
-                    llm_model=ctx.llm_model, cipher=ctx.cipher,
-                )
-            except ValueError:
-                raise HTTPException(400, "Kayıtlı bir dokümantasyon kaynağı seç.") from None
-            repo.set_grilling_runner(conn, ctx.learner_id, course_id, course["thread_id"], running=True)
+            existing = (
+                repo.path_course_states(conn, ctx.learner_id, path_id).get(path_id, {}).get(path_stage)
+                if path_id is not None else None
+            )
+            if existing is None:
+                if link:
+                    limit_model_operation(ctx)
+                try:
+                    course_id = repo.create_course(
+                        conn, ctx.learner_id, title="Yeni kurs", goal=request.goal, source_slug=request.source_slug,
+                        thread_id=course["thread_id"], embedding_model=config.EMBEDDING_MODEL,
+                        llm_model=ctx.llm_model, cipher=ctx.cipher, **link,
+                    )
+                except repo.PathUnavailableError:
+                    raise HTTPException(409, "Rota artık başlatılabilir durumda değil.") from None
+                except ValueError:
+                    raise HTTPException(400, "Kayıtlı bir dokümantasyon kaynağı seç.") from None
+                graph, run = graph_for(conn, ctx, course)
+                payload = initial_payload(conn, ctx, course, course_id)
+                repo.set_grilling_runner(conn, ctx.learner_id, course_id, course["thread_id"], running=True)
+
+        if existing is not None:
+            course_id = existing["id"]
+            step = course_step(course_id, ctx) if existing["status"] == "grilling" else {"status": existing["status"]}
+            return {"course_id": course_id, **step}
 
         try:
             step = run_course(conn, ctx, course_id, course, graph, run, payload)
         except Exception:
-            # İlk adım gösterilmeden kesilen kurs istemci tarafından tekrar açılamaz.
+            # Rota detayı kurs kimliğini görüşme sürerken gösterebilir. Kimliği
+            # koru ki diğer istekler aynı kursu mevcut görüşme yeniden başlatmasıyla açabilsin.
+            if link:
+                raise
+            # Bağımsız kursun kimliği ilk yanıt dönmeden istemciye ulaşmaz.
             try:
                 with course_lock(conn, ctx):
                     memory.delete_learner_threads(graph.checkpointer, [course["thread_id"]])
@@ -352,7 +418,7 @@ def restart_grilling(course_id: int, ctx: LearnerContext):
             old_thread_id = course["thread_id"]
             course["thread_id"] = str(uuid4())
             graph, run = graph_for(conn, ctx, course)
-            payload = initial_payload(conn, ctx, course)
+            payload = initial_payload(conn, ctx, course, course_id)
             repo.set_grilling_runner(
                 conn, ctx.learner_id, course_id, old_thread_id, running=True, restart_thread=course["thread_id"],
             )

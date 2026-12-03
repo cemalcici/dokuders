@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 
 def purge_stale_visitors() -> None:
-    """Yedi gündür görülmeyen ziyaretçileri, modellerini ve thread'lerini siler.
+    """Yedi gündür görülmeyen ziyaretçileri, rotalarını, modellerini ve thread'lerini siler.
 
     Listeyi aldıktan sonra silme anında ziyaretçinin yaşını satır kilidiyle
     yeniden denetler. Store ve checkpoint temizliği başarısız olursa SQL

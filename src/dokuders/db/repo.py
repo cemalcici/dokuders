@@ -28,7 +28,7 @@ from pydantic import ValidationError
 from dokuders.config import VISITOR_TTL_DAYS
 from dokuders.crypto import LearnerCipher, derive_keys, require_cipher
 from dokuders.learners import BackgroundSummary
-from dokuders.lessons.schemas import Block, CourseBrief, Curriculum, ExerciseBlock, LessonContent, QuizBlock, ScopeReport, public_view
+from dokuders.lessons.schemas import Block, CourseBrief, Curriculum, ExerciseBlock, LearningPath, LessonContent, QuizBlock, ScopeReport, public_view
 
 
 logger = logging.getLogger(__name__)
@@ -407,7 +407,7 @@ def _owned_lesson(conn: Connection, learner_id: int, lesson_id: int, *, lock: bo
     with conn.cursor(row_factory=dict_row) as cursor:
         row = cursor.execute(
             """
-            SELECT courses.id AS course_id, lessons.content, lessons.status, learners.kind AS learner_kind
+            SELECT courses.id AS course_id, courses.path_id, lessons.content, lessons.status, learners.kind AS learner_kind
             FROM courses JOIN modules ON modules.course_id = courses.id
             JOIN lessons ON lessons.module_id = modules.id
             JOIN learners ON learners.id = courses.learner_id
@@ -519,6 +519,10 @@ def record_chat_question(conn: Connection, learner_id: int, lesson_id: int, ques
         return log_event(conn, learner_id, "chat_question", {"question": question}, course_id=course_id, lesson_id=lesson_id, cipher=cipher)
 
 
+class PathUnavailableError(ValueError):
+    """Kurs bağlanırken öğrenciye ait onaylı rota bulunamadığını bildirir."""
+
+
 def create_course(
     conn: Connection,
     learner_id: int,
@@ -532,11 +536,14 @@ def create_course(
     level: str | None = None,
     scope_report: dict | None = None,
     cipher: LearnerCipher | None = None,
+    path_id: int | None = None,
+    path_stage: int | None = None,
 ) -> int:
     """Kaynak kataloğundaki slug ile bir kurs açar ve kurs kimliğini döndürür.
 
     Katalog kimliği kaynak bağlantısını, embedding modeli de sonraki
-    aramaların doğru koleksiyona gitmesini sağlar.
+    aramaların doğru koleksiyona gitmesini sağlar. Rota bağlantısı için
+    onaylı satır kurs ve olay yazısı tamamlanana kadar korunur.
 
     Args:
         conn: Çağıranın açık PostgreSQL bağlantısı.
@@ -551,37 +558,51 @@ def create_course(
         level: Öğrencinin biliniyorsa seviyesi.
         scope_report: Varsa kursun yapılandırılmış kapsam raporu.
         cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
+        path_id: Varsa bu kursun ait olduğu onaylı rota.
+        path_stage: Rota içindeki sıfır tabanlı aşama indeksi.
 
     Returns:
         Oluşturulan kursun kimliği.
 
     Raises:
+        PathUnavailableError: Rota bulunamazsa, başka öğrenciye aitse veya artık onaylı değilse.
         ValueError: Kaynak slug değeri katalogda yoksa veya şifreleyici öğrenciye uygun değilse.
         LookupError: Öğrenci bulunamazsa.
     """
+    if (path_id is None) != (path_stage is None):
+        raise ValueError("Rota ve aşama birlikte belirtilmeli.")
     with _event_transaction(conn, learner_id, cipher):
         # İçerik alanlarını SQL'e vermeden önce şifrele.
         if cipher and scope_report is not None:
             scope_report = cipher.seal_json(scope_report, "courses.scope_report")
         # Kaynak seçildiyse katalogdan çöz, seçilmediyse NULL olarak bırak.
         with conn.cursor(row_factory=dict_row) as cursor:
+            if path_id is not None and cursor.execute(
+                """
+                SELECT 1 FROM learning_paths
+                WHERE id = %s AND learner_id = %s AND status IN ('active', 'done') AND path IS NOT NULL
+                FOR SHARE
+                """,
+                (path_id, learner_id),
+            ).fetchone() is None:
+                raise PathUnavailableError("Öğrenciye ait onaylı rota bulunamadı.")
             row = cursor.execute(
                 """
-                INSERT INTO courses (learner_id, title, goal, source_id, thread_id, embedding_model, llm_model, level, scope_report, updated_at)
-                SELECT %s, %s, %s, sources.id, %s, %s, %s, %s, %s, clock_timestamp()
+                INSERT INTO courses (learner_id, title, goal, source_id, thread_id, embedding_model, llm_model, level, scope_report,
+                                     path_id, path_stage, updated_at)
+                SELECT %s, %s, %s, sources.id, %s, %s, %s, %s, %s, %s, %s, clock_timestamp()
                 FROM (VALUES (%s::text)) AS selected(slug)
                 LEFT JOIN sources ON sources.slug = selected.slug
-                WHERE selected.slug IS NULL OR sources.id IS NOT NULL
+                WHERE (selected.slug IS NULL OR sources.id IS NOT NULL)
                 RETURNING id
                 """,
                 (
                     learner_id, _seal_text(title, cipher, "courses.title"), _seal_text(goal, cipher, "courses.goal"),
                     thread_id, embedding_model, llm_model, _seal_text(level, cipher, "courses.level"),
-                    Jsonb(scope_report) if scope_report is not None else None, source_slug,
+                    Jsonb(scope_report) if scope_report is not None else None, path_id, path_stage, source_slug,
                 ),
             ).fetchone()
 
-        # Kaynak bulunmadığında INSERT hiçbir satır oluşturmaz.
         if row is None:
             raise ValueError("Bilinmeyen kaynak.")
         # Kurs isteğini kurs kaydıyla birlikte sakla.
@@ -683,7 +704,7 @@ def get_course_grilling(
         """,
         (course["grilling_runner"],),
     ).fetchone()
-    return {key: course[key] for key in ("thread_id", "llm_model", "status", "design_attempt")} | {
+    return {key: course[key] for key in ("thread_id", "llm_model", "status", "design_attempt", "path_id", "path_stage")} | {
         "brief": _read_course_brief(course, cipher),
         "goal": cipher.open_text(course["goal"], "courses.goal") if cipher else course["goal"],
         "source_slug": source["slug"] if source else None,
@@ -1512,7 +1533,8 @@ def set_progress(conn: Connection, learner_id: int, lesson_id: int, status: str,
         if cipher and status not in ("not_started", "in_progress", "completed"):
             raise ValueError("Ders ilerleme durumu geçersiz.")
         # Onayla aynı sırada önce kursu kilitle ve zamanını güncelle.
-        course_id = _owned_lesson(conn, learner_id, lesson_id, lock=True)["course_id"]
+        lesson = _owned_lesson(conn, learner_id, lesson_id, lock=True)
+        course_id = lesson["course_id"]
         _touch_course(conn, course_id)
 
         previous = None
@@ -1538,6 +1560,80 @@ def set_progress(conn: Connection, learner_id: int, lesson_id: int, status: str,
         # Tekrarlanan tamamlanma yazıları olay üretmez, yeniden bitirme üretir.
         if status == "completed" and (previous is None or previous["status"] != "completed"):
             log_event(conn, learner_id, "lesson_completed", {}, course_id=course_id, lesson_id=lesson_id, cipher=cipher)
+        # Dersi geri açmak da rotayı yeniden etkin yapabilir; karar ders yazısıyla birlikte commit edilir.
+        path_id = lesson["path_id"]
+        if path_id is not None:
+            path = get_learning_paths(conn, learner_id, path_id, cipher=cipher)[0]
+            links = path_course_states(conn, learner_id, path_id).get(path_id, {})
+            done = all(stage["skip"] or links.get(index, {}).get("done")
+                       for index, stage in enumerate(path["path"]["stages"]))
+            status = "done" if done else "active"
+            if status != path["status"]:
+                save_path_state(conn, learner_id, path_id, status, cipher=cipher)
+
+
+def learner_course_history(
+    conn: Connection,
+    learner_id: int,
+    *,
+    cipher: LearnerCipher | None = None,
+    exclude_course_id: int | None = None,
+) -> list[dict]:
+    """İlk görüşme için öğrencinin en yeni on kursunun kısa özetini okur.
+
+    Kurslar oluşturulma zamanına, eşitlikte kimliğe göre sıralanır. Ders
+    sayıları tüm modülleri kapsar. Tamamlanma yalnız progress kaydındaki
+    completed durumundan gelir. Modül ve ertelenen konu başlıklarının
+    ilk sekizi müfredat sırasını korur. Ziyaretçi metni yalnız bellekte açılır.
+
+    Args:
+        conn: Çağıranın açık PostgreSQL bağlantısı.
+        learner_id: Geçmişin sahibi olan öğrenci.
+        cipher: Ziyaretçinin isteğe bağlı şifreleyicisi.
+        exclude_course_id: İlk görüşmesi hazırlanan kursun kimliği.
+
+    Returns:
+        Başlık, kaynak, durum, ders sayıları ve konu başlıklarını içeren kurs özetleri.
+    """
+    require_cipher(get_learner_kind(conn, learner_id), learner_id, cipher, writing=False)
+    with conn.cursor(row_factory=dict_row) as cursor:
+        courses = cursor.execute(
+            """
+            WITH recent AS (
+                SELECT id, title, source_id, status, deferred_topics, created_at
+                FROM courses
+                WHERE learner_id = %s AND id IS DISTINCT FROM %s
+                ORDER BY created_at DESC, id DESC
+                LIMIT 10
+            )
+            SELECT recent.title, sources.slug AS source_slug, recent.status, recent.deferred_topics,
+                counts.lesson_count, counts.completed_lesson_count,
+                ARRAY(
+                    SELECT title FROM modules WHERE course_id = recent.id ORDER BY position LIMIT 8
+                ) AS module_titles
+            FROM recent
+            LEFT JOIN sources ON sources.id = recent.source_id
+            CROSS JOIN LATERAL (
+                SELECT count(lessons.id) AS lesson_count,
+                    count(*) FILTER (WHERE progress.status = 'completed') AS completed_lesson_count
+                FROM modules
+                JOIN lessons ON lessons.module_id = modules.id
+                LEFT JOIN progress ON progress.lesson_id = lessons.id
+                WHERE modules.course_id = recent.id
+            ) AS counts
+            ORDER BY recent.created_at DESC, recent.id DESC
+            """,
+            (learner_id, exclude_course_id),
+        ).fetchall()
+    for course in courses:
+        deferred = course.pop("deferred_topics")
+        if cipher:
+            course["title"] = cipher.open_text(course["title"], "courses.title")
+            course["module_titles"] = [cipher.open_text(title, "modules.title") for title in course["module_titles"]]
+            if deferred is not None:
+                deferred = cipher.open_json(deferred, "courses.deferred_topics")
+        course["deferred_titles"] = [item["topic"] for item in (deferred or [])[:8]]
+    return courses
 
 
 def get_course_tree(conn: Connection, learner_id: int, course_id: int, *, cipher: LearnerCipher | None = None) -> dict:
@@ -1736,7 +1832,7 @@ def get_showcase_lesson(conn: Connection, lesson_id: int, *, course_id: int | No
 
 
 def delete_learner(conn: Connection, learner_id: int, *, older_than: timedelta | None = None) -> list[str]:
-    """Ziyaretçiyi ve PostgreSQL'deki bağlı kayıtlarını silip kurs thread kimliklerini döndürür.
+    """Ziyaretçiyi ve PostgreSQL'deki bağlı kayıtlarını silip kurs ve rota thread kimliklerini döndürür.
 
     Olay yazısı ve model yenilemesi öğrenci satırını koruduğu için cascade
     bu yazılar tamamlanana kadar bekler. Çağıran commit sonrası Store modelini
@@ -1748,7 +1844,7 @@ def delete_learner(conn: Connection, learner_id: int, *, older_than: timedelta |
         older_than: Varsa son görülme zamanı kilit altında bu eşiğe karşı yeniden denetlenir.
 
     Returns:
-        Silinen kursların checkpoint temizliği için gereken thread kimlikleri.
+        Silinen kurs ve rotaların checkpoint temizliği için gereken thread kimlikleri.
 
     Raises:
         LookupError: Ziyaretçi bulunamazsa veya son görülme zamanı eşikten yeniyse.
@@ -1777,8 +1873,9 @@ def delete_learner(conn: Connection, learner_id: int, *, older_than: timedelta |
             WHERE courses.learner_id = %s
             """, (learner_id,),
         ).fetchall()
+        routes = cursor.execute("SELECT thread_id FROM learning_paths WHERE learner_id = %s", (learner_id,)).fetchall()
         cursor.execute("DELETE FROM learners WHERE id = %s AND kind = 'visitor'", (learner_id,))
-    return [row["thread_id"] for row in rows] + [
+    return [row["thread_id"] for row in routes] + [row["thread_id"] for row in rows] + [
         design_thread_id(row["thread_id"], row["design_attempt"]) for row in rows if row["design_attempt"]
     ] + [
         chat_thread_id(row["thread_id"], row["lesson_id"]) for row in chats
@@ -1810,3 +1907,106 @@ def stale_visitor_ids(conn: Connection, older_than: timedelta = timedelta(days=V
             (older_than,),
         ).fetchall()
     return [row["id"] for row in rows]
+
+
+def create_learning_path(
+    conn: Connection, learner_id: int, goal: str, thread_id: str, *, cipher: LearnerCipher | None = None,
+) -> int:
+    """Görüşme satırını açar ve ziyaretçi metnini SQL'e vermeden şifreler.
+
+    Öğrenci satırı, silme işlemi bütün thread kimliklerini toplarken yeni
+    bir rotanın araya girmesini önler.
+    """
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cursor:
+        kind = get_learner_kind(conn, learner_id, key_share=True)
+        require_cipher(kind, learner_id, cipher, writing=True)
+        row = cursor.execute(
+            "INSERT INTO learning_paths (learner_id, title, goal, thread_id) VALUES (%s, %s, %s, %s) RETURNING id",
+            (learner_id, _seal_text("Yeni rota", cipher, "learning_paths.title"),
+             _seal_text(goal, cipher, "learning_paths.goal"), thread_id),
+        ).fetchone()
+        return row["id"]
+
+
+def get_learning_paths(
+    conn: Connection, learner_id: int, path_id: int | None = None, *, cipher: LearnerCipher | None = None,
+) -> list[dict]:
+    """Öğrenci rotalarını veya sahipliği denetlenmiş tek rotayı açar.
+
+    Taslaklar checkpoint'te kalır. Bu sorgu yalnız onaylı rota gövdesini
+    ve görüşmenin SQL üst bilgisini okur.
+    """
+    with conn.cursor(row_factory=dict_row) as cursor:
+        rows = cursor.execute(
+            """
+            SELECT learning_paths.*, learners.kind AS learner_kind
+            FROM learning_paths JOIN learners ON learners.id = learning_paths.learner_id
+            WHERE learner_id = %s AND (%s::numeric IS NULL OR learning_paths.id = %s)
+            ORDER BY learning_paths.id DESC
+            """,
+            (learner_id, path_id, path_id),
+        ).fetchall()
+    if path_id is not None and not rows:
+        raise LookupError("Öğrenme rotası bulunamadı.")
+    for row in rows:
+        require_cipher(row.pop("learner_kind"), learner_id, cipher, writing=False)
+        if cipher:
+            for field in ("title", "goal"):
+                row[field] = cipher.open_text(row[field], f"learning_paths.{field}")
+            if row["path"] is not None:
+                row["path"] = cipher.open_json(row["path"], "learning_paths.path")
+    return rows
+
+
+def save_path_state(
+    conn: Connection, learner_id: int, path_id: int, status: str, *,
+    path: LearningPath | None = None, cipher: LearnerCipher | None = None,
+) -> None:
+    """Durumu günceller ve onayda rota gövdesiyle başlığını aynı yazıda kaydeder."""
+    if status not in {"grilling", "proposal", "active", "done", "error"}:
+        raise ValueError("Rota durumu geçersiz.")
+    with conn.transaction():
+        kind = get_learner_kind(conn, learner_id, key_share=True)
+        require_cipher(kind, learner_id, cipher, writing=True)
+        title = _seal_text(path.title, cipher, "learning_paths.title") if path is not None else None
+        data = path.model_dump(mode="json") if path is not None else None
+        if cipher and data is not None:
+            data = cipher.seal_json(data, "learning_paths.path")
+        updated = conn.execute(
+            """
+            UPDATE learning_paths SET status = %s, title = COALESCE(%s, title), path = COALESCE(%s, path),
+                updated_at = clock_timestamp()
+            WHERE learner_id = %s AND id = %s
+            """,
+            (status, title, Jsonb(data) if data is not None else None, learner_id, path_id),
+        )
+        if not updated.rowcount:
+            raise LookupError("Öğrenme rotası bulunamadı.")
+
+
+def path_course_states(conn: Connection, learner_id: int, path_id: int | None = None) -> dict[int, dict[int, dict]]:
+    """Rota kurslarını ve derslerin tamamlanma durumunu tek sorguda toplar.
+
+    Henüz dersi oluşmamış kurs da başlamış sayılır. Eksik progress satırı
+    tamamlanma olarak sayılmaz. Sonuç rota ve aşama indeksine göre erişilir.
+    """
+    with conn.cursor(row_factory=dict_row) as cursor:
+        rows = cursor.execute(
+            """
+            SELECT courses.id, courses.path_id, courses.path_stage, courses.status,
+                count(lessons.id) > 0 AND
+                count(lessons.id) = count(*) FILTER (WHERE progress.status = 'completed') AS done
+            FROM courses
+            LEFT JOIN modules ON modules.course_id = courses.id
+            LEFT JOIN lessons ON lessons.module_id = modules.id
+            LEFT JOIN progress ON progress.lesson_id = lessons.id
+            WHERE courses.learner_id = %s AND courses.path_id IS NOT NULL
+                AND (%s::numeric IS NULL OR courses.path_id = %s)
+            GROUP BY courses.id
+            """,
+            (learner_id, path_id, path_id),
+        ).fetchall()
+    links = {}
+    for row in rows:
+        links.setdefault(row["path_id"], {})[row["path_stage"]] = row
+    return links

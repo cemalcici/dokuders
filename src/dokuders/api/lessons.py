@@ -540,7 +540,15 @@ def get_course(course_id: int, ctx: CurrentLearner) -> dict:
     """Kurs sayfasına müfredatı, kapsam raporunu ve gerekçeli ertelemeleri verir."""
     with learner_connection(ctx) as conn:
         tree = repo.get_course_tree(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+        path_info = None
+        if (path_id := tree.get("path_id")) is not None:
+            path = repo.get_learning_paths(conn, ctx.learner_id, path_id, cipher=ctx.cipher)[0]
+            path_info = {
+                "path_id": path_id, "title": path["title"], "stage_index": tree["path_stage"],
+                "stage_count": len(path["path"]["stages"]),
+            }
     return {
+        "path": path_info,
         "title": tree["title"], "goal": tree["goal"], "scope_report": tree["scope_report"],
         "deferred": tree["deferred"],
         "modules": [

@@ -13,7 +13,7 @@ from dokuders.web.curriculum import (
     DeferredTopic, PageLink, coverage_report, deferred_section, deferred_topics, document_url, glossary_table,
 )
 from dokuders.web.ui import (
-    PROFILE_PATH, alert, busy_line, chip, empty_state, link_button, page_container, safe_markdown, section_title,
+    PATHS_PATH, PROFILE_PATH, alert, busy_line, chip, empty_state, link_button, page_container, safe_markdown, section_title,
     skeleton_lines,
 )
 
@@ -113,6 +113,9 @@ class LearningState(CourseState):
     course_covered: list[CoveredTopic] = []
     course_missing: list[MissingTopic] = []
     course_notes: str = ""
+    # Kurs bir rota aşamasıysa rota sayfası bağlantısı ve "Rota: aşama k/n" etiketi.
+    path_link: str = ""
+    path_label: str = ""
     lesson_total: int = 0
     lesson_done: int = 0
     continue_href: str = ""
@@ -139,6 +142,9 @@ class LearningState(CourseState):
         """Kurs başlığını, kapsamı, modülleri ve sözlüğü ekrana hazırlar."""
         self.view_title = data["title"]
         self.goal = data["goal"]
+        path = data.get("path")
+        self.path_link = f"{PATHS_PATH}/{path['path_id']}" if path else ""
+        self.path_label = f"Rota: aşama {path['stage_index'] + 1}/{path['stage_count']}" if path else ""
         report = data["scope_report"] or {}
         self.course_covered = [CoveredTopic.model_validate(topic) for topic in report.get("covered", [])]
         self.course_missing = [MissingTopic.model_validate(topic) for topic in report.get("missing", [])]
@@ -560,6 +566,10 @@ def course_page() -> rx.Component:
                         rx.badge(rx.icon("graduation-cap", size=12), "Kurs", radius="full"),
                         rx.badge(state.course_modules.length(), " modül · ", state.lesson_total, " ders",
                                  radius="full", color_scheme="gray"),
+                        rx.cond(state.path_link != "", rx.link(
+                            rx.badge(rx.icon("route", size=12), state.path_label, radius="full", variant="outline"),
+                            href=state.path_link, underline="none",
+                        )),
                         spacing="2", wrap="wrap",
                     ),
                     rx.heading(state.view_title, as_="h1", size=rx.breakpoints(initial="7", md="8"),

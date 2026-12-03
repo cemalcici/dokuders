@@ -18,7 +18,7 @@ from dokuders import db
 from dokuders.crypto import DecryptError, LearnerCipher, derive_keys, is_sealed, new_session_token
 from dokuders.db import repo
 from dokuders.learners import BackgroundSummary
-from dokuders.lessons.schemas import CourseBrief, Curriculum, LessonContent
+from dokuders.lessons.schemas import CourseBrief, Curriculum, DeferredTopic, LessonContent, ModulePlan
 from dokuders.memory import (
     LearnerModel, ProfileUpdate, checkpointer_for, context_for_prompt, delete_learner_memory,
     get_learner_model, put_learner_model, refresh_learner_model,
@@ -151,6 +151,48 @@ def make_lesson(conn, learner_id, course_id, *, cipher=None):
     repo.save_lesson_content(conn, learner_id, lesson_id, content, "Önceki denemede girdi karıştırıldı.", cipher=cipher)
     assert repo.get_lesson_content(conn, learner_id, lesson_id, cipher=cipher) == content
     return lesson_id
+
+
+def test_learner_course_history(conn, learner_id, curriculum, cipher):
+    """Geçmişi öğrenciye, en yeni on kursa ve her başlık listesinin ilk sekizine sınırlar.
+
+    Hazır ders durumu ve eksik ilerleme satırı tamamlanan ders sayısını
+    artırmaz. Ziyaretçinin modül ve erteleme başlıkları açılmış olarak okunur.
+    """
+    owner = repo.get_owner_id(conn)
+    make_course(conn, learner_id, curriculum, cipher=cipher)
+    for index in range(9):
+        repo.create_course(
+            conn, learner_id, title=f"Önceki {index}", goal="dbt", source_slug=None,
+            thread_id=f"history-older-{index}", embedding_model="test", cipher=cipher,
+        )
+    # Depodaki geçmiş, güncel müfredat sınırlarından önce yazılan kursları da okuyabilir.
+    large_curriculum = curriculum.model_copy(update={
+        "modules": [ModulePlan.model_validate({
+            "title": f"Modül {index}", "summary": "", "page_urls": [],
+            "lessons": [{"title": f"Ders {index}", "objective": ""}],
+        }) for index in range(9)],
+        "deferred": [
+            DeferredTopic(topic=f"Konu {index}", reason="Sonraki adımda ele alınacak.") for index in range(9)
+        ],
+    })
+    latest = make_course(conn, learner_id, large_curriculum, cipher=cipher)
+    make_course(conn, owner, curriculum)
+    lesson = make_lesson(conn, learner_id, latest, cipher=cipher)
+    repo.set_progress(conn, learner_id, lesson, "completed", cipher=cipher)
+    tree = repo.get_course_tree(conn, learner_id, latest, cipher=cipher)
+    unfinished = tree["modules"][1]["lessons"][0]["id"]
+    repo.set_lesson_status(conn, learner_id, unfinished, "ready", cipher=cipher)
+    conn.execute("DELETE FROM progress WHERE lesson_id = %s", (unfinished,))
+    history = repo.learner_course_history(conn, learner_id, cipher=cipher)
+    assert history[0] == {
+        "title": "Test kursu", "source_slug": "dbt", "status": "active",
+        "lesson_count": 9, "completed_lesson_count": 1,
+        "module_titles": [f"Modül {index}" for index in range(8)],
+        "deferred_titles": [f"Konu {index}" for index in range(8)],
+    }
+    assert [row["title"] for row in history[1:]] == [f"Önceki {index}" for index in reversed(range(9))]
+    assert history[1]["lesson_count"] == history[1]["completed_lesson_count"] == 0
 
 
 def test_save_and_replace_curriculum(conn, learner_id, course_id, curriculum, cipher):
@@ -861,7 +903,7 @@ def test_stale_visitor_ids(conn, learner_id):
         repo.delete_learner(conn, learner_id, older_than=threshold)
 
 
-def test_retention_removes_eight_day_visitor_and_keeps_six_day_visitor_and_owner(conn, learner_id, course_id, monkeypatch):
+def test_retention_removes_eight_day_visitor_and_keeps_six_day_visitor_and_owner(conn, learner_id, course_id, cipher, monkeypatch):
     """TTL temizliği SQL satırlarıyla Store modelini, öğretme notunu ve checkpoint'i siler."""
     from langgraph.checkpoint.base import empty_checkpoint
 
@@ -873,7 +915,12 @@ def test_retention_removes_eight_day_visitor_and_keeps_six_day_visitor_and_owner
     conn.execute("UPDATE learners SET last_seen_at = now() - interval '8 days' WHERE id = ANY(%s)", ([learner_id, owner],))
     conn.execute("UPDATE learners SET last_seen_at = now() - interval '6 days' WHERE id = %s", (fresh,))
     thread_id = conn.execute("SELECT thread_id FROM courses WHERE id = %s", (course_id,)).fetchone()["thread_id"]
+    path_thread = f"{thread_id}:path"
+    path_id = repo.create_learning_path(conn, learner_id, "Süresi dolmuş rota", path_thread, cipher=cipher)
     store, saver = InMemoryStore(), InMemorySaver()
+    path_checkpoint = saver.put(
+        {"configurable": {"thread_id": path_thread, "checkpoint_ns": ""}}, empty_checkpoint(), {}, {},
+    )
     note_namespace = notes_namespace(learner_id)
     model_namespace = ("learner", str(learner_id))
     store.put(note_namespace, NOTE_KEY, {"content": "not"})
@@ -893,6 +940,8 @@ def test_retention_removes_eight_day_visitor_and_keeps_six_day_visitor_and_owner
     assert store.get(note_namespace, NOTE_KEY) is None
     assert store.get(model_namespace, "model") is None
     assert saver.get(checkpoint) is None
+    assert saver.get(path_checkpoint) is None
+    assert conn.execute("SELECT id FROM learning_paths WHERE id = %s", (path_id,)).fetchone() is None
 
 
 def test_visitor_creation_budget_leaves_existing_session_usable(conn, monkeypatch):
@@ -1087,6 +1136,7 @@ def test_cipher_policy_on_reads_and_writes(conn, learner_id, course_id, lesson_i
     # Olay sayfası boş olsa da öğrencinin türü denetlenir.
     for method, args in (
         (repo.get_course_tree, (course_id,)),
+        (repo.learner_course_history, ()),
         (repo.get_lesson_content, (lesson_id,)),
         (repo.events_since, (0, 0)),
     ):

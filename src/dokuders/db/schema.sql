@@ -83,6 +83,21 @@ INSERT INTO learners (kind)
 SELECT 'owner' WHERE NOT EXISTS (SELECT 1 FROM learners WHERE kind = 'owner')
 ON CONFLICT DO NOTHING;
 
+-- Görüşme ve bekleyen öneri checkpoint'te, yalnız onaylı rota bu tabloda kalır.
+-- Ziyaretçi başlığı, hedefi ve rota JSON'u SQL'e ulaşmadan şifrelenir.
+CREATE TABLE IF NOT EXISTS learning_paths (
+    id serial PRIMARY KEY,
+    learner_id int NOT NULL REFERENCES learners(id) ON DELETE CASCADE,
+    thread_id text UNIQUE NOT NULL,
+    status text NOT NULL DEFAULT 'grilling' CHECK (status IN ('grilling', 'proposal', 'active', 'done', 'error')),
+    title text NOT NULL,
+    goal text NOT NULL,
+    path jsonb,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS learning_paths_learner_idx ON learning_paths (learner_id, id);
+
 -- Öğrencinin hedefini ve kursun yaşam döngüsünü saklar. Thread ve embedding
 -- modeli kursa bağlanır ki görüşme sürdürülebilsin ve doğru koleksiyon aransın.
 CREATE TABLE IF NOT EXISTS courses (
@@ -106,6 +121,10 @@ ALTER TABLE courses ALTER COLUMN source_id DROP NOT NULL;
 ALTER TABLE courses ADD COLUMN IF NOT EXISTS brief jsonb;
 ALTER TABLE courses ADD COLUMN IF NOT EXISTS grilling_runner text;
 ALTER TABLE courses ADD COLUMN IF NOT EXISTS design_attempt int NOT NULL DEFAULT 0;
+-- Aynı aşama için eşzamanlı başlangıçlarda ikinci bir kurs satırı oluşamaz.
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS path_id int REFERENCES learning_paths(id) ON DELETE SET NULL;
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS path_stage int CHECK (path_stage BETWEEN 0 AND 5);
+CREATE UNIQUE INDEX IF NOT EXISTS courses_path_stage_idx ON courses (path_id, path_stage) WHERE path_id IS NOT NULL;
 -- Eski müfredatlar için NULL korunur ve kurs ağacında boş liste olarak okunur.
 ALTER TABLE courses ADD COLUMN IF NOT EXISTS deferred_topics jsonb;
 

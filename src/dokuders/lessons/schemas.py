@@ -369,12 +369,15 @@ class GrillingAnswer(BaseModel):
 
 
 class CourseBrief(BaseModel):
-    """Grilling sonunda kaynaklı kapsamı ve seviyenin dayanağını taşır."""
+    """Grilling sonunda kaynaklı kapsamı ve seviyenin dayanağını taşır.
+
+    Seviye onaylı öğrenme rotasından alındığında dayanak `path` olur.
+    """
 
     title: BriefText = Field(description="Kısa Türkçe kurs başlığı.")
     goal: BriefText = Field(description="Öğrencinin isteğinin bir veya iki Türkçe cümleyle ifadesi.")
     level: Literal["başlangıç", "orta", "ileri"]
-    level_basis: Literal["asked", "background_claim", "learner_model"]
+    level_basis: Literal["asked", "background_claim", "learner_model", "path"]
     source_slug: BriefText = Field(description="Kayıtlı doküman kaynağının slug değeri.")
     scope_include: list[CourseScopeEntry] = Field(description="get_toc ile gerçekten görülen en az bir bölüm, başlık ve URL.")
     scope_exclude: list[BriefText] = Field(description="Öğrencinin kapsam dışında bıraktığı konular.")
@@ -426,3 +429,62 @@ class ScopeReport(BaseModel):
     covered: list[CoveredTopic]
     missing: list[MissingTopic]
     notes: str
+
+
+class PathFocus(CourseScopeEntry):
+    """Odak sayfasının TOC bölümünü, başlığını, adresini ve kayıtlı kaynak slug'ını taşır.
+
+    Sayfanın gerçekten görüldüğünü rota aracı çalışmanın checkpoint'inde denetler.
+    Kök bölüm için boş bölüm yolu geçerlidir.
+    """
+
+    source_slug: str
+    title: str
+    url: str
+
+
+class PathStage(BaseModel):
+    """Tek kayıtlı kaynakla işlenecek bir kursun hedefini ve sıralamadaki yerini belirtir."""
+
+    title: BriefText
+    source_slug: BriefText
+    goal: BriefText
+    focus: list[PathFocus]
+    why_here: BriefText
+    skip: bool = False
+    skip_reason: BriefText | None = None
+
+    @field_validator("focus")
+    @classmethod
+    def limit_focus(cls, value: list[PathFocus]) -> list[PathFocus]:
+        """Sağlayıcı araç şemasını daraltmadan bir ile altı odak sayfası ister."""
+        if not 1 <= len(value) <= 6:
+            raise ValueError("Bir aşamada bir ile altı odak sayfası olmalı.")
+        return value
+
+    @model_validator(mode="after")
+    def explain_skip(self):
+        """Öğrenci modeline dayanarak atlanan aşamaya görünür gerekçe ister."""
+        if self.skip and self.skip_reason is None:
+            raise ValueError("Atlanan aşamanın gerekçesi gerekli.")
+        return self
+
+
+class LearningPath(BaseModel):
+    """Ortak hedefi, ön koşul sırasındaki kursları ve gerçek görüşme cevaplarını taşır."""
+
+    title: BriefText
+    goal: BriefText
+    level: Literal["başlangıç", "orta", "ileri"]
+    stages: list[PathStage]
+    answers: list[GrillingAnswer]
+
+    @field_validator("stages")
+    @classmethod
+    def validate_stages(cls, value: list[PathStage]) -> list[PathStage]:
+        """Rota uzunluğunu sınırlar ve açılabilecek en az bir kurs bırakır."""
+        if not 2 <= len(value) <= 6:
+            raise ValueError("Bir rotada iki ile altı aşama olmalı.")
+        if all(stage.skip for stage in value):
+            raise ValueError("En az bir aşama atlanmamalı.")
+        return value

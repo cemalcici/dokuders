@@ -834,3 +834,224 @@ def test_identity_change_clears_deferred(courses, learning):
 
     asyncio.run(state._forget_identity())
     assert state.deferred == [] and view.course_deferred == []
+
+
+PATH_STAGES = [
+    {"title": "dbt temelleri", "source_slug": "dbt", "goal": "Modeller", "why_here": "Temel.",
+     "focus": [{"source_slug": "dbt", "section": "", "title": "Models", "url": "https://docs.getdbt.com/m.md"}],
+     "skip": True, "skip_reason": "Quiz sonuçların temelleri gösteriyor."},
+    {"title": "Spark temelleri", "source_slug": "spark", "goal": "Spark SQL", "why_here": "Önce Spark.",
+     "focus": [{"source_slug": "spark", "section": "sql", "title": "SQL", "url": "https://spark.apache.org/sql"}],
+     "skip": False, "skip_reason": None},
+    {"title": "dbt'yi Spark'a bağlamak", "source_slug": "dbt", "goal": "Adapter", "why_here": "Spark'tan sonra.",
+     "focus": [{"source_slug": "dbt", "section": "", "title": "Spark setup", "url": "https://docs.getdbt.com/s"}],
+     "skip": False, "skip_reason": None},
+]
+
+
+def path_root(courses):
+    """Kök state altında rota state'ini kurar."""
+    from reflex.state import State
+
+    from dokuders.web import paths
+
+    root = State(_reflex_internal_init=True)
+    return paths, root, asyncio.run(root.get_state(paths.PathState))
+
+
+def test_path_state_transitions(courses, monkeypatch):
+    """Rota soru → öneri → aktif geçişlerini ve servis argümanlarını sınar."""
+    paths, _, state = path_root(courses)
+    calls = []
+    question = {"type": "question", "number": 1, "question": "Spark deneyimin?", "why": "Seviye için.",
+                "options": ["Hiç", "Biraz"], "suggested": 0}
+    active = [stage | {"index": index, "course_id": 11 if index == 1 else None,
+                       "state": ["skipped", "in_progress", "not_started"][index]}
+              for index, stage in enumerate(PATH_STAGES)]
+    replies = [
+        {"path_id": 3, "status": "grilling", "running": True},
+        {"path_id": 3, "status": "active", "stages": active,
+         "path": {"title": "dbt + Spark", "goal": "dbt'yi Spark'ta çalıştır", "stages": PATH_STAGES}},
+    ]
+
+    def call(identity, operation, **kwargs):
+        """Servis çağrısını kaydeder ve sıradaki yanıtı verir."""
+        calls.append((operation, kwargs))
+        return replies.pop(0)
+
+    monkeypatch.setattr(paths, "call_service", call)
+    state.path_id = 3
+    state._apply({"path_id": 3, "status": "grilling", "question": question, "progress": [{"text": "Soru soruluyor"}]})
+    assert state.path_view == "grilling" and state.q_number == 1 and state.q_options[0].label == "Hiç (Önerilen)"
+    assert state.path_progress == "Soru soruluyor"
+
+    event = asyncio.run(paths.PathState.answer.fn(state, 1, "Hiç"))
+    assert calls[-1] == (paths.service.answer_path, {"path_id": 3, "answer": "Hiç", "number": 1})
+    assert state.path_running and event is not None and not state.path_busy
+
+    state._apply({"path_id": 3, "status": "proposal", "proposal": {
+        "title": "dbt + Spark", "goal": "dbt'yi Spark'ta çalıştır", "stages": PATH_STAGES, "proposal_number": 1}})
+    assert state.path_view == "proposal" and state.proposal_no == 1 and not state.path_running
+    assert [stage.skipped for stage in state.stages] == [True, False, False] and state.stages[0].state == ""
+    asyncio.run(paths.PathState.decide.fn(state, 1, "reject", "  "))
+    assert state.path_warning and len(calls) == 1
+    asyncio.run(paths.PathState.decide.fn(state, 2, "approve"))
+    assert len(calls) == 1
+
+    assert asyncio.run(paths.PathState.decide.fn(state, 1, "approve")) is None
+    assert calls[-1][1] == {"path_id": 3, "decision": "approve", "message": None, "proposal_number": 1}
+    assert state.path_view == "active" and state.path_title == "dbt + Spark"
+    assert [stage.state for stage in state.stages] == ["skipped", "in_progress", "not_started"]
+
+
+def test_path_stage_views_and_errors(courses):
+    """Aşama kartı durumlarını, sıra dışı uyarısını, kurs bağlantısını ve hata/yeniden denemeyi sınar."""
+    paths, _, state = path_root(courses)
+    stages = [stage | {"state": value, "course_id": course}
+              for stage, (value, course) in zip(PATH_STAGES, [("skipped", None), ("done", 4), ("not_started", None)])]
+    views = paths.stage_views(stages)
+    assert [view.ahead for view in views] == [False, False, False]
+    assert views[1].course_href == "/kurs/4" and views[0].skip_reason and views[2].course_href == ""
+    assert views[0].focus[0].url == "https://docs.getdbt.com/m"
+    views = paths.stage_views([stages[0], stages[2] | {"index": 2}, stages[1]])
+    assert [view.ahead for view in views] == [False, False, True]
+
+    state._apply({"path_id": 3, "status": "error", "message": "Son adım tamamlanamadı.",
+                  "retry": {"type": "answer", "number": 2}})
+    assert state.path_view == "error" and state.path_can_retry and state._path_retry["number"] == 2
+    state.path_view = "loading"
+    assert state._failed(LookupError("yok")) == "" and state.path_view == "missing"
+    state.path_view = "loading"
+    assert state._failed(courses.HTTPException(404, "Öğrenci veya kurs bulunamadı.")) == ""
+    assert state.path_view == "missing"
+
+
+def test_path_page_without_identity_and_bad_id(courses, monkeypatch):
+    """Kimliksiz rota sayfası kilit kartına, sayısal olmayan kimlik boş duruma düşer."""
+    from reflex.istate.data import ReflexURL, RouterData
+
+    monkeypatch.delenv("DOKUDERS_LOCAL_OWNER", raising=False)
+    paths, root, state = path_root(courses)
+    monkeypatch.setattr(paths, "call_service", lambda *args, **kwargs: pytest.fail("servis çağrılmamalı"))
+    root.router = RouterData(url=ReflexURL("http://localhost/rota/7"))
+    asyncio.run(paths.PathState.load_path.fn(state))
+    assert state.path_view == "locked" and state.path_id == 7
+    asyncio.run(paths.PathState.load_list.fn(state))
+    assert state.rows_status == "locked"
+    root.router = RouterData(url=ReflexURL("http://localhost/rota/abc"))
+    asyncio.run(paths.PathState.load_path.fn(state))
+    assert state.path_view == "missing"
+
+
+def test_path_mode_starts_path(courses, monkeypatch):
+    """Yeni kurs formunda rota seçimi rota servisini çağırır ve rota sayfasına yönlendirir."""
+    state = courses.CourseState(_reflex_internal_init=True)
+    calls = []
+    monkeypatch.setattr(courses, "call_service",
+                        lambda identity, operation, **kwargs: calls.append((operation, kwargs)) or {"path_id": 8})
+    courses.CourseState.select_mode.fn(state, "bilinmeyen")
+    assert state.mode == "course"
+    courses.CourseState.select_mode.fn(state, "path")
+    event = asyncio.run(courses.CourseState.start.fn(state, {"goal": "dbt'yi Spark'ta çalıştır", "source": "dbt"}))
+    assert calls == [(courses.path_service.start_path, {"goal": "dbt'yi Spark'ta çalıştır"})]
+    assert "/rota/8" in str(event) and state.course_id == 0
+
+
+def test_identity_change_clears_path_state(courses):
+    """Kimlik değişince rota görüşmesi, aşamalar ve liste boşalır; ziyaret sayacı ileri gider."""
+    paths, root, path = path_root(courses)
+    course = asyncio.run(root.get_state(courses.CourseState))
+    path._apply({"path_id": 3, "status": "proposal", "proposal": {
+        "title": f"{SENTINEL} rota", "goal": SENTINEL, "stages": PATH_STAGES, "proposal_number": 1}})
+    path.q_text, path._path_text, path._path_visit = f"{SENTINEL} soru", SENTINEL, 2
+    path.path_rows = [paths.PathRow("/rota/3", SENTINEL, "active", "Sürüyor", "1/3 aşama")]
+    asyncio.run(course._forget_identity())
+    assert path.path_view == "loading" and not path.stages and not path.path_rows and not path._path_text
+    assert path._path_visit == 3 and SENTINEL not in serialized(root)
+
+
+def held_service(reply):
+    """Servis yanıtını test serbest bırakana kadar bekleten sahte `asyncio.to_thread` ve olaylarını verir."""
+    started, release, calls = asyncio.Event(), asyncio.Event(), []
+
+    async def held(_func, _identity, operation, **kwargs):
+        """Çağrıyı kaydeder, serbest bırakılınca sabit yanıtı döndürür."""
+        calls.append(operation)
+        started.set()
+        await release.wait()
+        return reply
+
+    return held, started, release, calls
+
+
+def test_late_stage_start_after_page_change_does_not_redirect(courses, monkeypatch):
+    """Aşama yanıtı öğrenci profile geçtikten sonra gelirse yönlendirmez; geç yoklama servis çağırmaz."""
+    from reflex.istate.data import ReflexURL, RouterData
+
+    paths, root, state = path_root(courses)
+    held, started, release, calls = held_service({"course_id": 5, "status": "ready"})
+    monkeypatch.setattr(paths.asyncio, "to_thread", held)
+    root.router = RouterData(url=ReflexURL("http://localhost/rota/7"))
+    state.path_id, state.path_view = 7, "active"
+
+    async def scenario():
+        """Aşamayı başlatır, yanıt beklerken sayfayı değiştirir, sonra yanıtı bırakır."""
+        job = asyncio.create_task(paths.PathState.start_stage.fn(state, 1))
+        await started.wait()
+        root.router = RouterData(url=ReflexURL("http://localhost/profil"))
+        release.set()
+        return await job
+
+    assert asyncio.run(scenario()) is None and not state.path_busy
+    state.path_running = True
+    asyncio.run(paths.PathState.poll_path.fn(state, 7))
+    assert calls == [paths.service.start_stage] and state.path_running
+
+
+def test_late_stage_start_after_identity_change_is_dropped(courses, monkeypatch):
+    """Aşama yanıtı kimlik değiştikten sonra gelirse ne yazılır ne yönlendirir."""
+    from reflex.istate.data import ReflexURL, RouterData
+
+    paths, root, state = path_root(courses)
+    course = asyncio.run(root.get_state(courses.CourseState))
+    held, started, release, _ = held_service({"course_id": 5, "status": "ready"})
+    monkeypatch.setattr(paths.asyncio, "to_thread", held)
+    root.router = RouterData(url=ReflexURL("http://localhost/rota/7"))
+    state.path_id, state.path_view = 7, "active"
+
+    async def scenario():
+        """Aşamayı başlatır, yanıt beklerken kimliği unutturur, sonra yanıtı bırakır."""
+        job = asyncio.create_task(paths.PathState.start_stage.fn(state, 1))
+        await started.wait()
+        await course._forget_identity()
+        release.set()
+        return await job
+
+    assert asyncio.run(scenario()) is None
+    assert state.path_view == "loading" and state.path_id == 0 and not state.path_busy
+
+
+def test_poll_failure_offers_status_reload(courses, monkeypatch):
+    """Geçici yoklama hatası "Durumu yenile"yi açar; yeniden yükleme yalnız `get_path` çağırır ve bayrağı kapatır."""
+    from reflex.istate.data import ReflexURL, RouterData
+
+    from dokuders.web.app import app
+
+    paths, root, state = path_root(courses)
+    root.router = RouterData(url=ReflexURL("http://localhost/rota/7"))
+    state.path_id, state.path_view, state.path_running = 7, "grilling", True
+    session = state.router.session
+    namespace = SimpleNamespace(token_to_sid={session.client_token: session.session_id})
+    monkeypatch.setattr(type(app), "event_namespace", property(lambda _: namespace))
+    monkeypatch.setattr(paths, "POLL_SECONDS", 0)
+    monkeypatch.setattr(paths, "call_service", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("yok")))
+    asyncio.run(paths.PathState.poll_path.fn(state, 7))
+    assert state.path_stalled and state.path_error and not state.path_running
+
+    calls = []
+    monkeypatch.setattr(paths, "call_service", lambda identity, operation, **kwargs: calls.append(operation) or {
+        "path_id": 7, "status": "grilling", "question": {"number": 1, "question": "S?", "why": "W", "options": ["A"],
+                                                          "suggested": 0}})
+    monkeypatch.setattr(paths.PathState, "_refresh_access", lambda self: True)
+    asyncio.run(paths.PathState.load_path.fn(state))
+    assert calls == [paths.service.get_path] and not state.path_stalled and state.q_number == 1

@@ -5,6 +5,7 @@ from reflex_components_core.react_router.dom import ReactRouterLink
 
 HOME_PATH = "/"
 NEW_COURSE_PATH = "/yeni-kurs"
+PATHS_PATH = "/rota"
 STATUS_PATH = "/durum"
 PROFILE_PATH = "/profil"
 SHOWCASE_PATH = "/vitrin"
@@ -90,7 +91,9 @@ def brand() -> rx.Component:
         rx.flex(
             rx.center(rx.icon("book-open-check", size=18, aria_hidden="true"),
                       class_name="dd-mark", width="2rem", height="2rem", border_radius="var(--radius-3)"),
-            rx.text("dokuders", weight="bold", size="4", color="var(--gray-12)", letter_spacing="-0.02em"),
+            # Dar ekranda yalnız işaret kalır; gezinme simgeleri yatay taşmasın.
+            rx.text("dokuders", weight="bold", size="4", color="var(--gray-12)", letter_spacing="-0.02em",
+                    display=rx.breakpoints(initial="none", sm="inline")),
             spacing="2", align="center",
         ),
         href=HOME_PATH, aria_label="dokuders ana sayfa", underline="none",
@@ -106,6 +109,7 @@ def header() -> rx.Component:
                 nav_link("Ana sayfa", HOME_PATH, "house"),
                 nav_link("Örnek kurs", SHOWCASE_PATH, "library"),
                 nav_link("Yeni kurs", NEW_COURSE_PATH, "circle-plus"),
+                nav_link("Rotalarım", PATHS_PATH, "route"),
                 nav_link("Seni tanıyorum", PROFILE_PATH, "user-round"),
                 nav_link("Durum", STATUS_PATH, "activity"),
                 rx.color_mode.button(aria_label="Açık veya koyu temaya geç", size="2", variant="ghost"),

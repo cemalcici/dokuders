@@ -5,12 +5,14 @@ import os
 import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import reflex as rx
 from fastapi import HTTPException
 from pydantic import ValidationError
 
 from dokuders.api import courses as service
+from dokuders.api import paths as path_service
 from dokuders.api.background import MAX_PDF_BYTES, MAX_TEXT_CHARS, validate_pdf, validate_text
 from dokuders.api.learner import resolve_learner, start_visitor_session, verify_owner_key
 from dokuders.config import ALLOWED_LLMS, LLM_PRICES
@@ -21,7 +23,7 @@ from dokuders.web.curriculum import (
     module_card,
 )
 from dokuders.web.ui import (
-    NEW_COURSE_PATH, PROFILE_PATH, SHOWCASE_PATH, alert, busy_line, chip, empty_state, link_button, page_container, page_header,
+    NEW_COURSE_PATH, PATHS_PATH, PROFILE_PATH, SHOWCASE_PATH, alert, busy_line, chip, empty_state, link_button, page_container, page_header,
     section_title, skeleton_lines,
 )
 
@@ -123,6 +125,8 @@ class CourseState(rx.State):
 
     course_id: int = 0
     model: str = ALLOWED_LLMS[0]
+    # Yeni kurs formundaki seçim: "course" tek kurs, "path" öğrenme rotası. Kişisel veri değildir.
+    mode: str = "course"
     sources: list[Choice] = []
     claims: list[str] = []
     busy: bool = False
@@ -179,6 +183,7 @@ class CourseState(rx.State):
         `async with self` içinde çağrılır; alt state'ler döngüyü önlemek için içeride içe aktarılır.
         """
         from dokuders.web.learning import LearningState
+        from dokuders.web.paths import PathState
         from dokuders.web.profile import ProfileState
 
         self._identity_version += 1
@@ -193,6 +198,10 @@ class CourseState(rx.State):
         request = profile._profile_request
         profile.reset()
         profile._profile_request = request + 1
+        path = await self.get_state(PathState)
+        path_visit = path._path_visit
+        path.reset()
+        path._path_visit = path_visit + 1
 
     def _failed(self, error: Exception) -> str:
         """Hata metnini döndürür; OpenRouter anahtarı reddettiyse anahtarı bellekten bırakır.
@@ -268,6 +277,7 @@ class CourseState(rx.State):
         döngüyü önlemek üzere içeride içe aktarılır.
         """
         from dokuders.web.learning import LearningState
+        from dokuders.web.paths import PathState
         from dokuders.web.profile import ProfileState
 
         parts = self.router.url.path.strip("/").split("/")
@@ -275,6 +285,8 @@ class CourseState(rx.State):
             return None
         if "kurs" in parts:
             return LearningState.load_learning
+        if "rota" in parts:
+            return PathState.load_path if parts[-1] != "rota" else PathState.load_list
         if parts[-1:] == ["profil"]:
             return ProfileState.load_profile
         return CourseState.load(False)
@@ -484,9 +496,19 @@ class CourseState(rx.State):
         if model in ALLOWED_LLMS:
             self.model = model
 
+    @rx.event
+    def select_mode(self, mode: str):
+        """Formun tek kurs mu öğrenme rotası mı açacağını seçer; bilinmeyen değeri yok sayar."""
+        if mode in {"course", "path"}:
+            self.mode = mode
+
     @rx.event(background=True)
     async def start(self, form: dict[str, str]):
-        """Hedef ve kaynakla ilk kurs adımını açıp kimliği URL'ye yazar."""
+        """Hedef ve kaynakla ilk kurs adımını açıp kimliği URL'ye yazar.
+
+        Öğrenme rotası seçiliyse kaynak alanı yok sayılır: rota görüşmesi arka planda
+        başlar ve sayfa rota ekranına geçer; aşama kaynaklarını rota ajanı seçer.
+        """
         async with self:
             if self.busy or self.course_id:
                 return None
@@ -496,11 +518,16 @@ class CourseState(rx.State):
                 self.warning = "Önce ne öğrenmek istediğini yaz."
                 return None
             source = form.get("source", AUTO_SOURCE)
+            path_mode = self.mode == "path"
             identity = self._identity()
             url = self.router.url
-            self._set_busy("Ajan düşünüyor…")
+            self._set_busy("Rota görüşmesi açılıyor…" if path_mode else "Ajan düşünüyor…")
 
         async with self._busy_work(identity):
+            if path_mode:
+                step = await asyncio.to_thread(call_service, identity, path_service.start_path, goal=goal)
+                async with self._fresh(identity):
+                    return rx.redirect(f"{PATHS_PATH}/{step['path_id']}")
             request = service.CourseRequest(goal=goal, source_slug=None if source == AUTO_SOURCE else source)
             step = await asyncio.to_thread(call_service, identity, service.start_course, request)
             async with self._fresh(identity):
@@ -746,14 +773,45 @@ def background_form() -> rx.Component:
     )
 
 
+def mode_choice() -> rx.Component:
+    """Tek kurs ile öğrenme rotası arasındaki seçimi kısa açıklamalı kartlarla gösterir."""
+    def option(value: str, icon: str, title: str, text: str) -> rx.Component:
+        """Başlığı ve tek satırlık açıklamasıyla bir seçim kartı."""
+        return rx.radio_cards.item(
+            rx.flex(
+                rx.icon(icon, size=18, color="var(--accent-11)", aria_hidden="true", flex_shrink="0"),
+                rx.flex(rx.text(title, weight="bold", size="2"), rx.text(text, size="1", color_scheme="gray"),
+                        direction="column", spacing="1"),
+                spacing="3", align="start", width="100%",
+            ),
+            value=value,
+        )
+
+    return rx.flex(
+        rx.text("Ne oluşturalım?", size="2", weight="medium", id="mode-label"),
+        rx.radio_cards.root(
+            option("course", "graduation-cap", "Tek kurs", "Tek doküman kaynağında, tek konuda bir kurs."),
+            option("path", "route", "Öğrenme rotası", "Birden çok araç ya da geniş hedef için aşamalı yol."),
+            value=CourseState.mode, on_value_change=CourseState.select_mode,
+            columns=rx.breakpoints(initial="1", sm="2"), aria_labelledby="mode-label", width="100%",
+        ),
+        direction="column", spacing="2",
+    )
+
+
 def course_form() -> rx.Component:
-    """Hedefi, belge kaynağını ve modeli seçerek yeni kurs başlatır."""
+    """Hedefi, belge kaynağını ve modeli seçerek yeni kurs ya da öğrenme rotası başlatır."""
+    path_mode = CourseState.mode == "path"
     return rx.form(
         rx.flex(
+            mode_choice(),
             field_label("Ne öğrenmek istiyorsun?", "goal"),
             rx.text_area(
                 id="goal", name="goal", rows="4", max_length=2000, size="3",
-                placeholder="Örneğin, PySpark ile birim testi yazmayı öğrenmek istiyorum.",
+                placeholder=rx.cond(
+                    path_mode, "Örneğin, dbt'yi biliyorum; dbt'yi Spark üzerinde çalıştırmak istiyorum.",
+                    "Örneğin, PySpark ile birim testi yazmayı öğrenmek istiyorum.",
+                ),
             ),
             rx.flex(
                 field_label("Doküman kaynağı", "source", "İsteğe bağlı"),
@@ -766,9 +824,10 @@ def course_form() -> rx.Component:
                     ),
                     name="source", default_value=AUTO_SOURCE,
                 ),
-                direction="column", spacing="2",
+                direction="column", spacing="2", display=rx.cond(path_mode, "none", "flex"),
             ),
-            rx.button(rx.icon("sparkles", size=16), "Başlat", type="submit", size="3",
+            rx.button(rx.icon(rx.cond(path_mode, "route", "sparkles"), size=16),
+                      rx.cond(path_mode, "Rotayı başlat", "Başlat"), type="submit", size="3",
                       disabled=CourseState.busy, loading=CourseState.busy),
             direction="column", spacing="4",
         ),
@@ -1072,26 +1131,36 @@ def stage_tracker() -> rx.Component:
     )
 
 
-def question_card() -> rx.Component:
-    """Numaralı soruyu, gerekçesini ve cevap seçeneklerini gösterir."""
+def question_card(view=None, answer=None, label: str = "Tanışma görüşmesi") -> rx.Component:
+    """Numaralı soruyu, gerekçesini ve cevap seçeneklerini gösterir.
+
+    Kurs ve rota görüşmesi aynı kartı kullanır. `view` soru alanlarını (`number`,
+    `question`, `why`, `options`, `busy`, `retry`) taşır; `answer(number, text)` olay
+    üretir, `text=None` kayıtlı cevabı yeniden gönderir. Varsayılan kurs görüşmesidir.
+    """
+    if view is None:
+        view = SimpleNamespace(
+            number=CourseState.question_number, question=CourseState.question, why=CourseState.why,
+            options=CourseState.options, busy=CourseState.busy, retry=CourseState.can_retry_answer,
+        )
+        answer = lambda number, text: CourseState.submit_answer(CourseState.course_id, number, text)  # noqa: E731
     return rx.card(
         rx.flex(
             rx.flex(
-                rx.badge(rx.icon("message-circle-question", size=12), "Soru ", CourseState.question_number,
-                         size="2", radius="full"),
-                rx.text("Tanışma görüşmesi", size="1", color_scheme="gray"),
+                rx.badge(rx.icon("message-circle-question", size=12), "Soru ", view.number, size="2", radius="full"),
+                rx.text(label, size="1", color_scheme="gray"),
                 spacing="2", align="center",
             ),
-            rx.heading(CourseState.question, as_="h2", size="6", line_height="1.3"),
+            rx.heading(view.question, as_="h2", size="6", line_height="1.3"),
             rx.flex(
                 rx.icon("lightbulb", size=14, color="var(--gray-a9)", aria_hidden="true", flex_shrink="0",
                         margin_top="0.2rem"),
-                rx.text(CourseState.why, size="2", color_scheme="gray"),
+                rx.text(view.why, size="2", color_scheme="gray"),
                 spacing="2",
             ),
             rx.flex(
                 rx.foreach(
-                    CourseState.options,
+                    view.options,
                     lambda option: rx.button(
                         rx.icon(rx.cond(option.label != option.value, "star", "circle"), size=16, aria_hidden="true",
                                 flex_shrink="0"),
@@ -1101,19 +1170,17 @@ def question_card() -> rx.Component:
                         variant=rx.cond(option.label != option.value, "soft", "surface"), size="3",
                         color_scheme=rx.cond(option.label != option.value, "teal", "gray"),
                         class_name="dd-option", data_suggested=rx.cond(option.label != option.value, "true", "false"),
-                        disabled=CourseState.busy,
-                        on_click=CourseState.submit_answer(CourseState.course_id, CourseState.question_number,
-                                                           option.value),
+                        disabled=view.busy,
+                        on_click=answer(view.number, option.value),
                     ),
                 ),
                 direction="column", spacing="2",
             ),
             rx.cond(
-                CourseState.can_retry_answer,
+                view.retry,
                 rx.button(
                     rx.icon("rotate-ccw", size=14), "Cevabı yeniden gönder", variant="outline",
-                    disabled=CourseState.busy, width="fit-content",
-                    on_click=CourseState.submit_answer(CourseState.course_id, CourseState.question_number, None),
+                    disabled=view.busy, width="fit-content", on_click=answer(view.number, None),
                 ),
             ),
             rx.form(
@@ -1122,15 +1189,13 @@ def question_card() -> rx.Component:
                     rx.flex(
                         rx.input(id="other", name="other", max_length=500, size="3", flex="1", min_width="12rem"),
                         rx.button(rx.icon("send", size=14), "Cevabı gönder", type="submit", size="3",
-                                  disabled=CourseState.busy),
+                                  disabled=view.busy),
                         spacing="2", wrap="wrap",
                     ),
                     direction="column", spacing="2",
                 ),
-                key=CourseState.question_number.to_string(),
-                on_submit=lambda form: CourseState.submit_answer(
-                    CourseState.course_id, CourseState.question_number, form.to(dict[str, str])["other"],
-                ),
+                key=view.number.to_string(),
+                on_submit=lambda form: answer(view.number, form.to(dict[str, str])["other"]),
             ),
             direction="column", spacing="4",
         ),

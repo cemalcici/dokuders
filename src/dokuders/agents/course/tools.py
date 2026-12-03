@@ -47,12 +47,13 @@ def get_toc(
     source = next((item for item in list_sources() if item["docs_url"].rstrip("/") == url.rstrip("/")), None)
     run = runtime.config.get("configurable", {})
     design_source = run.get("design_source")
-    if source is None or (design_source is not None and source["slug"] != design_source):
+    fixed_source = design_source or run.get("fixed_source")
+    if source is None or (fixed_source is not None and source["slug"] != fixed_source):
         return Command(update={"messages": [ToolMessage(
             name="get_toc", tool_call_id=runtime.tool_call_id, status="error",
             content="list_sources ile bulunan kayıtlı bir docs_url kullan.",
         )]})
-    if design_source is not None:
+    if design_source is not None or run.get("path_run"):
         get_stream_writer()({"stage": "discovery", "text": f"İçindekiler okunuyor: {source['name']}"})
     toc = asyncio.run(call_mcp_tool("get_toc", url=source["docs_url"], section=section, query=query, limit=limit))
     entries = [
@@ -101,6 +102,8 @@ def ask_learner(
 
     Sayaç yalnız cevaplanmış kesintilerden sonra ilerler. LangGraph aynı
     tool'u resume sırasında yeniden başlattığında soru numarası değişmez.
+    Kurs kaydından bağlanan rota kimliği varsa üçüncü soru kesinti açmadan
+    reddedilir. Genel güvenlik sınırı sekiz sorudur.
 
     Args:
         question: Öğrenciye gösterilecek Türkçe soru.
@@ -113,6 +116,10 @@ def ask_learner(
     Returns:
         Geçersiz çağrıda düzeltme mesajı, cevapta sayaç ve cevap mesajı.
     """
+    number = runtime.state.get("question_count", 0) + 1
+    if number > 2 and runtime.config.get("configurable", {}).get("path_id") is not None:
+        return "Rota aşamasında iki soru sınırı doldu; eldeki cevaplarla brief'i bitir."
+
     # Kesintiden önce hataları modele bildir ki aynı soruyu düzeltebilsin.
     if not 2 <= len(options) <= 4 or not 0 <= suggested < len(options):
         return "İki ile dört seçenek ver ve öneri için geçerli bir indeks seç."
@@ -120,7 +127,6 @@ def ask_learner(
         return "Soruyu, gerekçeyi ve en fazla 500 karakterlik seçenekleri boş bırakma."
 
     # Güvenlik sınırı, gerçek soru sınırı SKILL.md içinde.
-    number = runtime.state.get("question_count", 0) + 1
     if number > 8:
         return "Sekiz soruluk güvenlik sınırı doldu. Eldeki cevaplarla görüşmeyi bitir."
 
