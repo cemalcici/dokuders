@@ -46,7 +46,9 @@ services:
       # Güvenli oturum çerezini etkinleştirir ve API dokümantasyon rotalarını kapatır.
       DOKUDERS_SECURE_COOKIE: "1"
       DOKUDERS_DISABLE_VISITOR_CLEANUP: ${DOKUDERS_DISABLE_VISITOR_CLEANUP:-0}
-      PG_DSN: ${PG_DSN:?PG_DSN tanımlanmalı}
+      # Parola tek yerden gelir; elle yazılan DSN'deki biçim hataları (tırnak, eksik önek) web'i düşürüyordu.
+      # POSTGRES_PASSWORD yalnız URL'de güvenli karakterler içermeli (openssl rand -hex 32).
+      PG_DSN: postgresql://postgres:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD tanımlanmalı}@postgres:5432/dokuders
       OWNER_KEY: ${OWNER_KEY:?OWNER_KEY tanımlanmalı}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?OPENROUTER_API_KEY tanımlanmalı}
       MCP_URL: http://mcp:8001/mcp
