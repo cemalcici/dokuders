@@ -1196,7 +1196,6 @@ def page() -> rx.Component:
         page_header(
             "Yeni kurs",
             "Hedefini yaz; kısa bir görüşme, kapsam raporu ve senin onayınla dokümandan kurs hazırlanır.",
-            "Kurs oluştur", "sparkles",
         ),
         rx.cond(CourseState.busy, busy_line(CourseState.busy_text)),
         rx.cond(CourseState.warning, alert(CourseState.warning, tone="amber", icon="triangle-alert")),
@@ -1227,7 +1226,7 @@ def owner_page() -> rx.Component:
     """
     state = CourseState
     return page_container(
-        page_header("Giriş", "Kurulum şifrenle gir", "Giriş", "log-in"),
+        page_header("Giriş", "Kurulum şifrenle gir"),
         access_bar(),
         rx.cond(
             state.access == "none",
@@ -1285,7 +1284,7 @@ def courses_page() -> rx.Component:
     """Sahibin kurslarını en yeniden eskiye basit bir liste olarak gösterir."""
     state = CourseState
     return page_container(
-        page_header("Kurslarım", "Bu kurulumda açtığın kurslar, en yeniden eskiye.", "Kurslar", "book-open"),
+        page_header("Kurslarım", "Bu kurulumda açtığın kurslar, en yeniden eskiye."),
         access_bar(),
         rx.cond(state.courses_status == "error", alert(state.error)),
         rx.match(

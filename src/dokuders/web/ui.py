@@ -65,10 +65,7 @@ body { -webkit-font-smoothing: antialiased; }
   background: color-mix(in oklab, var(--color-background) 82%, transparent); }
 .dd-nav-link { color: var(--gray-11); text-decoration: none; padding: .4rem .6rem; border-radius: var(--radius-2); }
 .dd-nav-link:hover { color: var(--gray-12); background: var(--gray-a3); text-decoration: none; }
-.dd-hero { background:
-  radial-gradient(60rem 30rem at 85% -10%, var(--accent-a4), transparent 60%),
-  radial-gradient(40rem 24rem at -10% 10%, var(--accent-a2), transparent 60%); }
-.dd-mark { background: linear-gradient(135deg, var(--accent-9), var(--accent-11)); color: var(--accent-contrast); }
+.dd-mark { background: var(--accent-9); color: var(--accent-contrast); }
 .dd-lift { transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease; }
 .dd-lift:hover { transform: translateY(-1px); box-shadow: var(--shadow-3); }
 /* Alan kenarı zeminden en az 3:1 ayrılır. */
@@ -270,14 +267,9 @@ def page_container(*children, width: str = "48rem", **props) -> rx.Component:
     )
 
 
-def page_header(title, subtitle=None, eyebrow=None, icon: str | None = None) -> rx.Component:
-    """Sayfa başlığını, üst etiketi ve açıklamayı tutarlı ölçekle çizer."""
+def page_header(title, subtitle=None) -> rx.Component:
+    """Sayfa başlığını ve açıklamayı tutarlı ölçekle çizer."""
     return rx.flex(
-        rx.flex(
-            rx.icon(icon, size=14, aria_hidden="true") if icon else rx.fragment(),
-            rx.text(eyebrow, size="2", weight="medium"),
-            spacing="1", align="center", color="var(--accent-11)",
-        ) if eyebrow is not None else rx.fragment(),
         rx.heading(title, as_="h1", size=rx.breakpoints(initial="7", md="8"), letter_spacing="-0.02em"),
         rx.text(subtitle, size="3", color_scheme="gray", max_width="40rem") if subtitle is not None else rx.fragment(),
         direction="column", spacing="2",

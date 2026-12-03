@@ -692,8 +692,7 @@ def list_page() -> rx.Component:
     """Öğrencinin rotalarını basit bir liste olarak gösterir."""
     state = PathState
     return page_container(
-        page_header("Rotalarım", "Birden çok araç ya da geniş hedef için açtığın aşamalı yollar.", "Öğrenme rotası",
-                    "route"),
+        page_header("Rotalarım", "Birden çok araç ya da geniş hedef için açtığın aşamalı yollar."),
         access_bar(),
         rx.cond(state.path_error != "", alert(state.path_error)),
         rx.match(

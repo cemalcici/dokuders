@@ -674,7 +674,7 @@ def course_page() -> rx.Component:
                     )),
                     direction="column", spacing="4",
                 ),
-                size="4", class_name="dd-hero",
+                size="4",
             ),
             section_title("Müfredat", "list-tree"),
             rx.foreach(state.course_modules, course_module),

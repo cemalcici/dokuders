@@ -321,7 +321,7 @@ def own_course_card() -> rx.Component:
             link_button("Nasıl kurulur", INSTALL_PATH, icon="server", size="3", variant="soft"),
             justify="between", align="center", spacing="4", wrap="wrap",
         ),
-        size="3", class_name="dd-hero",
+        size="3",
     )
 
 
@@ -364,7 +364,6 @@ def list_page() -> rx.Component:
         page_header(
             "Örnek kurslar",
             "Dokümandan hazırlanmış gerçek bir kursu, derslerini ve sözlüğünü giriş yapmadan oku.",
-            "Vitrin", "library",
         ),
         rx.match(
             state.status,
@@ -454,7 +453,7 @@ def course_page() -> rx.Component:
                         )),
                         direction="column", spacing="4",
                     ),
-                    size="4", class_name="dd-hero",
+                    size="4",
                 ),
                 section_title("Müfredat", "list-tree"),
                 rx.foreach(state.modules, module_card),

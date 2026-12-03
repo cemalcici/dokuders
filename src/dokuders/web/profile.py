@@ -520,7 +520,6 @@ def page() -> rx.Component:
         page_header(
             "Seni nasıl tanıyorum",
             "Derslerini sana göre uyarlarken kullandığım her şey burada, dayandığı cevaplarınla birlikte.",
-            eyebrow="Öğrenen profil", icon="user-round",
         ),
         access_bar(),
         rx.cond((state.profile_error != "") & (state.profile_status != "error"), alert(state.profile_error)),

@@ -204,7 +204,7 @@ def glossary_table(entries: rx.Var[list[GlossaryEntry]], collapsed: bool = False
         entries.length() > 0,
         rx.el.details(
             rx.el.summary(
-                rx.heading("Sözlük", as_="h2", size="5", display="inline"),
+                rx.heading("Sözlük", as_="h2", size="5", display="inline", color="var(--gray-12)"),
                 rx.badge(entries.length(), " terim", radius="full", color_scheme="gray", margin_left="0.6rem"),
                 class_name="dd-summary",
             ),

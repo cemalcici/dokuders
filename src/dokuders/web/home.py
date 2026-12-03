@@ -76,7 +76,7 @@ def preview_card() -> rx.Component:
             ),
             direction="column", spacing="3",
         ),
-        size="3", width="100%", max_width="24rem", box_shadow="var(--shadow-5)",
+        size="3", width="100%", max_width="24rem",
         aria_label="Örnek kurs yapısı",
     )
 
@@ -86,8 +86,6 @@ def hero() -> rx.Component:
     return rx.box(
         rx.grid(
             rx.flex(
-                rx.badge(rx.icon("sparkles", size=12), "Dokümandan kişisel kurs", radius="full", size="2",
-                         width="fit-content"),
                 rx.heading(
                     "Resmî dokümantasyonu sana özel bir kursa çevir.",
                     as_="h1", font_size="clamp(2rem, 1.1rem + 2.6vw, 3.25rem)", letter_spacing="-0.03em",
@@ -99,8 +97,8 @@ def hero() -> rx.Component:
                     size=rx.breakpoints(initial="3", md="4"), color_scheme="gray", max_width="34rem",
                 ),
                 rx.flex(
-                    install_button("4"),
-                    link_button("Örnek kursları gez", SHOWCASE_PATH, icon="library", size="4", variant="soft"),
+                    install_button("3"),
+                    link_button("Örnek kursları gez", SHOWCASE_PATH, icon="library", size="3", variant="soft"),
                     spacing="4", align="center", wrap="wrap",
                 ),
                 rx.text("Örnek kurslar giriş istemez. Kendi kursların için dokuders'i kendin kurarsın; "
@@ -111,7 +109,6 @@ def hero() -> rx.Component:
             columns=rx.breakpoints(initial="1", md="2"), spacing="7", align="center",
             class_name="dd-wrap", padding_y=rx.breakpoints(initial="2.5rem", md="4.5rem"),
         ),
-        class_name="dd-hero",
     )
 
 
@@ -137,7 +134,6 @@ def how_it_works() -> rx.Component:
     """Kursun dört adımını sıralı kartlarla anlatır."""
     return rx.box(
         rx.flex(
-            rx.text("Nasıl çalışır", size="2", weight="medium", color="var(--accent-11)"),
             rx.heading("Hedeften ilk derse dört adım", as_="h2", size="7", letter_spacing="-0.02em"),
             direction="column", spacing="2", margin_bottom="1.5rem",
         ),
@@ -173,7 +169,6 @@ def install() -> rx.Component:
     """Kendi kurulumunu yapma adımlarını ve kurulum belgesinin yerini gösterir."""
     return rx.box(
         rx.flex(
-            rx.text("Kendi kurulumun", size="2", weight="medium", color="var(--accent-11)"),
             rx.heading("Kendi kurulumunu yap", as_="h2", size="7", letter_spacing="-0.02em"),
             rx.text("Kurs oluşturmak için dokuders'i kendin kurarsın. Bu sitedeki kurslar kurulum şifresiyle "
                     "korunur; ziyaretçi burada kurs oluşturamaz.", size="3", color_scheme="gray", max_width="40rem"),
