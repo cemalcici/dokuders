@@ -1,0 +1,7 @@
+# Gitleaks configuration: default rules plus a narrow allowlist.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Test fixtures only: fake test keys and a public DocSearch key copied from the Apache Spark docs page."
+paths = ['''^tests/''']
