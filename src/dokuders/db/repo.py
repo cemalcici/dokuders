@@ -718,16 +718,17 @@ def _read_course_brief(course: dict, cipher: LearnerCipher | None) -> dict | Non
 
 
 def save_curriculum(conn: Connection, learner_id: int, course_id: int, curriculum: Curriculum, *, cipher: LearnerCipher | None = None) -> None:
-    """Kursun onay öncesi müfredatını ve sözlüğünü değiştirir.
+    """Kursun onay öncesi müfredatını, sözlüğünü ve ertelenen konularını değiştirir.
 
     Kurs satırını kilitlemek, eski taslak silinirken onayın araya girmesini
-    ve öğrenci verilerinin silinmesini önler.
+    ve öğrenci verilerinin silinmesini önler. Erteleme listesi aynı işlemde
+    yazılır ve ziyaretçi için kurs sütununa bağlı şifreli bir zarf kullanılır.
 
     Args:
         conn: Çağıranın açık PostgreSQL bağlantısı.
         learner_id: Verinin ait olduğu öğrencinin kimliği.
         course_id: Taslağı güncellenecek kursun kimliği.
-        curriculum: Öğrenme sırasındaki modüller, dersler ve sözlük.
+        curriculum: Öğrenme sırasındaki modüller, dersler, sözlük ve gerekçeli ertelemeler.
         cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Raises:
@@ -783,9 +784,13 @@ def save_curriculum(conn: Connection, learner_id: int, course_id: int, curriculu
         )
 
         # Bütün taslak yazılınca yeniden öğrenci onayına aç.
+        deferred = [item.model_dump(mode="json") for item in curriculum.deferred]
         cursor.execute(
-            "UPDATE courses SET status = 'awaiting_approval', updated_at = clock_timestamp() WHERE id = %s",
-            (course_id,),
+            """
+            UPDATE courses SET status = 'awaiting_approval', deferred_topics = %s, updated_at = clock_timestamp()
+            WHERE id = %s
+            """,
+            (Jsonb(cipher.seal_json(deferred, "courses.deferred_topics") if cipher else deferred), course_id),
         )
 
 
@@ -1536,10 +1541,11 @@ def set_progress(conn: Connection, learner_id: int, lesson_id: int, status: str,
 
 
 def get_course_tree(conn: Connection, learner_id: int, course_id: int, *, cipher: LearnerCipher | None = None) -> dict:
-    """Kurs satırını, sıralı müfredatı, ilerleme durumlarını ve sözlüğü döndürür.
+    """Kurs satırını, sıralı müfredatı, ilerlemeyi, sözlüğü ve ertelenen konuları döndürür.
 
     Özet görünümü ders içeriğinden ayrı okumak, kurs ağacının büyük JSON
-    alanlarını taşımadan kullanılmasını sağlar.
+    alanlarını taşımadan kullanılmasını sağlar. Eski kurslarda erteleme
+    sütunu boşsa kurs ağacı boş bir liste döndürür.
 
     Args:
         conn: Çağıranın açık PostgreSQL bağlantısı.
@@ -1548,7 +1554,7 @@ def get_course_tree(conn: Connection, learner_id: int, course_id: int, *, cipher
         cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Returns:
-        Kurs alanları, modül ve ders listeleri, sözlük.
+        Kurs alanları, modül ve ders listeleri, sözlük ve gerekçeli ertelemeler.
 
     Raises:
         LookupError: İstenen kayıt öğrenciye ait değilse veya bulunamazsa.
@@ -1597,6 +1603,7 @@ def get_course_tree(conn: Connection, learner_id: int, course_id: int, *, cipher
             """,
             (course_id, learner_id),
         ).fetchall()
+    deferred = course.pop("deferred_topics")
     # Şifreli alanları bellekte aç ve sözlüğü gerçek terimlerle sırala.
     if cipher:
         for field in ("title", "goal", "level"):
@@ -1604,6 +1611,8 @@ def get_course_tree(conn: Connection, learner_id: int, course_id: int, *, cipher
                 course[field] = cipher.open_text(course[field], f"courses.{field}")
         if course["scope_report"] is not None:
             course["scope_report"] = cipher.open_json(course["scope_report"], "courses.scope_report")
+        if deferred is not None:
+            deferred = cipher.open_json(deferred, "courses.deferred_topics")
         for module in modules:
             module["title"] = cipher.open_text(module["title"], "modules.title")
             module["summary"] = cipher.open_text(module["summary"], "modules.summary")
@@ -1620,7 +1629,7 @@ def get_course_tree(conn: Connection, learner_id: int, course_id: int, *, cipher
                     entry[field] = cipher.open_text(entry[field], f"glossary.{field}")
         glossary.sort(key=lambda entry: entry["term"].lower())
     course["brief"] = _read_course_brief(course, cipher)
-    return {**course, "modules": modules, "glossary": glossary}
+    return {**course, "modules": modules, "glossary": glossary, "deferred": deferred if deferred is not None else []}
 
 
 def set_showcase(conn: Connection, learner_id: int, course_id: int, flag: bool) -> None:
@@ -1651,7 +1660,8 @@ def list_showcase_courses(conn: Connection, *, course_id: int | None = None) -> 
 
     Sahibin yazdığı kurs hedefi (`goal`) olduğu gibi yayımlanır. Vitrine hangi
     içeriğin gireceğine sahip karar verir (F12 kalite kontrolü).
-    Tek kurs istendiğinde aynı yayın denetiminden geçen sözlük de eklenir.
+    Tek kurs istendiğinde aynı yayın denetiminden geçen sözlük ve
+    ertelenen konular da eklenir.
     """
     with conn.cursor(row_factory=dict_row) as cursor:
         rows = cursor.execute(
@@ -1671,17 +1681,19 @@ def list_showcase_courses(conn: Connection, *, course_id: int | None = None) -> 
                 )
                 FROM glossary WHERE glossary.course_id = courses.id
                 ORDER BY lower(glossary.term)
-            ) END AS glossary
+            ) END AS glossary,
+            CASE WHEN %s::bigint IS NOT NULL THEN COALESCE(courses.deferred_topics, '[]'::jsonb) END AS deferred
             FROM courses JOIN learners ON learners.id = courses.learner_id
             WHERE courses.is_showcase AND learners.kind = 'owner'
               AND (%s::bigint IS NULL OR courses.id = %s)
             ORDER BY courses.id
             """,
-            (course_id, course_id, course_id),
+            (course_id, course_id, course_id, course_id),
         ).fetchall()
     if course_id is None:
         for row in rows:
             del row["glossary"]
+            del row["deferred"]
     return rows
 
 

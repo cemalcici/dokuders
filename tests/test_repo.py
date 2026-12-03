@@ -379,9 +379,11 @@ def test_apply_schema_backfills_existing_courses_and_events(conn, learner_id, ci
     conn.execute("SET CONSTRAINTS ALL IMMEDIATE")
     conn.execute("ALTER TABLE learning_events DROP COLUMN learner_id")
     conn.execute("ALTER TABLE courses DROP COLUMN learner_id")
+    conn.execute("ALTER TABLE courses DROP COLUMN IF EXISTS deferred_topics")
 
     db.apply_schema(os.environ["TEST_PG_DSN"])
-    assert repo.get_course_tree(conn, owner_id, course_id)["learner_id"] == owner_id
+    tree = repo.get_course_tree(conn, owner_id, course_id)
+    assert tree["learner_id"] == owner_id and tree["deferred"] == []
     events = repo.events_since(conn, owner_id, event_id - 1)
     [event] = [event for event in events if event["id"] == event_id]
     assert (event["learner_id"], event["course_id"], event["lesson_id"]) == (owner_id, course_id, lesson_id)
@@ -746,7 +748,11 @@ def test_showcase_exposes_only_public_ready_owner_lessons(conn, learner_id, cour
 
 
 def test_showcase_http_and_service_share_public_fields(conn, learner_id, course_id, lesson_id, curriculum, monkeypatch):
-    """Vitrin kimlik istemez, kurs sahipliği ve yayın bayrağını aynı SQL sınırında denetler."""
+    """Vitrin kimlik istemez ve erteleme gerekçelerini yalnız yayındaki sahip kurslarında açar.
+
+    Özel kursun ertelemesi kaydedilmiş ve dersi hazır olsa da yayın bayrağı
+    kapalıyken kurs ve ders uçları 404 döndürür.
+    """
     from fastapi.testclient import TestClient
 
     from dokuders.api import showcase
@@ -754,9 +760,17 @@ def test_showcase_http_and_service_share_public_fields(conn, learner_id, course_
 
     monkeypatch.setattr(showcase, "psycopg", SimpleNamespace(connect=lambda *args: nullcontext(conn)))
     monkeypatch.setattr(showcase, "get_pg_dsn", lambda: "test")
+    monkeypatch.setattr(showcase, "_public_cache", {})
     owner = repo.get_owner_id(conn)
-    public_course = make_course(conn, owner, curriculum)
-    private_course = make_course(conn, owner, curriculum)
+    deferred = [{"topic": "Kaynak tazeliği", "reason": "Bu konuyu sonraki adımda ele alacağız."}]
+    public_course = make_course(conn, owner, Curriculum.model_validate(curriculum.model_dump() | {"deferred": deferred}))
+    raw = conn.execute("SELECT deferred_topics FROM courses WHERE id = %s", (public_course,)).fetchone()
+    assert raw["deferred_topics"] == deferred
+    private_deferred = [{"topic": "Özel kaynak", "reason": "Sonraki çalışmaya bırakıldı."}]
+    private_course = make_course(
+        conn, owner, Curriculum.model_validate(curriculum.model_dump() | {"deferred": private_deferred}),
+    )
+    assert repo.get_course_tree(conn, owner, private_course)["deferred"] == private_deferred
     public_lesson = make_lesson(conn, owner, public_course)
     private_lesson = make_lesson(conn, owner, private_course)
     repo.set_showcase(conn, owner, public_course, True)
@@ -766,9 +780,13 @@ def test_showcase_http_and_service_share_public_fields(conn, learner_id, course_
 
     client = TestClient(create_api("/dokuders/_api"))
     root = "/dokuders/_api/showcase"
-    listed = {course["id"] for course in client.get(root).json()}
+    listed = {course["id"]: course for course in client.get(root).json()}
     assert public_course in listed and private_course not in listed and course_id not in listed
-    assert client.get(f"{root}/{private_course}").status_code == 404
+    assert "deferred" not in listed[public_course]
+    private_response = client.get(f"{root}/{private_course}")
+    assert private_response.status_code == 404
+    assert private_response.json() == {"detail": "Vitrin kursu bulunamadı."}
+    assert client.get(f"{root}/{private_course}/lessons/{private_lesson}").status_code == 404
     assert client.get(f"{root}/{course_id}").status_code == 404
     assert client.get(f"{root}/{public_course}/lessons/{private_lesson}").status_code == 404
     assert client.get(f"{root}/{public_course}/lessons/{lesson_id}").status_code == 404
@@ -776,7 +794,8 @@ def test_showcase_http_and_service_share_public_fields(conn, learner_id, course_
 
     curriculum_view = client.get(f"{root}/{public_course}").json()
     assert curriculum_view == showcase.get_showcase_curriculum(public_course)
-    assert set(curriculum_view) == {"id", "title", "goal", "glossary", "modules"}
+    assert set(curriculum_view) == {"id", "title", "goal", "glossary", "modules", "deferred"}
+    assert curriculum_view["deferred"] == deferred
     assert curriculum_view["glossary"][0]["term"] == "Fixture"
     assert set(curriculum_view["modules"][0]) == {"title", "lessons"}
     assert "Revizyon" not in repr(curriculum_view)
@@ -1421,10 +1440,12 @@ def test_background_endpoint_only_persists_sealed_summary(monkeypatch, committed
 @pytest.mark.parametrize("fail_approval", [False, True])
 def test_f08_approval_transaction_and_sealing(monkeypatch, committed_learner_events, fail_approval):
     """HITL onayı, kapsam ve müfredatı birlikte açar ve ziyaretçi olayını şifreler."""
-    from test_f08 import CURRICULUM, REPORT, SOURCE, ScriptedDesign, calls
+    from fastapi.testclient import TestClient
+    from test_f08 import CURRICULUM, OTHER, REPORT, ScriptedDesign, calls
+
     from dokuders.agents.course import design
     from dokuders.agents.course.progress import ProgressBoard
-    from dokuders.api import courses, learner
+    from dokuders.api import courses, learner, main
     from dokuders.lessons.schemas import ScopeReport
 
     conn, learner_id, course_id, _, cipher = committed_learner_events
@@ -1436,7 +1457,13 @@ def test_f08_approval_transaction_and_sealing(monkeypatch, committed_learner_eve
                            custom_seen=[])
     monkeypatch.setattr(courses, "make_llm", lambda ctx: model)
     ctx = learner.LearnerContext(learner_id, "visitor", cipher, "offline", "GİZLİ_API_ANAHTARI")
-    report = ScopeReport.model_validate(REPORT)
+    deferred = [{"topic": "GIZLI_ERTELENEN_KONU_42", "reason": "Bu konuyu GIZLI_GEREKCE_42 nedeniyle sonraya bıraktım."}]
+    report = ScopeReport.model_validate(REPORT | {"covered": [
+        *REPORT["covered"], {"topic": deferred[0]["topic"], "pages": [OTHER], "evidence": [OTHER["title"]]},
+    ]})
+    api = main.create_api()
+    api.dependency_overrides[learner.get_learner_context] = lambda: ctx
+    client = TestClient(api)
     brief = CourseBrief(
         title="Birim testi", goal="Birim testi öğrenmek", source_slug="dbt", level="orta", level_basis="asked",
         scope_include=[REPORT["covered"][0]["pages"][0]], scope_exclude=[], not_in_docs=[], answers=[],
@@ -1467,8 +1494,13 @@ def test_f08_approval_transaction_and_sealing(monkeypatch, committed_learner_eve
     graph, run = courses.design_graph(conn, ctx, course_id, course)
     try:
         # Taslak kanallarını doldur ve gerçek HITL kesintisinde bekle.
-        graph.invoke({"messages": [("human", "Öner")], "scope_report": REPORT, "curriculum": CURRICULUM}, config=run)
+        graph.invoke({
+            "messages": [("human", "Öner")], "scope_report": report.model_dump(),
+            "curriculum": CURRICULUM | {"deferred": deferred},
+        }, config=run)
         assert courses.pending_proposal(graph.get_state(run).interrupts)
+        proposal = client.get(f"/courses/{course_id}/design").json()
+        assert proposal["status"] == "proposal" and proposal["curriculum"]["deferred"] == deferred
         feedback = "GIZLI_KARAR_ISARETI_42"
         request = courses.DecisionRequest(decision="approve", proposal_number=1, message=feedback)
         assert courses.course_design_decision(course_id, request, ctx) == {"status": "designing"}
@@ -1482,15 +1514,23 @@ def test_f08_approval_transaction_and_sealing(monkeypatch, committed_learner_eve
         assert cipher.open_json(row["payload"], "learning_events.payload") == {
             "decision": "approve", "message": feedback,
         }
-        stored = conn.execute("SELECT status, scope_report FROM courses WHERE id = %s", (course_id,)).fetchone()
+        stored = conn.execute(
+            "SELECT status, scope_report, deferred_topics FROM courses WHERE id = %s", (course_id,),
+        ).fetchone()
         tree = repo.get_course_tree(conn, learner_id, course_id, cipher=cipher)
         if fail_approval:
-            assert stored == {"status": "grilling", "scope_report": None}
-            assert tree["modules"] == [] and not ingestions
+            assert stored == {"status": "grilling", "scope_report": None, "deferred_topics": None}
+            assert tree["modules"] == [] and tree["deferred"] == [] and not ingestions
         else:
             assert stored["status"] == "active" and is_sealed(stored["scope_report"])
             assert REPORT["covered"][0]["topic"] not in str(stored["scope_report"])
-            assert tree["scope_report"] == REPORT and tree["modules"][0]["title"] == CURRICULUM["modules"][0]["title"]
+            raw_course = repr(stored)
+            assert deferred[0]["topic"] not in raw_course and deferred[0]["reason"] not in raw_course
+            assert cipher.open_json(stored["deferred_topics"], "courses.deferred_topics") == deferred
+            assert tree["deferred"] == deferred and "deferred_topics" not in tree
+            assert client.get(f"/courses/{course_id}").json()["deferred"] == deferred
+            assert tree["scope_report"] == report.model_dump()
+            assert tree["modules"][0]["title"] == CURRICULUM["modules"][0]["title"]
             assert tree["modules"][0]["lessons"][0]["progress_status"] == "not_started"
             assert ingestions == [course_id]
     finally:

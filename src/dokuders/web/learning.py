@@ -9,7 +9,9 @@ import reflex as rx
 from dokuders.api import lessons as service
 from dokuders.lessons.schemas import CoveredTopic, GlossaryEntry, MissingTopic
 from dokuders.web.courses import CourseState, access_bar, access_gate, call_service
-from dokuders.web.curriculum import PageLink, coverage_report, document_url, glossary_table
+from dokuders.web.curriculum import (
+    DeferredTopic, PageLink, coverage_report, deferred_section, deferred_topics, document_url, glossary_table,
+)
 from dokuders.web.ui import (
     PROFILE_PATH, alert, busy_line, chip, empty_state, link_button, page_container, safe_markdown, section_title,
     skeleton_lines,
@@ -107,6 +109,7 @@ class LearningState(CourseState):
     goal: str = ""
     course_modules: list[Module] = []
     course_glossary: list[GlossaryEntry] = []
+    course_deferred: list[DeferredTopic] = []
     course_covered: list[CoveredTopic] = []
     course_missing: list[MissingTopic] = []
     course_notes: str = ""
@@ -148,6 +151,7 @@ class LearningState(CourseState):
                 ) for lesson in module["lessons"]
             ]) for module in data["modules"]
         ]
+        self.course_deferred = deferred_topics(data)
         lessons = [lesson for module in self.course_modules for lesson in module.lessons]
         self.lesson_total = len(lessons)
         self.lesson_done = sum(lesson.status == "completed" for lesson in lessons)
@@ -589,6 +593,7 @@ def course_page() -> rx.Component:
             ),
             section_title("Müfredat", "list-tree"),
             rx.foreach(state.course_modules, course_module),
+            deferred_section(state.course_deferred),
             rx.cond(
                 (state.course_covered.length() > 0) | (state.course_missing.length() > 0) | (state.course_notes != ""),
                 coverage_report(state.course_covered, state.course_missing, state.course_notes),

@@ -226,11 +226,52 @@ class GlossaryEntry(BaseModel):
     source_url: str | None = Field(description="Terimin dokümandaki URL'si. Bilinmiyorsa null yaz.")
 
 
+def _brief_text(value: str) -> str:
+    """Brief ve konu metinlerinde kenar boşluklarını temizler, boş değerleri reddeder."""
+    value = value.strip()
+    if not value:
+        raise ValueError("Metin boş olamaz.")
+    return value
+
+
+BriefText = Annotated[str, AfterValidator(_brief_text)]
+
+
+class DeferredTopic(BaseModel):
+    """Dokümanda bulunan ve sonraki adıma bırakılan konuyu öğrenciye açıklar.
+
+    Kenar boşlukları temizlendikten sonra konu metni kapsam raporundaki
+    kayda harfi harfine bağlanır. Öğrenciye gösterilen gerekçe 240 karakteri
+    aşmadan konunun neden mevcut müfredata alınmadığını anlatır.
+    """
+
+    topic: BriefText = Field(description="Kapsam raporunun covered listesindeki topic metnini harfi harfine kopyala.")
+    reason: BriefText = Field(
+        description="Konunun neden sonraki adıma kaldığını en çok 240 karakterlik bir Türkçe cümleyle açıkla.",
+    )
+
+    @field_validator("reason")
+    @classmethod
+    def limit_reason_length(cls, reason: str) -> str:
+        """Kenar boşlukları temizlenmiş gerekçeyi öğrenciye gösterilecek uzunlukla sınırlar.
+
+        Sınır, modelin kullandığı JSON Schema'ya uzunluk anahtarı eklemeden uygulanır.
+        """
+        if len(reason) > 240:
+            raise ValueError("Erteleme gerekçesi en çok 240 karakter olmalı.")
+        return reason
+
+
 class Curriculum(BaseModel):
-    """Onaya sunulacak sıralı modülleri ve kurs sözlüğünü taşır."""
+    """Onaya sunulacak modülleri, kurs sözlüğünü ve gerekçeli ertelemeleri taşır."""
 
     modules: list[ModulePlan] = Field(description="Öğrenme sırasına göre bir ile beş modül planı.")
     glossary: list[GlossaryEntry] = Field(description="Kurs boyunca tutarlı kullanılacak üç ile on iki teknik terim.")
+    deferred: list[DeferredTopic] = Field(
+        default_factory=list,
+        description="Hiçbir sayfası modüllerde kullanılmayan her covered konusu için gerekçe yaz. "
+        "Modüle alınan konuları ve missing listesindeki konuları buraya ekleme. Erteleme yoksa boş liste ver.",
+    )
 
     @field_validator("modules")
     @classmethod
@@ -253,6 +294,20 @@ class Curriculum(BaseModel):
                 raise ValueError(f"Sözlükte yinelenen terim: {entry.term}")
             seen.add(term)
         return glossary
+
+    @field_validator("deferred")
+    @classmethod
+    def require_unique_deferred_topics(cls, deferred: list[DeferredTopic]) -> list[DeferredTopic]:
+        """Kapsam raporundaki her konu için temizlenmiş adıyla tek erteleme gerekçesi ister.
+
+        Kapsam raporuyla birebir eşleşmeyi korumak için harf büyüklüğünü değiştirmez.
+        """
+        seen = set()
+        for item in deferred:
+            if item.topic in seen:
+                raise ValueError(f"Aynı konu iki kez ertelenemez. Konu: {item.topic}")
+            seen.add(item.topic)
+        return deferred
 
 
 def public_view(content: LessonContent) -> dict:
@@ -281,17 +336,6 @@ def public_view(content: LessonContent) -> dict:
         elif block["type"] == "exercise":
             del block["rubric"]
     return view
-
-
-def _brief_text(value: str) -> str:
-    """Brief alanının boş kalmasını önler ve dış boşluğunu temizler."""
-    value = value.strip()
-    if not value:
-        raise ValueError("Brief alanı boş olamaz.")
-    return value
-
-
-BriefText = Annotated[str, AfterValidator(_brief_text)]
 
 
 class CourseScopeEntry(BaseModel):

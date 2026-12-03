@@ -14,12 +14,13 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
+from pydantic import ValidationError
 
 from dokuders.agents.course import design, tools
 from dokuders.agents.course.progress import ProgressBoard
 from dokuders.api import courses, learner, main
 from dokuders.crypto import LearnerCipher
-from dokuders.lessons.schemas import Curriculum, ScopeReport
+from dokuders.lessons.schemas import Curriculum, DeferredTopic, ScopeReport
 from dokuders.memory import LearnerModel, strip_prompt_tags
 from dokuders.rag import lazy
 
@@ -96,6 +97,115 @@ def test_curriculum_rejects_pages_outside_report(field):
     state = {"scope_report": REPORT, "toc_entries": [PAGE, OTHER]}
     result = design.submit_curriculum.func(Curriculum.model_validate(curriculum), SimpleNamespace(state=state))
     assert ("kapsam raporundaki kapsanan sayfa" if field == "module" else "modül sayfalarına") in result
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("topic", ""), ("topic", " \t"), ("reason", ""), ("reason", " \n "), ("reason", "a" * 241),
+])
+def test_deferred_topic_rejects_invalid_text(field, value):
+    """Boş konu ve gerekçeyi, ayrıca öğrenciye gösterilemeyecek kadar uzun gerekçeyi reddeder."""
+    data = {"topic": "Yapılandırma", "reason": "Önce testleri tamamla."}
+    with pytest.raises(ValidationError) as error:
+        DeferredTopic.model_validate(data | {field: value})
+    assert error.value.errors()[0]["loc"] == (field,)
+
+
+def test_deferred_topic_strips_outer_whitespace():
+    """Konu eşleşmesinden ve gerekçe gösteriminden önce kenar boşlukları temizlenir."""
+    item = DeferredTopic(topic="  Yapılandırma\n", reason="\t Önce testleri tamamla.  ")
+    assert (item.topic, item.reason) == ("Yapılandırma", "Önce testleri tamamla.")
+
+
+def test_curriculum_rejects_duplicate_deferred_topic():
+    """Aynı konu farklı gerekçe veya kenar boşluğuyla ikinci kez ertelenemez."""
+    deferred = [
+        {"topic": "Yapılandırma", "reason": "Önce testleri tamamla."},
+        {"topic": "  Yapılandırma", "reason": "Bu konu sonraki adıma kaldı."},
+    ]
+    with pytest.raises(ValidationError, match="Yapılandırma") as error:
+        Curriculum.model_validate(CURRICULUM | {"deferred": deferred})
+    assert error.value.errors()[0]["loc"] == ("deferred",)
+
+
+@pytest.mark.parametrize(("deferred", "details"), [
+    ([], ("Müfredatta veya ertelenen", "Yapılandırma", OTHER["url"], f"{OTHER['url']}/advanced")),
+    (["yapılandırma"], ("yapılandırma", "Geçerli konular (GİZLİ_KONU, Yapılandırma)")),
+    (["GİZLİ_EKSİK"], ("GİZLİ_EKSİK", "Geçerli konular (GİZLİ_KONU, Yapılandırma)")),
+    (["Uydurma konu"], ("Uydurma konu", "Geçerli konular (GİZLİ_KONU, Yapılandırma)")),
+])
+def test_curriculum_rejects_inconsistent_topic_coverage(deferred, details, monkeypatch):
+    """Eksik konu için sayfayı, eşleşmeyen erteleme için geçerli konu adlarını bildirir."""
+    monkeypatch.setattr(design, "get_stream_writer", lambda: lambda event: None)
+    advanced = OTHER | {"title": "Advanced Configuration", "url": f"{OTHER['url']}/advanced"}
+    report = REPORT | {"covered": [
+        *REPORT["covered"], {"topic": "Yapılandırma", "pages": [OTHER, advanced], "evidence": [OTHER["title"]]},
+    ]}
+    curriculum = Curriculum.model_validate(CURRICULUM | {
+        "deferred": [{"topic": item, "reason": "Bu konuyu sonraki adımda ele alacağız."} for item in deferred],
+    })
+    result = design.submit_curriculum.func(curriculum, SimpleNamespace(
+        state={"scope_report": report}, tool_call_id="submit",
+    ))
+    assert isinstance(result, str)
+    for detail in details:
+        assert detail in result
+
+
+def test_curriculum_explains_deferred_topic_on_shared_page():
+    """Modüle alınan ortak sayfa iki konuyu da kapsar ve ertelemenin nasıl düzeltileceği bildirilir."""
+    report = REPORT | {"covered": [
+        *REPORT["covered"], {"topic": "Test kurulumu", "pages": [PAGE], "evidence": [PAGE["title"]]},
+    ]}
+    curriculum = Curriculum.model_validate(CURRICULUM | {
+        "deferred": [{"topic": "Test kurulumu", "reason": "Önce fixture kullanımı."}],
+    })
+    result = design.submit_curriculum.func(curriculum, SimpleNamespace(state={"scope_report": report}))
+    assert isinstance(result, str)
+    assert "Test kurulumu" in result and "GİZLİ_MODÜL" in result and PAGE["url"] in result
+    assert "bu sayfayı modülden çıkar ya da konuyu ertelenenlerden çıkar" in result
+
+
+def test_curriculum_keeps_deferred_topics_and_reports_count(monkeypatch):
+    """Tek ortak sayfayla kapsanan konuyu kabul eder ve ertelenen konuyu taslağa ekler."""
+    events = []
+    monkeypatch.setattr(design, "get_stream_writer", lambda: events.append)
+    report = REPORT | {"covered": [
+        REPORT["covered"][0] | {"pages": [OTHER, PAGE]},
+        {"topic": "Yapılandırma", "pages": [OTHER], "evidence": [OTHER["title"]]},
+    ]}
+    deferred = [{"topic": "Yapılandırma", "reason": "Bu konuyu sonraki adımda ele alacağız."}]
+    result = design.submit_curriculum.func(Curriculum.model_validate(CURRICULUM | {"deferred": deferred}),
+                                          SimpleNamespace(state={"scope_report": report}, tool_call_id="submit"))
+    assert result.update["curriculum"]["deferred"] == deferred
+    assert events == [{"stage": "curriculum", "text": "Müfredat yazıldı: 1 modül, 1 ders, 1 konu sonraki adıma kaldı"}]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_design_and_course_api_return_deferred(monkeypatch, legacy):
+    """Öneri alanını checkpoint'ten, kurs alanını kaydedilmiş ağaçtan okur."""
+    deferred = [] if legacy else [{"topic": "Yapılandırma", "reason": "Bu konuyu sonraki adımda ele alacağız."}]
+    curriculum = CURRICULUM if legacy else CURRICULUM | {"deferred": deferred}
+    state = SimpleNamespace(
+        values={"curriculum": curriculum, "scope_report": REPORT},
+        interrupts=[SimpleNamespace(value={"action_requests": [{"name": "propose_curriculum"}]})],
+    )
+    tree = {"title": "Test kursu", "goal": "Test yaz", "scope_report": REPORT, "modules": [], "glossary": [],
+            "deferred": deferred}
+    ctx = learner.LearnerContext(42, "owner", None, "offline", "test")
+    conn = SimpleNamespace(transaction=nullcontext, execute=lambda *args: None)
+    monkeypatch.setenv("PG_DSN", "offline")
+    monkeypatch.setattr(courses.psycopg, "connect", lambda *a, **kw: nullcontext(conn))
+    monkeypatch.setattr(courses, "design_progress", ProgressBoard())
+    monkeypatch.setattr(courses, "design_graph", lambda *a: (SimpleNamespace(get_state=lambda _: state), {}))
+    monkeypatch.setattr(courses.repo, "get_course_grilling", lambda *a, **kw: {"status": "grilling", "brief": BRIEF})
+    monkeypatch.setattr(courses.repo, "get_course_tree", lambda *a, **kw: tree)
+    api = main.create_api()
+    api.dependency_overrides[learner.get_learner_context] = lambda: ctx
+    client = TestClient(api)
+    proposal = client.get("/courses/5/design")
+    course = client.get("/courses/5")
+    assert proposal.status_code == course.status_code == 200
+    assert proposal.json()["curriculum"]["deferred"] == course.json()["deferred"] == deferred
 
 
 def test_progress_board_caps_entries():
@@ -241,7 +351,7 @@ def test_design_interrupt_reject_and_cap(design_script):
         state = graph.get_state(run)
         assert courses.pending_proposal(state.interrupts)
         assert state.values.get("proposal_count", 0) == number - 1
-        assert state.values["scope_report"] == REPORT and state.values["curriculum"] == CURRICULUM
+        assert state.values["scope_report"] == REPORT and state.values["curriculum"] == CURRICULUM | {"deferred": []}
         graph.invoke(Command(resume={"decisions": [{"type": "reject", "message": "GİZLİ_GERİBİLDİRİM"}]}), config=run)
 
     state = graph.get_state(run)
@@ -261,7 +371,8 @@ def test_design_interrupt_reject_and_cap(design_script):
     assert inputs["inputs-discovery"] == initial
     assert inputs["inputs-1"] == initial | {"scope_report": REPORT}
     assert inputs["inputs-2"] == initial | {
-        "scope_report": REPORT, "previous_curriculum": CURRICULUM, "learner_feedback": "GİZLİ_GERİBİLDİRİM",
+        "scope_report": REPORT, "previous_curriculum": CURRICULUM | {"deferred": []},
+        "learner_feedback": "GİZLİ_GERİBİLDİRİM",
     }
     assert any(
         "GİZLİ_GERİBİLDİRİM" in str(messages[-1].content)
@@ -402,7 +513,7 @@ def test_design_api_background_approve_and_retry(monkeypatch, design_script, kin
         assert worker_failed.is_set()
         restored = client.get(path).json()
         assert restored["status"] == "proposal" and restored["proposal_number"] == 1
-        assert restored["curriculum"] == CURRICULUM and restored["error"]
+        assert restored["curriculum"] == CURRICULUM | {"deferred": []} and restored["error"]
         fail_worker.clear()
         worker_failed.clear()
         assert client.post(f"{path}/decision", json=payload).json() == {"status": "designing"}
@@ -422,7 +533,7 @@ def test_design_api_background_approve_and_retry(monkeypatch, design_script, kin
             ("curriculum_decision", {"decision": "reject", "message": "GİZLİ_GERİBİLDİRİM"}),
             ("curriculum_decision", {"decision": "reject", "message": "GİZLİ_GERİBİLDİRİM"}),
             ("curriculum_decision", {"decision": "approve", "message": None}),
-            CURRICULUM, REPORT, "approved",
+            CURRICULUM | {"deferred": []}, REPORT, "approved",
         ]
         thread_id = "api-thread:design:1"
         assert list(saver.list({"configurable": {"thread_id": thread_id}}))

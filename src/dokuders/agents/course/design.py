@@ -140,21 +140,57 @@ def report_scope(report: ScopeReport, runtime: ToolRuntime) -> str | Command:
 
 @tool
 def submit_curriculum(curriculum: Curriculum, runtime: ToolRuntime) -> str | Command:
-    """Müfredatı ve İngilizce terimleri yalnız kapsam raporundaki sayfalarla kaydeder."""
+    """Kapsanan her konunun bir modülde yer aldığını veya gerekçeyle ertelendiğini doğrular.
+
+    Raporun sayfalarından en az biri modülde kullanıldığında konu müfredatta
+    sayılır. Ortak sayfa, ona bağlı tüm konuları kapsar. Erteleme konu
+    metni üzerinden eşleşir. Tutarsızlık varsa taslağı değiştirmeden
+    modele düzeltmesi gereken sayfaları, modülleri veya konu adlarını bildirir.
+    """
     report = runtime.state.get("scope_report")
     if report is None:
         return "Önce kaynak keşfi ile bir kapsam raporu oluştur."
-    allowed = {page["url"] for item in report["covered"] for page in item["pages"]}
+    covered = {}
+    for item in report["covered"]:
+        covered.setdefault(item["topic"], set()).update(page["url"] for page in item["pages"])
+    allowed = set().union(*covered.values())
     urls = {url for module in curriculum.modules for url in module.page_urls}
     if any(not module.page_urls for module in curriculum.modules) or not urls <= allowed:
         return "Her modül yalnız kapsam raporundaki kapsanan sayfalardan URL içermeli."
     if any(entry.source_url not in urls for entry in curriculum.glossary):
         return "Sözlük kaynakları müfredattaki modül sayfalarına ait olmalı."
 
+    included = {topic for topic, pages in covered.items() if pages & urls}
+    deferred = {item.topic for item in curriculum.deferred}
+    errors = []
+    for topic in sorted(covered.keys() - included - deferred):
+        pages = ", ".join(sorted(covered[topic]))
+        errors.append(f"Müfredatta veya ertelenenlerde «{topic}» eksik. Konunun sayfaları ({pages}).")
+    if unknown := deferred - covered.keys():
+        errors.append(
+            f"Eşleşmeyen ertelemeler ({', '.join(sorted(unknown))}). "
+            f"Geçerli konular ({', '.join(sorted(covered)) or 'yok'})."
+        )
+    for topic in sorted(included & deferred):
+        matches = [
+            f"«{module.title}» ({url})"
+            for module in curriculum.modules
+            for url in module.page_urls
+            if url in covered[topic]
+        ]
+        remove_pages = "bu sayfayı modülden çıkar" if len(matches) == 1 else "bu sayfaları ilgili modüllerden çıkar"
+        errors.append(
+            f"«{topic}» hem müfredatta hem ertelenenlerde. Modül ve sayfa eşleşmeleri ({', '.join(matches)}). "
+            f"Ertelemek istiyorsan {remove_pages} ya da konuyu ertelenenlerden çıkar."
+        )
+    if errors:
+        return " ".join([*errors, "Müfredatı düzeltip yeniden gönder."])
+
     lessons = sum(len(module.lessons) for module in curriculum.modules)
-    get_stream_writer()({
-        "stage": "curriculum", "text": f"Müfredat yazıldı: {len(curriculum.modules)} modül, {lessons} ders",
-    })
+    text = f"Müfredat yazıldı: {len(curriculum.modules)} modül, {lessons} ders"
+    if deferred:
+        text += f", {len(deferred)} konu sonraki adıma kaldı"
+    get_stream_writer()({"stage": "curriculum", "text": text})
     return Command(update={
         "curriculum": curriculum.model_dump(mode="json"),
         "messages": [ToolMessage(name="submit_curriculum", tool_call_id=runtime.tool_call_id, content="ok")],

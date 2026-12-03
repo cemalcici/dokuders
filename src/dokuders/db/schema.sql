@@ -106,6 +106,8 @@ ALTER TABLE courses ALTER COLUMN source_id DROP NOT NULL;
 ALTER TABLE courses ADD COLUMN IF NOT EXISTS brief jsonb;
 ALTER TABLE courses ADD COLUMN IF NOT EXISTS grilling_runner text;
 ALTER TABLE courses ADD COLUMN IF NOT EXISTS design_attempt int NOT NULL DEFAULT 0;
+-- Eski müfredatlar için NULL korunur ve kurs ağacında boş liste olarak okunur.
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS deferred_topics jsonb;
 
 -- "Verilerimi sil" öğrencinin tamamını siler; kurslar ve alt kayıtlar da silinir.
 DO $$

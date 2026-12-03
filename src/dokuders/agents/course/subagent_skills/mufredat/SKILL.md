@@ -1,6 +1,6 @@
 ---
 name: mufredat
-description: Kapsam raporundaki kapsanan sayfalardan ön koşul sırasıyla küçük bir müfredat ve terim sözlüğü kurar, öğrenci modeline göre bilineni kısaltır, eksik konuya ders açmaz; sonunda submit_curriculum çağırır. mufredat-tasarimcisi alt ajanının tek işidir.
+description: Kapsam raporundaki her kapsanan konuyu ön koşul sırasıyla ya derse ya da gerekçeli deferred listesine yerleştirir, terim sözlüğü kurar, öğrenci modeline göre bilineni kısaltır, eksik konuya ders açmaz; sonunda submit_curriculum çağırır. mufredat-tasarimcisi alt ajanının tek işidir.
 ---
 # Müfredat
 
@@ -28,10 +28,33 @@ yazmazsın, konu anlatmazsın, doküman aramazsın.
   bakarız" dersi de açma. Missing konular öğrenciye raporda zaten gösterilir.
 - **Kütüphanenin kendi geliştirme sayfaları** (development, contributing, internals) ders
   almaz; öğrenci açıkça kütüphaneye katkı istemediyse rapora girmiş olsa bile kullanma.
+  Böyle bir sayfa covered konusuysa onu `deferred`'a gerekçesiyle yaz ("Bu kursun hedefi
+  dışında bırakıldı.").
 - **Ön koşul sırası.** Kurulum ve kavram → kullanım → test → CI. Bir ders, önceki derste
   kurulmayan bir şeye dayanmasın.
-- **Boyut.** Demo kursu 2-3 modül × 2-3 ders. Sistem sınırı 1-5 modül, modül başına 1-4
-  ders; bunu hedef sanma. Her modül 1-3 sayfaya bağlanır.
+- **Her covered konusu bir yere gider.** `scope_report.covered` içindeki her konu ya bir
+  modüle dönüşür (o konunun sayfalarından biri modülün `page_urls`'inde) ya da `deferred`'a
+  girer; ikisi birden olmaz, hiçbiri sessizce düşmez. `deferred` girdisi
+  `{topic, reason}`: `topic` covered konusunun metni harfi harfine, `reason` öğrenciye dönük
+  kısa, dürüst Türkçe gerekçe ("20 ders sınırına sığmadı", "Önce temeller; bu konu sonraki
+  adım", "Bu kursun hedefi dışında bırakıldı"). `submit_curriculum` bunu kodla denetler.
+- **Gerekçe kişisel veri taşımaz.** `reason` vitrinde yayımlanabilir: öğrenci modelinden,
+  beyandan, hakimiyetten ya da öğrencinin kendi sözlerinden bilgi içermez ("zaten biliyorsun",
+  "quiz'de başardın", "SQL deneyimin var" olmaz). Yalnız kursun yapısını anlatan nötr cümle yaz.
+- **Paylaşılan sayfa.** İki covered konusu aynı sayfayı paylaşıyorsa ve o sayfa bir modülün
+  `page_urls`'indeyse ikisi de müfredatta sayılır; biri `deferred`'a yazılamaz. Birini ertelemek
+  için sayfayı modülden çıkar (ikisi de `deferred`'a gider) ya da ikisini de modülde tut.
+- **Boyut kapsamdan gelir.** Önce bütün covered konularını ön koşul sırasına diz; sonra
+  sınıra sığanı müfredata koy. Sistem sınırı (kod reddeder): 1-5 modül, modül başına 1-4 ders,
+  toplam en çok 20 ders. Öneri (kod zorunlu kılmaz): modül başına 1-4 sayfa. Sığmayanı, ya da öğrencinin seviyesine/hedefine göre sonraya
+  kalması doğru olanı `deferred`'a koy.
+  - Geniş hedef ("uçtan uca", "baştan öğrenmek") ve başlangıç seviyesi: temelden sırayla git,
+    ör. kurulum/proje → modeller → bağımlılıklar (source/ref) → çalıştırma (run/build) → test.
+    Tek modüllük kısa kurs bu hedefe yetmez.
+  - Dar hedef (tek konu): kısa kurs doğaldır; hedef dışı covered konuları gerekçesiyle
+    `deferred`'a gider.
+  - Öğrenci "kısa tut" dediyse ya da grilling'de kapsamı daralttıysa ona uy; dışarıda kalan
+    covered konuları yine `deferred`'a yaz.
 - **Ders hedefi** (`objective`) somut bir iştir ve o modülün sayfasındaki bir kanıt başlığına
   dayanır: "Unit Test ile bir DataFrame dönüşüm fonksiyonunu test etmek"
   ("Option 2: Using Unit Test"). "Testi anlamak" gibi soyut hedef yazma; başlıklarda
@@ -41,7 +64,8 @@ yazmazsın, konu anlatmazsın, doküman aramazsın.
   ayırt edip hangisinin hangi derste işleneceğini söylemek" olmaz).
 - **Öğrenci modeli.**
   - Quiz/alıştırma hakimiyeti olan kavramı atla ya da tek derse sıkıştır. Uyarlamanın
-    nedenini hiçbir alana yazma (bkz. "Özet").
+    nedenini hiçbir alana yazma (bkz. "Özet"). Atladığın covered konusu yine `deferred`'a
+    girer; gerekçe nötr kalır ("Bu kursun hedefi dışında bırakıldı."), hakimiyeti anmaz.
   - Beyan ("Öğrencinin beyanı (doğrulanmadı)") ve `level_basis=background_claim` yalnız
     kısaltır; temel kavram dersini atlatmaz.
   - Başka bir konudaki hakimiyet (dbt) bu kursun seviyesini belirlemez.
@@ -64,6 +88,8 @@ yazmazsın, konu anlatmazsın, doküman aramazsın.
 
 `previous_curriculum` ve `learner_feedback` doluysa revize ediyorsun:
 - Önceki müfredattan başla; yalnız geri bildirimin istediğini değiştir, gerisini aynen bırak.
+- Geri bildirim bir `deferred` konusunu istiyorsa onu derse al, `deferred`'dan çıkar; sınır
+  aşılırsa başka bir konuyu gerekçesiyle `deferred`'a taşı.
 - Revize edilen modülün özeti yeni içeriği anlatacak şekilde güncellenir; "Revizyon: ..."
   gibi değişiklik notu yazma (bkz. "Özet").
 - Geri bildirimin istediği konu `scope_report.covered`'da yoksa ders açma; son mesajında
@@ -72,7 +98,8 @@ yazmazsın, konu anlatmazsın, doküman aramazsın.
 ## Bitir
 
 - `submit_curriculum(curriculum=...)` çağır. Hata dönerse mesajı oku (genelde rapor dışı
-  url, sözlük url'si ya da boyut), düzelt, tekrar çağır.
+  url, sözlük url'si, boyut ya da modülde de `deferred`'da da olmayan bir covered konusu),
+  düzelt, tekrar çağır.
 - `ok` dönünce başka araç çağırma; tek cümleyle bitir ve dur.
 
 ## Örnek: "PySpark ile unit test öğrenmek istiyorum"
@@ -91,6 +118,7 @@ Built-in Test Utility Functions", "Option 2: Using Unit Test", "Option 3: Using 
   - "Pytest ile bir DataFrame dönüşüm fonksiyonunu test etmek" (Option 3)
   - "Uygulamayı ve testlerini uçtan uca bir araya getirmek" (Putting It All Together!)
   Odak pytest olduğu için Option 2 (unittest) ayrı ders almaz.
+- Dar hedef ve odak pytest: covered'daki her iki konu da derste, `deferred` boş.
 - CI dersi yok; `development/testing.html` kullanılmaz; modül adlarında ve hedeflerde CI geçmez.
 - Sözlük: "Pytest", "Unit Test", "DataFrame"; her biri tek Türkçe cümle, `source_url`
   Testing PySpark ya da Quickstart: DataFrame url'si.
@@ -98,4 +126,27 @@ Built-in Test Utility Functions", "Option 2: Using Unit Test", "Option 3: Using 
   eklenir, `summary` unittest'i de kapsayacak biçimde öğrenciye dönük güncellenir ("Revizyon:" notu
   yazılmaz). "CI'ı da ekle" ise ders
   açılmaz, son mesajda "CI dokümanda öğrencinin projesi için görülmediğinden eklenemedi" denir.
+- `submit_curriculum` → `ok` → dur.
+
+## Örnek: "dbt'yi uçtan uca öğrenmek istiyorum"
+
+`read_design_inputs`: `level=başlangıç` ("dbt hiç kullanmadım"), hedef geniş.
+`scope_report.covered` 15 konu: kurulum, proje yapısı, modeller, `source()`, `ref()`, DAG,
+`dbt run`, `dbt build`, data tests, `not_null`, `unique`, `accepted_values`, `relationships`,
+seeds, snapshots (konu adları rapordaki metinle harfi harfine).
+
+- Tek modül/3 ders yanlıştır: kurulum ve testler sessizce düşer.
+- Ön koşul sırasıyla 5 modül:
+  1. "Kurulum ve ilk proje" (kurulum, proje yapısı)
+  2. "Modeller ve DAG" (modeller, DAG)
+  3. "Bağımlılıklar: source() ve ref()" (`source()`, `ref()`)
+  4. "Projeyi çalıştırmak" (`dbt run`, `dbt build`)
+  5. "Veriyi test etmek" (data tests, `not_null`, `unique`, `accepted_values`, `relationships`;
+     generic testler tek ya da iki derste birlikte işlenir)
+  Her modül 2-4 ders, toplam 20'yi geçmez; her konunun sayfalarından biri ilgili modülün
+  `page_urls`'inde.
+- `deferred`: `{"topic": "seeds", "reason": "Önce temeller; seed'ler sonraki adım."}`,
+  `{"topic": "snapshots", "reason": "Önce temel akış; snapshot'lar sonraki adım."}`.
+- Öğrenci grilling'de "yalnız modeller ve ref yeter" dediyse 2 modüllük kurs kurulur; kalan
+  covered konularının hepsi gerekçesiyle `deferred`'a yazılır.
 - `submit_curriculum` → `ok` → dur.

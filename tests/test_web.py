@@ -791,3 +791,46 @@ def test_showcase_state_drops_answer_fields(courses, monkeypatch):
     assert state.status == "ready" and len(state.blocks) == 3
     assert secret not in serialized(state) and secret not in repr(state.blocks)
     assert all(option.disabled for option in state.blocks[0].options)
+
+
+def test_deferred_topics_shown_only_when_present(courses, learning):
+    """Müfredat önerisi ve kurs sayfası `deferred` konularını gösterir; alan yoksa liste boş kalır."""
+    from dokuders.web.curriculum import deferred_section
+
+    url = "https://docs.example.org/models"
+    module = {"title": "Modeller", "summary": "İlk modeli yaz.", "page_urls": [url], "lessons": [{"title": "Model"}]}
+    deferred = [{"topic": "snapshots", "reason": "Önce temeller; bu konu sonraki adım."}]
+    state = courses.CourseState(_reflex_internal_init=True)
+    step = {"status": "proposal", "proposal_number": 1, "scope_report": {},
+            "curriculum": {"modules": [module], "glossary": [], "deferred": deferred}}
+    state._show_step(step, design=True)
+    assert [(item.topic, item.reason) for item in state.deferred] == [("snapshots", "Önce temeller; bu konu sonraki adım.")]
+    del step["curriculum"]["deferred"]
+    state._show_step(step, design=True)
+    assert state.deferred == []
+
+    view = learning.LearningState(_reflex_internal_init=True)
+    view._show_course({"title": "dbt", "goal": "Uçtan uca", "scope_report": None, "glossary": [],
+                       "modules": [], "deferred": deferred})
+    assert view.course_deferred[0].topic == "snapshots"
+
+    # Bileşen liste uzunluğuna bağlı koşulla çizilir: dolu dal başlığı taşır, boş dal hiçbir şey çizmez.
+    rendered = deferred_section(learning.LearningState.course_deferred).render()["children"][0]
+    assert "course_deferred" in rendered["cond_state"] and rendered["cond_state"].endswith(".length > 0)")
+    assert "Bu kursta yok" in str(rendered["true_value"])
+    assert rendered["false_value"]["children"] == []
+
+
+def test_identity_change_clears_deferred(courses, learning):
+    """Kimlik değişince müfredat önerisinin ve kurs sayfasının `deferred` listeleri boşalır."""
+    root, state = course_root(courses)
+    deferred = [{"topic": "snapshots", "reason": "Bu kursun hedefi dışında bırakıldı."}]
+    state._show_step({"status": "proposal", "proposal_number": 1, "scope_report": {},
+                      "curriculum": {"modules": [], "glossary": [], "deferred": deferred}}, design=True)
+    view = asyncio.run(root.get_state(learning.LearningState))
+    view._show_course({"title": "dbt", "goal": "Uçtan uca", "scope_report": None, "glossary": [],
+                       "modules": [], "deferred": deferred})
+    assert state.deferred and view.course_deferred
+
+    asyncio.run(state._forget_identity())
+    assert state.deferred == [] and view.course_deferred == []

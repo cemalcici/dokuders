@@ -50,10 +50,10 @@ def list_showcase_courses() -> list[dict]:
 
 @router.get("/{course_id}")
 def get_showcase_curriculum(course_id: PublicId) -> dict:
-    """Yayındaki kursun hedefini, başlık ağacını ve sözlüğünü döndürür.
+    """Yayındaki kursun hedefini, başlık ağacını, sözlüğünü ve ertelemelerini döndürür.
 
-    Açık sorgu, ders ve modül başlıklarıyla sınırlıdır. Modül özetleri,
-    sürüm geçmişi ve öğrenciye özgü alanlar sorgunun dışında kalır.
+    Gerekçeli ertelemeler, sahibin yayımladığı müfredatın parçasıdır.
+    Modül özetleri, sürüm geçmişi ve öğrenciye özgü alanlar sorgunun dışında kalır.
     """
     def load(conn):
         """Yayındaki tek kursu sözlüğüyle okur, yoksa HTTP 404 verir."""

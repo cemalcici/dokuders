@@ -537,11 +537,12 @@ def _evaluations_finished(content, states) -> bool:
 
 @router.get("/{course_id}")
 def get_course(course_id: int, ctx: CurrentLearner) -> dict:
-    """Kurs sayfası için müfredatın ve kapsam raporunun öğrenci görünümünü verir."""
+    """Kurs sayfasına müfredatı, kapsam raporunu ve gerekçeli ertelemeleri verir."""
     with learner_connection(ctx) as conn:
         tree = repo.get_course_tree(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
     return {
         "title": tree["title"], "goal": tree["goal"], "scope_report": tree["scope_report"],
+        "deferred": tree["deferred"],
         "modules": [
             {
                 "title": module["title"], "summary": module["summary"],

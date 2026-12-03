@@ -553,8 +553,9 @@ def design_status(conn, ctx: LearnerContext, course_id: int, course: dict) -> di
                 logger.warning("Tasarım checkpoint'i okunamadı (%s).", type(error).__name__)
             else:
                 if pending_proposal(interrupts):
+                    # Eski checkpoint'ler erteleme alanını içermeyebilir.
                     step = {
-                        "status": "proposal", "curriculum": values["curriculum"],
+                        "status": "proposal", "curriculum": {"deferred": [], **values["curriculum"]},
                         "scope_report": values["scope_report"],
                         "proposal_number": values.get("proposal_count", 0) + 1,
                         "progress": progress,

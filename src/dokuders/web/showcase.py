@@ -14,7 +14,9 @@ import reflex as rx
 from dokuders.api import showcase as service
 from dokuders.lessons.schemas import GlossaryEntry
 from dokuders.web.courses import error_message
-from dokuders.web.curriculum import PageLink, document_url, glossary_table
+from dokuders.web.curriculum import (
+    DeferredTopic, PageLink, deferred_section, deferred_topics, document_url, glossary_table,
+)
 from dokuders.web.learning import LessonBlock, Option, block_header, explanation_block
 from dokuders.web.ui import (
     NEW_COURSE_PATH, SHOWCASE_PATH, alert, empty_state, link_button, page_container, page_header, safe_markdown,
@@ -84,6 +86,7 @@ class ShowcaseState(rx.State):
     title: str = ""
     goal: str = ""
     modules: list[ShowcaseModule] = []
+    deferred: list[DeferredTopic] = []
     glossary: list[GlossaryEntry] = []
     lesson_total: int = 0
     first_href: str = ""
@@ -106,6 +109,7 @@ class ShowcaseState(rx.State):
                 ShowcaseLesson(f"{base}/ders/{lesson['id']}", lesson["title"]) for lesson in module["lessons"]
             ]) for module in data["modules"]
         ]
+        self.deferred = deferred_topics(data)
         lessons = [lesson for module in self.modules for lesson in module.lessons]
         self.lesson_total = len(lessons)
         self.first_href = lessons[0].href if lessons else ""
@@ -420,6 +424,7 @@ def course_page() -> rx.Component:
                 ),
                 section_title("Müfredat", "list-tree"),
                 rx.foreach(state.modules, module_card),
+                deferred_section(state.deferred),
                 glossary_table(state.glossary),
                 own_course_card(),
                 direction="column", spacing="5",

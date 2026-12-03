@@ -16,7 +16,10 @@ from dokuders.api.learner import resolve_learner, start_visitor_session, verify_
 from dokuders.config import ALLOWED_LLMS, LLM_PRICES
 from dokuders.learners import BackgroundRole, BackgroundSummary
 from dokuders.lessons.schemas import CoveredTopic, GlossaryEntry, MissingTopic
-from dokuders.web.curriculum import ModuleView, PageLink, coverage_report, document_url, glossary_table, module_card
+from dokuders.web.curriculum import (
+    DeferredTopic, ModuleView, PageLink, coverage_report, deferred_section, deferred_topics, document_url, glossary_table,
+    module_card,
+)
 from dokuders.web.ui import (
     NEW_COURSE_PATH, PROFILE_PATH, SHOWCASE_PATH, alert, busy_line, chip, empty_state, link_button, page_container, page_header,
     section_title, skeleton_lines,
@@ -38,7 +41,8 @@ SESSION_MAX_AGE = 7 * 24 * 60 * 60
 PERSONAL_FIELDS = (
     "course_id", "claims", "warning", "error", "step_message", "is_design", "poll_failed", "busy", "busy_text",
     "status", "question_number", "question", "why", "options", "can_retry_answer", "saved_answer", "progress",
-    "proposal_number", "covered", "missing", "scope_notes", "title", "modules", "glossary", "_pending_answer",
+    "proposal_number", "covered", "missing", "scope_notes", "title", "modules", "deferred", "glossary",
+    "_pending_answer",
 )
 
 
@@ -144,6 +148,7 @@ class CourseState(rx.State):
     scope_notes: str = ""
     title: str = ""
     modules: list[ModuleView] = []
+    deferred: list[DeferredTopic] = []
     glossary: list[GlossaryEntry] = []
 
     def _identity(self):
@@ -420,6 +425,7 @@ class CourseState(rx.State):
                     module.get("ingested_at") is not None,
                 ) for module in content["modules"]
             ]
+            self.deferred = deferred_topics(content)
             self.glossary = [
                 GlossaryEntry(
                     term=entry["term"], explanation=entry["explanation"],
@@ -1179,6 +1185,7 @@ def proposal_view() -> rx.Component:
         section_title("Müfredat", "list-tree",
                       rx.badge(CourseState.modules.length(), " modül", radius="full", color_scheme="gray")),
         rx.foreach(CourseState.modules, module_card),
+        deferred_section(CourseState.deferred),
         glossary_table(CourseState.glossary),
         decision_panel(),
         direction="column", spacing="5", width="100%",
@@ -1202,6 +1209,7 @@ def ready_view() -> rx.Component:
             color_scheme="green", variant="surface", size="3",
         ),
         rx.foreach(state.modules, module_card),
+        deferred_section(state.deferred),
         glossary_table(state.glossary),
         direction="column", spacing="4", width="100%",
     )

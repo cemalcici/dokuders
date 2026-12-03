@@ -28,6 +28,28 @@ class ModuleView:
     ingested: bool
 
 
+@dataclass
+class DeferredTopic:
+    """Kapsamda olup bu kursa alınmayan konuyu ve öğrenciye dönük gerekçesini taşır."""
+
+    topic: str
+    reason: str
+
+
+def deferred_topics(data: dict) -> list[DeferredTopic]:
+    """Müfredat ya da kurs yanıtındaki `deferred` listesini görünüm satırlarına çevirir.
+
+    Alan eski kayıtlarda ve arka uç güncellenmeden önce yoktur; yokluk boş liste sayılır.
+
+    Args:
+        data: `deferred` alanını taşıyabilen müfredat veya kurs sözlüğü.
+
+    Returns:
+        Konu ve gerekçe çiftleri; alan yoksa boş liste.
+    """
+    return [DeferredTopic(item["topic"], item["reason"]) for item in data.get("deferred") or []]
+
+
 def document_url(value: str | None) -> str:
     """Belgeyi yalnız bir HTTP veya HTTPS bağlantısı olarak açar.
 
@@ -193,6 +215,30 @@ def glossary_table(entries: rx.Var[list[GlossaryEntry]]) -> rx.Component:
                 ),
                 overflow_x="auto",
             ),
+            direction="column", spacing="3", width="100%",
+        ),
+    )
+
+
+def deferred_row(item: rx.Var[DeferredTopic]) -> rx.Component:
+    """Sonraya kalan bir konuyu gerekçesiyle tek satırda gösterir."""
+    return rx.flex(
+        rx.icon("circle-arrow-right", size=16, color="var(--gray-11)", aria_hidden="true", flex_shrink="0",
+                margin_top="0.15rem"),
+        rx.flex(rx.text(item.topic, weight="bold", size="2"), rx.text(item.reason, size="2", color_scheme="gray"),
+                direction="column", spacing="1"),
+        spacing="2",
+    )
+
+
+def deferred_section(items: rx.Var[list[DeferredTopic]]) -> rx.Component:
+    """Kapsamda olup bu kursa girmeyen konuları ayrı bir bölümde listeler; liste boşsa hiçbir şey çizmez."""
+    return rx.cond(
+        items.length() > 0,
+        rx.flex(
+            section_title("Bu kursta yok, sonraki adım", "list-end",
+                          rx.badge(items.length(), " konu", radius="full", color_scheme="gray")),
+            rx.card(rx.flex(rx.foreach(items, deferred_row), direction="column", spacing="3"), size="2"),
             direction="column", spacing="3", width="100%",
         ),
     )
