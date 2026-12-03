@@ -48,7 +48,8 @@ VALUES
     ('dbt', 'dbt', 'https://docs.getdbt.com', 'llms_txt'),
     ('spark', 'Apache Spark', 'https://spark.apache.org/docs/latest/', 'html'),
     ('pyspark', 'PySpark', 'https://spark.apache.org/docs/latest/api/python/', 'sphinx'),
-    ('airflow', 'Apache Airflow', 'https://airflow.apache.org/docs/apache-airflow/stable/', 'sphinx')
+    ('airflow', 'Apache Airflow', 'https://airflow.apache.org/docs/apache-airflow/stable/', 'sphinx'),
+    ('dokuders', 'dokuders', 'https://dokuders.cemalcici.com/latest/tr/llms.txt', 'llms_txt')
 -- F04 adres ve adapter düzeltmelerini mevcut kaynak kimliklerini koruyarak uygula.
 ON CONFLICT (slug) DO UPDATE SET
     name = EXCLUDED.name,
