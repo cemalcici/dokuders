@@ -10,7 +10,7 @@ COURSES_PATH = "/kurslar"
 STATUS_PATH = "/durum"
 PROFILE_PATH = "/profil"
 SHOWCASE_PATH = "/vitrin"
-OWNER_PATH = "/sahip"
+OWNER_PATH = "/giris"
 # Ana sayfadaki "Kendi kurulumunu yap" bölümünün çapası; üst çubuktaki "Nasıl kurulur" buraya gider.
 INSTALL_ID = "kurulum"
 HEADER_HEIGHT = "3.75rem"

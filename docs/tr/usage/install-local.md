@@ -38,7 +38,7 @@ dokuders'i Docker Compose ile kendi bilgisayarında çalıştır.
     docker compose up -d --build
     ```
 
-6. <http://localhost:3000/sahip> adresini aç ve `OWNER_KEY` ile giriş yap.
+6. <http://localhost:3000/giris> adresini aç ve `OWNER_KEY` ile giriş yap.
 
 ## Neler çalışır
 

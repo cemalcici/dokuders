@@ -501,8 +501,8 @@ def test_owner_login_and_logout_states(courses, monkeypatch):
     assert state.access == "none" and state.access_error == "Şifre doğrulanamadı." and not state._owner_key
     model = courses.ALLOWED_LLMS[-1]
     state.model = model
-    run(courses.CourseState.owner_login.fn(state, {"owner_key": "dogru-anahtar"}))
-    assert state.access == "owner" and not state.access_error
+    redirect = run(courses.CourseState.owner_login.fn(state, {"owner_key": "dogru-anahtar"}))
+    assert state.access == "owner" and not state.access_error and "/kurslar" in str(redirect)
     identity = state._identity()
     assert identity == {"supplied_owner_key": "dogru-anahtar", "model": model, "version": identity["version"]}
     assert "dogru-anahtar" not in serialized(state)
@@ -523,9 +523,11 @@ def test_login_page_and_lock_card(courses):
     """Giriş sayfası kurulum şifresini ister; kilit kartı giriş ve vitrine yönlendirir."""
     page = rendered(courses.owner_page())
     assert "Giriş" in page and "Kurulum şifrenle gir" in page and "Kurulum şifresi" in page
+    # Girişli kişi açılışta Kurslarım'a yönlenir; sayfa ona ayrı bağlantılar çizmez.
+    assert "Profilim" not in page and '"/profil"' not in page
     assert "Sahip" not in page and "Sahip olarak girdin" not in rendered(courses.access_bar())
     gate = rendered(courses.access_gate())
-    assert "Giriş yap" in gate and '"/sahip"' in gate and "Örnek kursları gez" in gate and '"/vitrin"' in gate
+    assert "Giriş yap" in gate and '"/giris"' in gate and "Örnek kursları gez" in gate and '"/vitrin"' in gate
 
 
 SENTINEL = "KISISEL-SENTINEL"
@@ -1108,10 +1110,12 @@ def test_poll_failure_offers_status_reload(courses, monkeypatch):
 
 
 COURSE_ITEMS = [
-    {"id": 4, "title": "Eski kurs", "goal": "dbt öğren", "source_slug": "dbt", "status": "ready", "module_count": 2,
+    {"id": 4, "title": "Eski kurs", "goal": "dbt öğren", "source_slug": "dbt", "source_name": "dbt",
+     "status": "active", "has_brief": True, "ingested": True, "module_count": 2,
      "lesson_count": 5, "completed_lesson_count": 2, "is_showcase": True, "path_id": None,
      "created_at": "2026-11-01T10:00:00+00:00"},
-    {"id": 9, "title": "Yeni kurs", "goal": "Spark test", "source_slug": "spark", "status": "designing",
+    {"id": 9, "title": "Yeni kurs", "goal": "Spark test", "source_slug": "spark", "source_name": "Apache Spark",
+     "status": "grilling", "has_brief": True, "ingested": False,
      "module_count": 0, "lesson_count": 0, "completed_lesson_count": 0, "is_showcase": False, "path_id": 3,
      "created_at": "2026-12-02T10:00:00+00:00"},
 ]
@@ -1134,9 +1138,12 @@ def test_course_list_states(courses, monkeypatch):
     asyncio.run(courses.CourseState.load_courses.fn(state))
     assert calls == [("sahip", courses.service.list_courses)] and state.courses_status == "ready"
     newest, oldest = state.course_rows
-    assert (newest.href, newest.progress, newest.showcase, newest.from_path) == ("/kurs/9", "", False, True)
+    assert (newest.href, newest.progress, newest.showcase, newest.from_path) == (
+        "/yeni-kurs?course=9", "", False, True)
+    # Yer tutucu başlık yerine hedef gösterilir; kaynak rozeti kısa ad değil görünen addır.
+    assert (newest.title, newest.goal, newest.source, newest.stage) == ("Spark test", "", "Apache Spark", "Tasarımda")
     assert (oldest.href, oldest.progress, oldest.showcase, oldest.from_path) == ("/kurs/4", "2/5 ders", True, False)
-    assert oldest.source == "dbt" and oldest.goal == "dbt öğren"
+    assert oldest.source == "dbt" and oldest.goal == "dbt öğren" and oldest.stage == ""
 
     monkeypatch.setattr(courses, "call_service", lambda *args, **kwargs: [])
     asyncio.run(courses.CourseState.load_courses.fn(state))
@@ -1144,6 +1151,15 @@ def test_course_list_states(courses, monkeypatch):
     monkeypatch.setattr(courses, "call_service", lambda *args: (_ for _ in ()).throw(RuntimeError("yok")))
     asyncio.run(courses.CourseState.load_courses.fn(state))
     assert state.courses_status == "error" and state.error
+
+    item = COURSE_ITEMS[1] | {"title": "", "goal": "x" * 100, "source_name": None, "source_slug": None}
+    stages = {(status, brief, ingested): courses.course_row(item | {"status": status, "has_brief": brief,
+                                                                    "ingested": ingested}).stage
+              for status, brief, ingested in [("grilling", False, False), ("awaiting_approval", True, False),
+                                              ("active", True, False), ("completed", True, True)]}
+    assert list(stages.values()) == ["Görüşmede", "Onay bekliyor", "Hazırlanıyor", ""]
+    long_goal = courses.course_row(item)
+    assert len(long_goal.title) == 80 and long_goal.title.endswith("…") and long_goal.source == ""
 
     state.course_rows = [courses.course_row(COURSE_ITEMS[0] | {"title": SENTINEL})]
     asyncio.run(state._forget_identity())
@@ -1168,7 +1184,7 @@ def test_header_footer_and_home_follow_access(courses):
 
     nav = rendered(ui.header())
     visitor, owner, unknown = nav.index('stringify("none")'), nav.index('stringify("owner")'), nav.index("default")
-    for label in ("Örnek kurslar", "Nasıl kurulur", "/#kurulum", '"/sahip"'):
+    for label in ("Örnek kurslar", "Nasıl kurulur", "/#kurulum", '"/giris"'):
         assert visitor < nav.index(label) < owner, label
     for label in ("Kurslarım", "Rotalarım", "Seni tanıyorum", '"/yeni-kurs"', "owner_logout"):
         assert owner < nav.index(label, owner) < unknown, label
@@ -1178,7 +1194,8 @@ def test_header_footer_and_home_follow_access(courses):
 
     page = rendered(home.page())
     # Ana sayfanın tek sahip dalı boş kutudur; tanıtım ziyaretçiye ve denetlenmemiş duruma gösterilir.
-    assert "Kendi kurulumunu yap" in page and "Giriş" in page and page.count('"owner"') == 1
+    # Giriş yalnız üst çubukta durur; tanıtım bölümleri ayrı giriş bağlantısı taşımaz.
+    assert "Kendi kurulumunu yap" in page and '"/giris"' not in page and page.count('"owner"') == 1
     state = courses.CourseState(_reflex_internal_init=True)
     assert courses.CourseState.open_home.fn(state) is None and state.access == "none"
     state._owner_key = "sahip"
@@ -1190,7 +1207,7 @@ def test_logout_reload_targets(courses):
     from reflex.istate.data import ReflexURL, RouterData
 
     root, state = course_root(courses)
-    for path, expected in [("/kurslar", "load_courses"), ("/", None), ("/vitrin", None),
+    for path, expected in [("/kurslar", "load_courses"), ("/", None), ("/vitrin", None), ("/giris", None),
                            ("/yeni-kurs", "load")]:
         root.router = RouterData(url=ReflexURL(f"http://localhost{path}"))
         event = state._page_reload()

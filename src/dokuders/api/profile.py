@@ -66,7 +66,7 @@ def _event_summary(event: dict) -> str:
 
 @router.get("/profile")
 def get_profile(ctx: CurrentLearner) -> dict:
-    """Öğrencinin modelini, seçili kanıt özetlerini ve öğretme notunu okur.
+    """Hakimiyeti LLM çağırmadan tazeler; öğrencinin modelini, kanıt özetlerini ve öğretme notunu okur.
 
     Args:
         ctx: Kimliği doğrulanmış sahibin bağlamı.
@@ -80,7 +80,8 @@ def get_profile(ctx: CurrentLearner) -> dict:
     with learner_connection(ctx) as conn:
         # Yalnız bu modelin atıf yaptığı ve aynı öğrenciye ait günlük satırlarını aç.
         store = memory.get_store()
-        model = memory.get_learner_model(conn, store, ctx.learner_id)
+        # Hakimiyet ders bitişini beklemeden son quiz denemelerini içersin; `reflect` verilmediği için LLM çağrılmaz.
+        model = memory.refresh_learner_model(conn, store, ctx.learner_id)
         ids = sorted({event_id for item in model.observations for event_id in item.evidence})
         events = repo.selected_learning_events(conn, ctx.learner_id, event_ids=ids) if ids else []
         notes = TeachingNotesBackend(store, ctx).read_note()

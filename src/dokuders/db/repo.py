@@ -1380,18 +1380,23 @@ def set_progress(conn: Connection, learner_id: int, lesson_id: int, status: str)
 
 
 def list_courses(conn: Connection, learner_id: int) -> list[dict]:
-    """Öğrencinin kurslarını müfredat ve tamamlanma sayılarıyla listeler."""
+    """Öğrencinin kurslarını müfredat, tamamlanma sayıları ve hazırlık durumuyla listeler.
+
+    Kaynak adı ve hazırlık alanları aynı sorgudan gelir; liste kart başına sorgu açmaz.
+    """
     with conn.cursor(row_factory=dict_row) as cursor:
         return cursor.execute(
             """
-            SELECT courses.id, courses.title, courses.goal, sources.slug AS source_slug, courses.status,
+            SELECT courses.id, courses.title, courses.goal, sources.slug AS source_slug, sources.name AS source_name,
+                courses.status, courses.brief IS NOT NULL AS has_brief, counts.ingested,
                 counts.module_count, counts.lesson_count, counts.completed_lesson_count,
                 courses.is_showcase, courses.path_id, courses.created_at
             FROM courses
             LEFT JOIN sources ON sources.id = courses.source_id
             CROSS JOIN LATERAL (
                 SELECT count(DISTINCT modules.id) AS module_count, count(lessons.id) AS lesson_count,
-                    count(*) FILTER (WHERE progress.status = 'completed') AS completed_lesson_count
+                    count(*) FILTER (WHERE progress.status = 'completed') AS completed_lesson_count,
+                    COALESCE(bool_and(modules.ingested_at IS NOT NULL), false) AS ingested
                 FROM modules
                 LEFT JOIN lessons ON lessons.module_id = modules.id
                 LEFT JOIN progress ON progress.lesson_id = lessons.id

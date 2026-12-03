@@ -46,7 +46,8 @@ def test_list_courses_requires_owner_and_includes_progress(committed_learner_eve
     assert items[0]["status"] == "grilling" and items[0]["lesson_count"] == 0
     assert items[1] == {
         "id": course_id, "title": "Öğrenci modeli testi", "goal": "Birim testleri",
-        "source_slug": "dbt", "status": "awaiting_approval", "module_count": 2,
+        "source_slug": "dbt", "source_name": "dbt", "status": "awaiting_approval", "has_brief": False,
+        "ingested": False, "module_count": 2,
         "lesson_count": 3, "completed_lesson_count": 1, "is_showcase": True,
         "path_id": None, "created_at": created_at.isoformat(),
     }
@@ -146,6 +147,24 @@ def test_mastery_combines_courses_only_within_a_source(committed_learner_events)
     dbt, airflow = model.concepts["dbt:dag"], model.concepts["airflow:dag"]
     assert (dbt.source, dbt.attempts, dbt.evidence) == ("dbt", 2, [first, third])
     assert (airflow.source, airflow.attempts, airflow.evidence) == ("airflow", 1, [second])
+
+
+def test_profile_shows_quiz_attempt_before_lesson_completion(committed_learner_events, monkeypatch):
+    """Son yenilemeden sonra kaydedilen quiz denemesi ders bitmeden profil hakimiyetinde görünür."""
+    from contextlib import nullcontext
+
+    from dokuders.api import profile
+
+    conn, owner, course_id, store = committed_learner_events
+    memory.refresh_learner_model(conn, store, owner)
+    event = repo.log_event(conn, owner, "quiz_attempt", {
+        "is_correct": True, "attempt_no": 1, "concepts": ["Snapshot"],
+    }, course_id=course_id)
+    monkeypatch.setattr(profile, "learner_connection", lambda ctx: nullcontext(conn))
+    monkeypatch.setattr(profile.memory, "get_store", lambda: store)
+    result = profile.get_profile(learner.LearnerContext(owner, "owner", "test", ""))
+    assert [(item["term"], item["source"], item["attempts"]) for item in result["concepts"]] == [("Snapshot", "dbt", 1)]
+    assert memory.get_learner_model(conn, store, owner).last_event_id == event
 
 
 def test_apply_mastery_keeps_source_with_each_concept():

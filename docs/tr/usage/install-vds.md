@@ -60,7 +60,7 @@ Uygulama `127.0.0.1:3000`'de kalır; Caddy TLS'i sonlandırır, HTTP'yi HTTPS'e 
     }
     ```
 
-6. `https://ders.example.com/health` adresinin `{"status":"ok","db":"ok"}` döndürdüğünü doğrula. Sonra `https://ders.example.com/sahip` adresini aç ve giriş yap.
+6. `https://ders.example.com/health` adresinin `{"status":"ok","db":"ok"}` döndürdüğünü doğrula. Sonra `https://ders.example.com/giris` adresini aç ve giriş yap.
 
 Uygulamayı alan adı yerine IP adresiyle sunuyorsan o IP için geçerli ve tarayıcılarının güvendiği bir TLS sertifikası kullan.
 

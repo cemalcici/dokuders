@@ -110,4 +110,4 @@ app.add_page(showcase_course, route=showcase.COURSE_ROUTE, title="Örnek kurs ·
              on_load=with_access(showcase.ShowcaseState.load_page))
 app.add_page(showcase_lesson, route=showcase.LESSON_ROUTE, title="Örnek ders · dokuders",
              on_load=with_access(showcase.ShowcaseState.load_page))
-app.add_page(owner, route=OWNER_PATH, title="Giriş · dokuders", on_load=courses.CourseState.check_access)
+app.add_page(owner, route=OWNER_PATH, title="Giriş · dokuders", on_load=courses.CourseState.open_home)

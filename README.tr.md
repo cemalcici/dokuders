@@ -50,7 +50,7 @@ OPENROUTER_API_KEY=<OpenRouter anahtarın>
 docker compose up -d --build
 ```
 
-<http://localhost:3000/sahip> adresini aç, `OWNER_KEY` ile giriş yap ve ilk kursunu oluştur. Bütün portlar `127.0.0.1`'e bağlıdır. Phoenix izleme yerelde <http://localhost:6006> adresinde çalışır.
+<http://localhost:3000/giris> adresini aç, `OWNER_KEY` ile giriş yap ve ilk kursunu oluştur. Bütün portlar `127.0.0.1`'e bağlıdır. Phoenix izleme yerelde <http://localhost:6006> adresinde çalışır.
 
 Sunucu kurulumu, HTTPS ve bütün ayarlar [belgelerde](https://dokuders.cemalcici.com).
 

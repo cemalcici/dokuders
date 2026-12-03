@@ -37,7 +37,6 @@ from dokuders.web.ui import (
     NEW_COURSE_PATH,
     OWNER_PATH,
     PATHS_PATH,
-    PROFILE_PATH,
     SHOWCASE_PATH,
     alert,
     busy_line,
@@ -89,14 +88,40 @@ class CourseRow:
     progress: str
     showcase: bool
     from_path: bool
+    stage: str
+
+
+PLACEHOLDER_TITLE = "Yeni kurs"
+
+
+def course_stage(item: dict) -> str:
+    """Henüz hazır olmayan kursun oluşturma aşamasını Türkçe etiketle döndürür; hazırsa boş döner."""
+    if item["status"] == "grilling":
+        return "Tasarımda" if item.get("has_brief") else "Görüşmede"
+    if item["status"] == "awaiting_approval":
+        return "Onay bekliyor"
+    if item["status"] == "active" and not item.get("ingested", True):
+        return "Hazırlanıyor"
+    return ""
 
 
 def course_row(item: dict) -> CourseRow:
-    """`list_courses` satırını liste görünümüne çevirir."""
+    """`list_courses` satırını liste görünümüne çevirir.
+
+    Hazır olmayan kurs, görüşme, onay ve yükleme adımlarını gösteren oluşturma akışına bağlanır;
+    kurs sayfası bu adımları göstermez. Başlık henüz konmadıysa hedef başlık olur.
+    """
     total = item["lesson_count"]
     progress = f"{item['completed_lesson_count']}/{total} ders" if total else ""
-    return CourseRow(f"/kurs/{item['id']}", item["title"], item["goal"], item["source_slug"], progress,
-                     bool(item["is_showcase"]), item["path_id"] is not None)
+    stage = course_stage(item)
+    href = f"{NEW_COURSE_PATH}?course={item['id']}" if stage else f"/kurs/{item['id']}"
+    title, goal = item["title"].strip(), item["goal"]
+    if not title or title == PLACEHOLDER_TITLE:
+        title = goal if len(goal) <= 80 else goal[:79].rstrip() + "…"
+        goal = ""
+    source = item.get("source_name") or item["source_slug"] or ""
+    return CourseRow(href, title, goal, source, progress, bool(item["is_showcase"]), item["path_id"] is not None,
+                     stage)
 
 
 def claim_lines(summary: BackgroundSummary) -> list[str]:
@@ -264,7 +289,7 @@ class CourseState(rx.State):
 
     @rx.event
     def open_home(self):
-        """Ana sayfa açılışı: girişliyse Kurslarım'a yönlendirir, değilse ziyaretçi sayfası kalır."""
+        """Ana sayfa ve giriş sayfası açılışı: girişliyse Kurslarım'a yönlendirir, değilse sayfa kalır."""
         if self._refresh_access():
             return rx.redirect(COURSES_PATH)
         return None
@@ -281,7 +306,7 @@ class CourseState(rx.State):
         from dokuders.web.profile import ProfileState
 
         parts = self.router.url.path.strip("/").split("/")
-        if parts[-1:] == ["sahip"]:
+        if parts[-1:] == [OWNER_PATH.strip("/")]:
             return None
         if "kurs" in parts:
             return LearningState.load_learning
@@ -324,7 +349,7 @@ class CourseState(rx.State):
         Bu, kurulumun tek giriş yoludur: herkes kendi kurulumunu kendi `OWNER_KEY`'iyle açar.
         Yanlış şifrede hangi kısmın tuttuğunu söylemeyen genel bir mesaj gösterilir. Çok
         sayıda yanlış deneme `verify_owner_key` içinde Türkçe 429 ile sınırlanır. Başarılı
-        girişte önceki kimliğin kişisel state'i boşaltılır.
+        girişte önceki kimliğin kişisel state'i boşaltılır ve Kurslarım açılır.
         """
         self.access_error = self.access_notice = ""
         key = form.get("owner_key") or ""
@@ -341,6 +366,7 @@ class CourseState(rx.State):
         await self._forget_identity()
         self._owner_key = key
         self._refresh_access()
+        return rx.redirect(COURSES_PATH)
 
     @rx.event
     async def owner_logout(self):
@@ -1198,7 +1224,7 @@ def page() -> rx.Component:
 
 
 def owner_page() -> rx.Component:
-    """Kurulumun giriş sayfası: sahip şifresini alır ya da girişliyken çıkış sunar.
+    """Kurulumun giriş sayfası: sahip şifresini alır; girişliyse açılış Kurslarım'a yönlendirir.
 
     Şifre alanı kontrolsüzdür; değer yalnız gönderimde olay yüküyle sunucuya gider
     ve doğrulanırsa backend-only `_owner_key` alanında kalır.
@@ -1207,14 +1233,8 @@ def owner_page() -> rx.Component:
     return page_container(
         page_header("Giriş", "Kurulum şifrenle gir", "Giriş", "log-in"),
         access_bar(),
-        rx.match(
-            state.access,
-            ("", rx.card(skeleton_lines(2), size="3")),
-            ("owner", rx.flex(
-                link_button("Profilim", PROFILE_PATH, icon="user-round", variant="soft"),
-                link_button("Yeni kurs", NEW_COURSE_PATH, icon="circle-plus"),
-                spacing="3", wrap="wrap",
-            )),
+        rx.cond(
+            state.access == "none",
             rx.card(
                 rx.form(
                     rx.flex(
@@ -1230,6 +1250,7 @@ def owner_page() -> rx.Component:
                 ),
                 size="3",
             ),
+            rx.card(skeleton_lines(2), size="3"),
         ),
         width="32rem",
     )
@@ -1243,12 +1264,13 @@ def course_row_card(row: rx.Var[CourseRow]) -> rx.Component:
                 rx.flex(
                     rx.icon("book-open", size=18, color="var(--accent-11)", aria_hidden="true", flex_shrink="0"),
                     rx.text(row.title, weight="medium", size="3", flex="1", min_width="0"),
+                    rx.cond(row.stage != "", rx.badge(row.stage, color_scheme="amber", radius="full")),
                     rx.cond(row.progress != "", rx.text(row.progress, size="1", color_scheme="gray")),
                     spacing="3", align="center", wrap="wrap",
                 ),
                 rx.cond(row.goal != "", rx.text(row.goal, size="2", color_scheme="gray")),
                 rx.flex(
-                    rx.badge(row.source, variant="outline", radius="full"),
+                    rx.cond(row.source != "", rx.badge(row.source, variant="outline", radius="full")),
                     rx.cond(row.showcase, rx.badge(rx.icon("library", size=12), "Vitrinde", color_scheme="green",
                                                    radius="full")),
                     rx.cond(row.from_path, rx.badge(rx.icon("route", size=12), "Rotadan", color_scheme="blue",

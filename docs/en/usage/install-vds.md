@@ -60,7 +60,7 @@ The app stays on `127.0.0.1:3000`; Caddy terminates TLS, redirects HTTP to HTTPS
     }
     ```
 
-6. Check `https://ders.example.com/health`; it should return `{"status":"ok","db":"ok"}`. Then open `https://ders.example.com/sahip` and sign in.
+6. Check `https://ders.example.com/health`; it should return `{"status":"ok","db":"ok"}`. Then open `https://ders.example.com/giris` and sign in.
 
 If you serve the app on an IP address instead of a domain, use a TLS certificate that is valid for that IP and trusted by your browsers.
 

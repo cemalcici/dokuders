@@ -8,7 +8,7 @@ kursları salt okunur gezer. Girişliyken ana sayfa açılmaz; `CourseState.open
 
 import reflex as rx
 
-from dokuders.web.ui import INSTALL_ID, OWNER_PATH, SHOWCASE_PATH, link_button
+from dokuders.web.ui import INSTALL_ID, SHOWCASE_PATH, link_button
 
 # F18'de bu metin doküman sitesindeki kurulum sayfasının bağlantısıyla değişecek.
 INSTALL_NOTE = "Kurulum: README"
@@ -101,7 +101,6 @@ def hero() -> rx.Component:
                 rx.flex(
                     install_button("4"),
                     link_button("Örnek kursları gez", SHOWCASE_PATH, icon="library", size="4", variant="soft"),
-                    link_button("Giriş", OWNER_PATH, icon="log-in", size="4", variant="ghost"),
                     spacing="4", align="center", wrap="wrap",
                 ),
                 rx.text("Örnek kurslar giriş istemez. Kendi kursların için dokuders'i kendin kurarsın; "
@@ -190,7 +189,7 @@ def install() -> rx.Component:
 
 
 def closing() -> rx.Component:
-    """Sayfa sonunda kurulum, vitrin ve giriş çağrısı."""
+    """Sayfa sonunda kurulum ve vitrin çağrısı; giriş üst çubukta durur."""
     return rx.flex(
         rx.heading("Kendi kurulumunda öğrenmek istediğin şeyi yazarak başla.", as_="h2", size="6",
                    text_align="center"),
@@ -198,7 +197,6 @@ def closing() -> rx.Component:
         rx.flex(
             install_button("3"),
             link_button("Örnek kursları gez", SHOWCASE_PATH, icon="library", size="3", variant="soft"),
-            link_button("Giriş", OWNER_PATH, icon="log-in", size="3", variant="ghost"),
             spacing="3", justify="center", wrap="wrap",
         ),
         direction="column", align="center", spacing="3", class_name="dd-wrap", padding_y="4rem",

@@ -38,7 +38,7 @@ Run dokuders on your own computer with Docker Compose.
     docker compose up -d --build
     ```
 
-6. Open <http://localhost:3000/sahip> and sign in with your `OWNER_KEY`.
+6. Open <http://localhost:3000/giris> and sign in with your `OWNER_KEY`.
 
 ## What runs
 

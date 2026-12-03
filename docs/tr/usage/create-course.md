@@ -2,7 +2,7 @@
 
 🇬🇧 [English](../../../usage/create-course/)
 
-`/sahip` adresinde `OWNER_KEY` ile giriş yap, sonra **Yeni kurs** sayfasını (`/yeni-kurs`) aç.
+`/giris` adresinde `OWNER_KEY` ile giriş yap, sonra **Yeni kurs** sayfasını (`/yeni-kurs`) aç.
 
 ## 1. Ne istediğini anlat
 

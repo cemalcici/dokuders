@@ -50,7 +50,7 @@ OPENROUTER_API_KEY=<your OpenRouter key>
 docker compose up -d --build
 ```
 
-Open <http://localhost:3000/sahip>, sign in with your `OWNER_KEY` and create your first course. All ports are bound to `127.0.0.1`. Phoenix tracing runs locally at <http://localhost:6006>.
+Open <http://localhost:3000/giris>, sign in with your `OWNER_KEY` and create your first course. All ports are bound to `127.0.0.1`. Phoenix tracing runs locally at <http://localhost:6006>.
 
 Servers, HTTPS and every setting are covered in the [documentation](https://dokuders.cemalcici.com).
 

@@ -185,7 +185,7 @@ def test_profile_hides_rubric_in_exercise_feedback(monkeypatch):
     }]
     monkeypatch.setattr(profile, "learner_connection", lambda ctx: nullcontext(None))
     monkeypatch.setattr(profile.memory, "get_store", InMemoryStore)
-    monkeypatch.setattr(profile.memory, "get_learner_model", lambda *a, **kw: model)
+    monkeypatch.setattr(profile.memory, "refresh_learner_model", lambda *a, **kw: model)
     monkeypatch.setattr(profile.repo, "selected_learning_events", lambda *a, **kw: events)
     result = profile.get_profile(LearnerContext(42, "owner", "model", "key"))
     assert marker not in repr(result)

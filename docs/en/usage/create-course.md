@@ -2,7 +2,7 @@
 
 🇹🇷 [Türkçe](../../tr/usage/create-course/)
 
-Sign in at `/sahip` with your `OWNER_KEY`, then open **Yeni kurs** (new course, `/yeni-kurs`). The interface is in Turkish; the labels below are given in Turkish with a translation.
+Sign in at `/giris` with your `OWNER_KEY`, then open **Yeni kurs** (new course, `/yeni-kurs`). The interface is in Turkish; the labels below are given in Turkish with a translation.
 
 ## 1. Describe what you want
 
