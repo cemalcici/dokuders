@@ -987,24 +987,28 @@ def chat_panel() -> rx.Component:
                 rx.callout.text("İpucu modu: alıştırma açıkken cevabı vermem, yol gösteririm.", size="1"),
                 color_scheme="amber", size="1", variant="surface",
             )),
+            # Ters yönlü kaydırma kutusu hep en altta başlar; yeni cevap kendiliğinden görünür.
             rx.flex(
-                rx.cond(
-                    (state.chat.length() == 0) & (state.chat_pending == ""),
-                    rx.text("Bu dersle ilgili sorunu yaz. Cevaplar dersin kaynaklarına dayanır.", size="2",
-                            color_scheme="gray"),
-                ),
-                rx.foreach(state.chat, chat_bubble),
-                rx.cond(state.chat_pending != "", rx.flex(
-                    rx.flex(
-                        rx.box(rx.text(state.chat_pending, size="2", white_space="pre-wrap"),
-                               padding="0.6rem 0.8rem", max_width="92%", background="var(--accent-a4)",
-                               border_radius="var(--radius-4)", opacity="0.75"),
-                        justify="end",
+                rx.flex(
+                    rx.cond(
+                        (state.chat.length() == 0) & (state.chat_pending == ""),
+                        rx.text("Bu dersle ilgili sorunu yaz. Cevaplar dersin kaynaklarına dayanır.", size="2",
+                                color_scheme="gray"),
                     ),
-                    busy_line("Cevap hazırlanıyor…"),
-                    direction="column", spacing="2",
-                )),
-                direction="column", spacing="3", class_name="dd-chat", role="log", aria_live="polite",
+                    rx.foreach(state.chat, chat_bubble),
+                    rx.cond(state.chat_pending != "", rx.flex(
+                        rx.flex(
+                            rx.box(rx.text(state.chat_pending, size="2", white_space="pre-wrap"),
+                                   padding="0.6rem 0.8rem", max_width="92%", background="var(--accent-a4)",
+                                   border_radius="var(--radius-4)", opacity="0.75"),
+                            justify="end",
+                        ),
+                        busy_line("Cevap hazırlanıyor…"),
+                        direction="column", spacing="2",
+                    )),
+                    direction="column", spacing="3",
+                ),
+                direction="column-reverse", class_name="dd-chat", role="log", aria_live="polite",
                 aria_label="Sohbet geçmişi",
                 # Sabit panelin kalanı yaklaşık 32rem; "Gönder" 720 piksellik ekranda da görünür kalır.
                 max_height=rx.breakpoints(initial="min(28rem, 55dvh)", lg="clamp(10rem, 100dvh - 32rem, 28rem)"),

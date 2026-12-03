@@ -286,7 +286,7 @@ async def _check_missing_topics(
             unreadable.append(item.topic)
             continue
         dismissed = {(heading.url, heading.heading): heading.reason for heading in item.dismissed}
-        excluded, found = [], []
+        excluded, found = {}, []
         for index, entry in enumerate(entries):
             url, title, section = entry["url"], entry["title"], entry["section"]
             headings = outlines.get(url, []) if url in ranked or url in new_outlines else []
@@ -294,7 +294,8 @@ async def _check_missing_topics(
                 if not _matches_terms(heading, item.search_terms):
                     continue
                 if reason := dismissed.get((url, heading)):
-                    excluded.append(f"«{title}» sayfasında «{heading}» kapsam dışında bırakıldı. {reason}")
+                    # Aynı sayfa ve gerekçe için tek satır yeter (sayfa adı ile "Package ..." başlığı gibi).
+                    excluded.setdefault((url, reason), f"«{title}» sayfasında «{heading}» kapsam dışında bırakıldı. {reason}")
                 else:
                     found.append((len(found), item.topic, index, (
                         f"«{item.topic}» — {section or 'Kök bölüm'} / {title} ({url}) — «{heading}»"
@@ -308,7 +309,7 @@ async def _check_missing_topics(
         failures = [f"{count} sayfa açılamadı"] if (count := len(failed.intersection(ranked))) else []
         checked.append({
             "topic": item.topic,
-            "checked": ["İçindekilerdeki bütün sayfa adları", *read_titles[:6], *more, *failures, *dict.fromkeys(excluded)],
+            "checked": ["İçindekilerdeki bütün sayfa adları", *read_titles[:6], *more, *failures, *excluded.values()],
         })
     # Sınırlı listede her konunun ilk eşleşmeleri görünsün.
     matches.sort(key=lambda match: match[0])
