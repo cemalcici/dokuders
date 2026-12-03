@@ -20,6 +20,7 @@ from dokuders.lessons.schemas import (
     ExerciseBlock,
     LessonContent,
     QuizBlock,
+    explain_errors,
     rubric_lines,
 )
 from dokuders.rag.search import Hit, heading_matches, vector_search
@@ -231,7 +232,7 @@ def submit_lesson(
     )
 
 
-submit_lesson.handle_validation_error = (
+submit_lesson.handle_validation_error = explain_errors(
     "Ders şemasını düzelt: anlatımla başla, her bloğa kaynak ekle ve alanları beklenen türde doldur. "
     "Quiz için 3–4 seçenek ve geçerli bir doğru indeks, quiz ve alıştırma için sözlük kavramları kullan."
 )

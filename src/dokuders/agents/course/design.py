@@ -40,6 +40,7 @@ from dokuders.lessons.schemas import (
     CoveredTopic,
     Curriculum,
     ScopeReport,
+    explain_errors,
 )
 from dokuders.memory import LearnerModel, strip_prompt_tags
 
@@ -507,10 +508,10 @@ def submit_curriculum(curriculum: Curriculum, runtime: ToolRuntime) -> str | Com
     })
 
 
-report_scope.handle_validation_error = (
+report_scope.handle_validation_error = explain_errors(
     f"Kapsam raporunu geçerli alanlarla yeniden gönder. {SEARCH_TERMS_RULE}"
 )
-submit_curriculum.handle_validation_error = "Müfredatı geçerli alanlarla yeniden gönder."
+submit_curriculum.handle_validation_error = explain_errors("Müfredatı geçerli alanlarla yeniden gönder.")
 
 
 @tool

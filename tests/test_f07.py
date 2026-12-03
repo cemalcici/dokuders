@@ -263,7 +263,8 @@ def test_course_api_interrupt_chain(monkeypatch, tmp_path, brief_data):
     assert saved["brief"] == expected and designs == [3]
     assert [(messages[-1].tool_call_id, messages[-1].content) for messages in seen_by_model
             if getattr(messages[-1], "tool_call_id", None) in {"invalid", "wrong-source"}] == [
-        ("invalid", "Kurs özetini geçerli alanlarla yeniden gönder."),
+        ("invalid", "Kurs özetini geçerli alanlarla yeniden gönder. "
+         "brief.scope_include: Kurs kapsamına en az bir doküman maddesi ekle."),
         ("wrong-source", "Kapsam maddelerinin bölüm, başlık ve URL değerleri get_toc çıktısıyla eşleşmeli."),
     ]
     assert recorded == [("Orta", 1), ("Test kapsamı", 2)] and refreshed == [True, True]

@@ -10,7 +10,7 @@ from langgraph.types import Command
 
 from dokuders.agents.course import tools as course_tools
 from dokuders.agents.course.design import MAX_PROPOSALS
-from dokuders.lessons.schemas import LearningPath
+from dokuders.lessons.schemas import LearningPath, explain_errors
 
 PATH_PROPOSAL_LIMIT = "Bu çalışmada en fazla üç rota önerisi sunulabilir."
 
@@ -96,4 +96,4 @@ def submit_path(path: LearningPath, runtime: ToolRuntime) -> str | Command:
     })
 
 
-submit_path.handle_validation_error = "Rota önerisini geçerli alanlarla yeniden gönder."
+submit_path.handle_validation_error = explain_errors("Rota önerisini geçerli alanlarla yeniden gönder.")

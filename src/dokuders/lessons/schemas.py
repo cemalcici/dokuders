@@ -7,6 +7,7 @@ alan açıklamaları, modelin her alanda ne yazacağını belirtir.
 """
 
 import re
+from collections.abc import Callable
 from typing import Annotated, Literal, Self, Union
 from urllib.parse import urlsplit
 
@@ -15,6 +16,7 @@ from pydantic import (
     BaseModel,
     Field,
     StrictInt,
+    ValidationError,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -121,6 +123,23 @@ class ExerciseBlock(BaseModel):
     rubric: str = Field(description="İyi bir cevabın içermesi gerekenler. Yalnız değerlendiriciye verilir.")
     concepts: Concepts = Field(description=_CONCEPTS_DESCRIPTION)
     sources: list[SourceRef] = Field(description="Alıştırmayı ve değerlendirme ölçütlerini destekleyen en az bir doküman bölümü.")
+
+
+def explain_errors(instruction: str) -> Callable[[ValidationError], str]:
+    """Araç girdisi reddedildiğinde modele hangi alanın neden geçersiz olduğunu söyler.
+
+    Yalnız genel uyarı alan model aynı hatayı tekrarlayıp dakikalar harcıyordu.
+    Her neden 200 karakterle sınırlıdır; bazı kurallar modelin kendi yazdığı değeri anar.
+    """
+    def explain(error: ValidationError) -> str:
+        """İlk beş hatayı alan yolu ve nedeniyle yazar."""
+        reasons = [
+            f"{'.'.join(map(str, item['loc']))}: {item['msg'].removeprefix('Value error, ')[:200]}"
+            for item in error.errors()[:5]
+        ]
+        return " ".join([instruction, *reasons])
+
+    return explain
 
 
 def rubric_lines(rubric: str) -> list[str]:

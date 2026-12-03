@@ -186,3 +186,21 @@ def test_scope_report_requires_evidence():
     page = {"section": "", "title": "Testler", "url": "https://docs.example.org/testing"}
     with pytest.raises(ValidationError):
         ScopeReport(covered=[{"topic": "Testler", "pages": [page], "evidence": []}], missing=[], notes="")
+
+
+def test_explain_errors_names_field_and_reason():
+    """Reddedilen araç girdisinde modele alanı ve nedeni söyler."""
+    from pydantic import ValidationError
+
+    from dokuders.lessons.schemas import Curriculum, explain_errors
+
+    data = {
+        "modules": [{"title": "Modül", "summary": "Özet", "page_urls": ["u"], "lessons": []}],
+        "glossary": [{"term": "GİZLİ", "explanation": "a", "source_url": None}],
+    }
+    with pytest.raises(ValidationError) as failure:
+        Curriculum.model_validate(data)
+    message = explain_errors("Yeniden gönder.")(failure.value)
+    assert message.startswith("Yeniden gönder. ")
+    assert "glossary: Sözlük üç ile on iki terim içermeli." in message
+    assert "GİZLİ" not in message

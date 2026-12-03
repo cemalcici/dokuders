@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from pydantic import ValidationError
 
 from dokuders.config import get_pg_dsn
-from dokuders.lessons.schemas import CourseBrief
+from dokuders.lessons.schemas import CourseBrief, explain_errors
 from dokuders.rag.chunking import page_headings
 from dokuders.rag.ingest import call_mcp_tool, fetch_page_via_mcp
 
@@ -185,7 +185,7 @@ def finish_grilling(brief: CourseBrief, runtime: ToolRuntime) -> str | ToolMessa
     )
 
 
-finish_grilling.handle_validation_error = "Kurs özetini geçerli alanlarla yeniden gönder."
+finish_grilling.handle_validation_error = explain_errors("Kurs özetini geçerli alanlarla yeniden gönder.")
 
 
 def finished_brief(messages: list) -> CourseBrief | None:
