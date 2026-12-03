@@ -25,6 +25,7 @@ FROM python-base AS frontend
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip \
     && rm -rf /var/lib/apt/lists/*
 COPY rxconfig.py ./
+COPY assets/ assets/
 # Reflex 0.11 WebSocket ve yükleme adreslerini derleme sırasında pakete yazar.
 ARG DOKUDERS_FRONTEND_PATH=""
 ARG DOKUDERS_BACKEND_PATH=""

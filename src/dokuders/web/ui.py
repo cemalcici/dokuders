@@ -3,6 +3,7 @@
 import logging
 
 import reflex as rx
+from reflex.config import get_config
 from reflex_components_core.react_router.dom import ReactRouterLink
 
 HOME_PATH = "/"
@@ -17,13 +18,37 @@ OWNER_PATH = "/giris"
 INSTALL_ID = "kurulum"
 HEADER_HEIGHT = "3.75rem"
 
+# Dosya adı, CSS'teki aile adı ve ağırlık. Dosyalar assets/fonts altından, aynı adresten sunulur (CSP dış font almaz).
+FONTS = [("ibm-plex-sans", "IBM Plex Sans", 400), ("ibm-plex-sans", "IBM Plex Sans", 500),
+         ("ibm-plex-sans", "IBM Plex Sans", 600), ("familjen-grotesk", "Familjen Grotesk", 600),
+         ("jetbrains-mono", "JetBrains Mono", 400)]
+# Türkçe harflerin bir bölümü (ğ, ş, İ) latin-ext dosyasındadır; tarayıcı yalnız gereken dosyayı indirir.
+FONT_RANGES = {
+    "latin": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, "
+             "U+2191, U+2193, U+2212, U+2215",
+    "latin-ext": "U+0100-0130, U+0132-0151, U+0154-02BA, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0",
+}
+
+
+def font_faces() -> str:
+    """Yazı tipi kurallarını, alt yol yayınında da doğru kalan adreslerle üretir."""
+    return "".join(
+        f'@font-face {{ font-family: "{family}"; font-weight: {weight}; font-display: swap; unicode-range: {codes}; '
+        f'src: url("{get_config().prepend_frontend_path(f"/fonts/{name}-{subset}-{weight}-normal.woff2")}") '
+        'format("woff2"); }\n'
+        for name, family, weight in FONTS for subset, codes in FONT_RANGES.items()
+    )
+
+
 # Radix tema değişkenleriyle çalışır; açık ve koyu modda aynı kurallar geçerlidir.
-# Dockerfile assets/ kopyalamadığı için stil dosyası yerine <head> içine yazılır.
-GLOBAL_CSS = """
+GLOBAL_CSS = font_faces() + """
 /* Kobalt vurgu, beyaz yazıyla 5,5:1. Kendi color_scheme'i olan öğe de aynı mavi kalsın diye köke yazılmaz. */
 [data-accent-color="indigo"] { --accent-9: oklch(52% 0.19 258); --accent-10: oklch(47% 0.19 259);
   --accent-contrast: oklch(98.6% 0.005 250); --accent-indicator: var(--accent-9); --accent-track: var(--accent-9); }
-.radix-themes.radix-themes { --color-background: oklch(98.6% 0.005 250); }
+.radix-themes.radix-themes { --color-background: oklch(98.6% 0.005 250); --font-weight-bold: 600;
+  --default-font-family: "IBM Plex Sans", system-ui, sans-serif;
+  --heading-font-family: "Familjen Grotesk", system-ui, sans-serif;
+  --code-font-family: "JetBrains Mono", ui-monospace, monospace; }
 .dark .radix-themes.radix-themes { --color-background: oklch(16% 0.012 258); }
 /* Alt boşluk, klavyeyle gelinen alanın sabit onay çubuğunun altında kalmasını önler. */
 html { scroll-behavior: smooth; scroll-padding-bottom: 7rem; }
