@@ -191,7 +191,8 @@ def glossary_row(entry: rx.Var[GlossaryEntry]) -> rx.Component:
         rx.table.cell(rx.cond(
             entry.source_url,
             rx.link(rx.icon("external-link", size=14, aria_hidden="true"), "Belge",
-                    href=entry.source_url.to(str), is_external=True, size="2"),
+                    href=entry.source_url.to(str), is_external=True, size="2",
+                    display="inline-flex", align_items="center", gap="0.25rem"),
         )),
         align="center",
     )

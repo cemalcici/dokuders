@@ -694,7 +694,7 @@ def block_header(icon: str, label: str, tone: str = "teal") -> rx.Component:
     """Ders bloğunun türünü küçük bir başlıkla belirtir."""
     return rx.flex(
         rx.icon(icon, size=14, aria_hidden="true"),
-        rx.text(label, size="1", weight="bold", style={"textTransform": "uppercase", "letterSpacing": "0.06em"}),
+        rx.text(label, size="2", weight="bold"),
         spacing="2", align="center", color=f"var(--{tone}-11)",
     )
 
@@ -902,7 +902,7 @@ def lesson_block(block: rx.Var[LessonBlock]) -> rx.Component:
             rx.fragment(),
         ),
         key=f"{LearningState.viewing_lesson}-{block.index}",
-        size="3", as_="section",
+        size="3",
     )
 
 
@@ -1025,7 +1025,7 @@ def chat_panel() -> rx.Component:
             ),
             direction="column", spacing="3",
         ),
-        size="2", as_="aside", aria_label="Ders sohbeti",
+        size="2", role="complementary", aria_label="Ders sohbeti",
     )
 
 

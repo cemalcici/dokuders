@@ -22,7 +22,8 @@ HEADER_HEIGHT = "3.75rem"
 GLOBAL_CSS = """
 /* Alt boşluk, klavyeyle gelinen alanın sabit onay çubuğunun altında kalmasını önler. */
 html { scroll-behavior: smooth; scroll-padding-bottom: 7rem; }
-.dd-wrap { box-sizing: border-box; width: 100%; max-width: 72rem; margin-inline: auto;
+/* :where özgüllüğü sıfırlar; bileşenin verdiği max_width bu varsayılanı ezer. */
+:where(.dd-wrap) { box-sizing: border-box; width: 100%; max-width: 72rem; margin-inline: auto;
   padding-inline: clamp(1rem, 4vw, 2rem); }
 body { -webkit-font-smoothing: antialiased; }
 .rt-Badge { gap: .35rem; }
@@ -40,6 +41,9 @@ body { -webkit-font-smoothing: antialiased; }
 .dd-mark { background: linear-gradient(135deg, var(--accent-9), var(--accent-11)); color: var(--accent-contrast); }
 .dd-lift { transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease; }
 .dd-lift:hover { transform: translateY(-1px); box-shadow: var(--shadow-3); }
+/* Alan kenarı zeminden en az 3:1 ayrılır. */
+.rt-TextFieldRoot.rt-variant-surface, .rt-TextAreaRoot.rt-variant-surface, .rt-SelectTrigger.rt-variant-surface {
+  box-shadow: inset 0 0 0 1px var(--gray-9); }
 .dd-chip { display: inline-flex; align-items: center; gap: .3rem; max-width: 100%;
   padding: .15rem .55rem; border-radius: 999px; font-size: var(--font-size-1); line-height: 1.5;
   background: var(--gray-a3); color: var(--gray-11); border: 1px solid var(--gray-a5); text-decoration: none; }
@@ -59,6 +63,8 @@ a.dd-chip:hover { background: var(--accent-a3); color: var(--accent-11); border-
 .dd-code pre { margin: 0 !important; border-radius: 0 !important; overflow-x: auto; font-size: .86rem !important; }
 .dd-option { justify-content: flex-start !important; text-align: left; white-space: normal;
   height: auto !important; min-height: 3rem; padding: .75rem 1rem !important; width: 100%; }
+/* Cevaplanan quizde öbür şıklar da okunur kalır. */
+.dd-option[data-mark=""]:disabled { color: var(--gray-11); }
 .dd-option[data-mark="yanlis"]:disabled { background: var(--red-a3); color: var(--red-11);
   box-shadow: inset 0 0 0 1px var(--red-a7); }
 .dd-option[data-mark="dogru"]:disabled { background: var(--green-a3); color: var(--green-11);
@@ -151,7 +157,7 @@ def header() -> rx.Component:
             justify="between", align="center", spacing="3",
             height=HEADER_HEIGHT, class_name="dd-wrap",
         ),
-        as_="nav", aria_label="Ana gezinme", class_name="dd-header",
+        role="navigation", aria_label="Ana gezinme", class_name="dd-header",
         position="sticky", top="0", z_index="10", border_bottom="1px solid var(--gray-a5)",
     )
 
@@ -168,7 +174,7 @@ def footer() -> rx.Component:
             ),
             justify="between", spacing="2", wrap="wrap", class_name="dd-wrap", padding_y="1.5rem",
         ),
-        as_="footer", border_top="1px solid var(--gray-a4)",
+        role="contentinfo", border_top="1px solid var(--gray-a4)",
     )
 
 
@@ -217,7 +223,7 @@ def layout(content: rx.Component) -> rx.Component:
     return rx.flex(
         rx.el.style(GLOBAL_CSS),
         header(),
-        rx.box(content, as_="main", id="icerik", flex="1", width="100%"),
+        rx.box(content, role="main", id="icerik", flex="1", width="100%"),
         footer(),
         error_notice(),
         direction="column", min_height="100vh", background="var(--color-background)",

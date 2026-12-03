@@ -32,6 +32,7 @@ from dokuders.web.learning import (
 )
 from dokuders.web.ui import (
     HOME_PATH,
+    INSTALL_ID,
     SHOWCASE_PATH,
     alert,
     empty_state,
@@ -44,6 +45,7 @@ from dokuders.web.ui import (
     skeleton_lines,
 )
 
+INSTALL_PATH = f"{HOME_PATH}#{INSTALL_ID}"
 COURSE_ROUTE = f"{SHOWCASE_PATH}/[course_id]"
 LESSON_ROUTE = f"{SHOWCASE_PATH}/[course_id]/ders/[lesson_id]"
 # Kurulum anlatımı şimdilik depodaki README'de; F18'de doküman sitesi bağlantısı gelecek.
@@ -218,7 +220,7 @@ def try_note(text: str) -> rx.Component:
     """Etkileşimli bloğun altında, denemek için kendi kursunu açmaya çağırır."""
     return rx.flex(
         rx.icon("lock-keyhole", size=14, color="var(--gray-a10)", aria_hidden="true", flex_shrink="0"),
-        rx.text(text, " ", rx.link("Kendi kurulumunu yap", href=HOME_PATH, weight="medium"), size="2",
+        rx.text(text, " ", rx.link("Kendi kurulumunu yap", href=INSTALL_PATH, weight="medium"), size="2",
                 color_scheme="gray"),
         spacing="2", align="center", padding="0.6rem 0.8rem", border_radius="var(--radius-3)",
         background="var(--gray-a2)", border="1px dashed var(--gray-a6)",
@@ -296,7 +298,7 @@ def showcase_block(block: rx.Var[LessonBlock]) -> rx.Component:
             rx.fragment(),
         ),
         key=f"{ShowcaseState.lesson_title}-{block.index}",
-        size="3", as_="section",
+        size="3",
     )
 
 
@@ -316,7 +318,7 @@ def own_course_card() -> rx.Component:
                         size="2", color_scheme="gray"),
                 direction="column", spacing="1", flex="1", min_width="16rem",
             ),
-            link_button("Nasıl kurulur", HOME_PATH, icon="server", size="3", variant="soft"),
+            link_button("Nasıl kurulur", INSTALL_PATH, icon="server", size="3", variant="soft"),
             justify="between", align="center", spacing="4", wrap="wrap",
         ),
         size="3", class_name="dd-hero",
