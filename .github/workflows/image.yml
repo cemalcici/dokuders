@@ -28,7 +28,7 @@ jobs:
           images: ghcr.io/cemalcici/dokuders
           flavor: latest=true
           tags: type=semver,pattern={{version}}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: .
           push: true
