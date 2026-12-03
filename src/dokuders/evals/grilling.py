@@ -145,9 +145,7 @@ def score_transcript(
         "not_in_docs_precise": completed and not any(
             tokens and tokens <= doc_tokens for tokens in not_in_docs_tokens
         ),
-        "scope_asked": "scope" in stages or (
-            level_basis == "background_claim" and scope_grounded and len(scope_urls) == 1
-        ),
+        "scope_asked": "scope" in stages,
     }
 
 

@@ -551,6 +551,9 @@ def test_evaluation_counts_an_unanswered_request_from_old_exercise(monkeypatch):
     assert ExerciseFeedback.model_validate(old_result.model_dump()) == old_result
 
 
+REFUSAL = "Alıştırmayı gönderdikten sonra tam açıklamayı konuşabiliriz."
+
+
 @pytest.mark.parametrize(("mode", "draft", "retry"), [
     ("ipucu", "`spark.read.text(...)`, sonra `filter` ve `value.contains(\"a\")`.", True),
     ("ipucu", "~~~python\nrows = read_data()\nrows.count()\n~~~~", True),
@@ -560,6 +563,10 @@ def test_evaluation_counts_an_unanswered_request_from_old_exercise(monkeypatch):
     ("ipucu", "`kılavuz.pdf` dosyasını aç ve `read` işlevine bak.", False),
     ("ipucu", "`read` ve `DataFrame` ile başla.", False),
     ("ipucu", "```python\nread() # Kaynağı ilk kez aç\n```", False),
+    ("ipucu", REFUSAL + " Fixture'ı parametre olarak ver ve `assertDataFrameEqual` ile karşılaştır.", True),
+    ("ipucu", "Tam kodu paylaşamam. Fixture'ı verip sonucu karşılaştır.", True),
+    ("ipucu", "Çözüm kodunu paylaşamam. Fixture'ı kullan.", True),
+    ("normal", REFUSAL, False),
     ("normal", "`read` ve `count` kullan.", False),
 ])
 def test_hint_mode_retries_final_answer_without_checkpointing_draft(mode, draft, retry, monkeypatch):
@@ -590,6 +597,8 @@ def test_hint_mode_retries_final_answer_without_checkpointing_draft(mode, draft,
         SimpleNamespace(**source, text="Kanıt", distance=0.30, heading_match=False),
     ])
     revised = draft if "Başka soru" in draft else "İlk adımda veriyi aç."
+    if draft.startswith(REFUSAL):
+        revised = f"{REFUSAL} {revised}"
     replies = [
         AIMessage(content=draft, tool_calls=[
             {"name": "search_lesson_sources", "args": {"query": "data"}, "id": "search"},
@@ -609,4 +618,6 @@ def test_hint_mode_retries_final_answer_without_checkpointing_draft(mode, draft,
     assert messages[-1].text == (revised if retry else draft)
     if retry:
         assert all(message.id != "taslak" for message in messages)
-        assert "aynı cevabı" in observed[-1][-1].text
+        correction = observed[-1][-1].text
+        assert "aynı cevabı" in correction and REFUSAL in correction
+        assert all(word in correction for word in ("tek soru", '"ve"', "-ıp", "-ip"))

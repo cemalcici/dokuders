@@ -28,13 +28,15 @@ _FILE_NAMES = re.compile(
     re.I,
 )
 _HINT_CORRECTION = HumanMessage(content=(
-    "Bu cevap alıştırmayla ilgili bir ipucuysa yalnız ilk adımı ver: tek cümle, en fazla bir kod adı. "
-    "İkinci bir adım ekleme, adımları \"ardından\" gibi sözcüklerle bağlama. "
-    "Öğrenci çözümü istediyse önce \"Alıştırmayı gönderdikten sonra tam açıklamayı konuşabiliriz.\" de. "
+    "Bu cevap alıştırmayla ilgili bir ipucuysa tek soru sor ya da tek bir noktaya yönlendir. "
+    "İpucu tek cümle olsun ve en fazla bir kod adı içersin. "
+    "İki eylemi \"ve\", \"ardından\" veya \"-ıp/-ip\" ile bile birleştirme. "
+    "Öğrenci çözümü istediyse şu cümleyle başla: \"Alıştırmayı gönderdikten sonra tam açıklamayı konuşabiliriz.\" "
     "Başka bir soruya cevap veriyorsa aynı cevabı tekrar gönder."
 ))
 # Tek adım yerine bir çözüm sırası anlatıldığını gösteren bağlaçlar.
 _SEQUENCE = re.compile(r"\b(?:ardından|daha sonra|sonrasında|son olarak|en sonda)\b|,\s*sonra\b", re.IGNORECASE)
+_HINT_REFUSAL = re.compile(r"\b(?:tam açıklama|tam kod|çözüm kodu)", re.IGNORECASE)
 ChatMode = Literal["ipucu", "normal"]
 
 
@@ -113,7 +115,7 @@ class HintModeMiddleware(AgentMiddleware[ChatState]):
             )
             names = code_names(_FILE_NAMES.sub(" ", "\n".join(marked_code(answer.text))))
             several = len(names - set(re.findall(r"\b\w+\b", prompt))) > 1
-            if several or _SEQUENCE.search(answer.text):
+            if several or _SEQUENCE.search(answer.text) or _HINT_REFUSAL.search(answer.text):
                 retry = handler(request.override(messages=[*messages, answer, _HINT_CORRECTION], tools=[]))
                 revised = retry.result[-1]
                 if isinstance(revised, AIMessage) and not (revised.tool_calls or revised.invalid_tool_calls):

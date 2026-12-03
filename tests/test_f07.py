@@ -59,19 +59,28 @@ def test_course_brief_validators(brief_data, field, value):
         CourseBrief.model_validate(brief_data | {field: value})
 
 
-def test_finish_grilling_accepts_path_level_basis(brief_data):
-    """Rota seviyesini kullanan brief, TOC doğrulamasından sonra aynı dayanakla döner."""
+@pytest.mark.parametrize("path_id,question_count", [(None, 0), (None, 1), (12, 0)])
+def test_finish_grilling_requires_question_outside_path(brief_data, path_id, question_count):
+    """Normal kurs ilk cevabı bekler, rota aşaması sorusuz bitebilir."""
     from dokuders.lessons.schemas import CourseBrief
 
-    brief = CourseBrief.model_validate(brief_data | {"level_basis": "path", "answers": []})
+    basis = "path" if path_id is not None else "learner_model"
+    brief = CourseBrief.model_validate(brief_data | {"level_basis": basis})
     runtime = SimpleNamespace(
-        config={"configurable": {"source_slug": "dbt", "path_id": 12}},
-        state={"toc_entries": [brief_data["scope_include"][0] | {"source_slug": "dbt"}]},
+        config={"configurable": {"source_slug": "dbt", "path_id": path_id}},
+        state={
+            "toc_entries": [brief_data["scope_include"][0] | {"source_slug": "dbt"}],
+            "question_count": question_count,
+            "grilling_answers": brief_data["answers"] if question_count else [],
+        },
         tool_call_id="finish",
     )
     result = tools.finish_grilling.func(brief, runtime)
-    assert result.artifact["level_basis"] == "path"
-    assert result.artifact["level"] == "orta"
+    if path_id is None and not question_count:
+        assert isinstance(result, str) and "başlık" in result and "kapsam sorusu" in result
+    else:
+        assert result.artifact["level_basis"] == basis
+        assert result.artifact["answers"] == runtime.state["grilling_answers"]
 
 
 def test_course_api_interrupt_chain(monkeypatch, tmp_path, brief_data):
@@ -440,24 +449,21 @@ def test_grilling_not_in_docs_precision(brief_data, items, expected):
     assert score_transcript(transcript, brief_data | {"not_in_docs": items}, {})["not_in_docs_precise"] is expected
 
 
-@pytest.mark.parametrize("basis,pages,stage,expected", [
-    ("asked", 1, None, False),
-    ("asked", 1, "intent", False),
-    ("asked", 1, "scope", True),
-    ("background_claim", 1, None, True),
-    ("background_claim", 2, None, False),
-    ("background_claim", 0, None, False),
+@pytest.mark.parametrize("basis,stage,expected", [
+    ("asked", None, False),
+    ("asked", "intent", False),
+    ("asked", "scope", True),
+    ("background_claim", None, False),
+    ("background_claim", "scope", True),
 ])
-def test_grilling_scope_asked(brief_data, basis, pages, stage, expected):
-    """Kapsam sorusunun tek sayfalı özgeçmiş istisnasını sınar."""
+def test_grilling_scope_asked(brief_data, basis, stage, expected):
+    """Yalnız kaydedilen kapsam sorusuna puan verir."""
     from dokuders.evals.grilling import score_transcript
 
-    entry = brief_data["scope_include"][0]
-    entries = [entry, entry | {"url": entry["url"] + "/other"}][:pages]
-    transcript = [{"type": "toc", "urls": [item["url"] for item in entries]}]
+    transcript = [{"type": "toc", "urls": [brief_data["scope_include"][0]["url"]]}]
     if stage:
         transcript.append({"type": "question", "stage": stage, "question": "Ne öğrenmek istiyorsunuz?"})
-    brief = brief_data | {"level_basis": basis, "scope_include": entries}
+    brief = brief_data | {"level_basis": basis}
     assert score_transcript(transcript, brief, {}, has_background=True)["scope_asked"] is expected
 
 

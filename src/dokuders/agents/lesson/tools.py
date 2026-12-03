@@ -36,6 +36,7 @@ _CODE_SPANS = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 _CODE_NAMES = re.compile(r"\b[A-Za-z_]\w*\b")
+_CALLS = re.compile(r"\b[A-Za-z_]\w*(?=\()")
 _CODE_LITERALS = re.compile(r"""(["'])(?:\\.|(?!\1)[^\\\n])*\1""")
 _RUBRIC_NAMES = re.compile(
     r"\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+|\b[A-Za-z_]\w*(?=\()|\b[A-Za-z]\w*(?:_|[A-Z])\w*\b",
@@ -66,7 +67,7 @@ class LessonRun:
     seen: list[dict] = field(default_factory=list)
     store: PGVector | None = field(default=None, init=False, repr=False)
     store_lock: LockType = field(default_factory=Lock, init=False, repr=False)
-    exercise_nudged: bool = field(default=False, init=False)
+    exercise_nudges: int = field(default=0, init=False)
 
 
 @dataclass
@@ -215,7 +216,7 @@ def submit_lesson(
     if sum(len(block.markdown.split()) for block in content.blocks if block.type == "explanation") > 600:
         return "Anlatım bloklarının toplamını 600 kelimeye indir."
 
-    if counts["code"] and not run.exercise_nudged:
+    if counts["code"] and run.exercise_nudges < 2:
         exercise = next(block for block in content.blocks if isinstance(block, ExerciseBlock))
         rubric = exercise.rubric
         example = code_names("\n".join(block.code for block in content.blocks if isinstance(block, CodeBlock)))
@@ -223,9 +224,17 @@ def submit_lesson(
         names = code_names("\n".join([*marked_code(rubric), *_RUBRIC_NAMES.findall(plain)]))
         # İşaretsiz yalın adlar ancak örnekte de geçiyorsa kod adı sayılır.
         names.update(code_names(plain) & example)
+        # Yalnız kaynakta çağrılan adlar adımdır; DataFrame gibi türler ve uydurulan değişkenler sayılmaz.
+        names &= {name for chunk in run.seen for name in _CALLS.findall(chunk["text"])}
         if len(names) >= 2 and names <= example:
-            run.exercise_nudged = True
-            return "Alıştırmayı değiştir. Öğrenci kaynaklardan, ders kodunda çözülmemiş en az bir adım veya karar çıkarsın."
+            run.exercise_nudges += 1
+            message = "Alıştırmayı değiştir. Öğrenci kaynaklardan, ders kodunda çözülmemiş en az bir adım veya karar çıkarsın."
+            # Yalnız kaynak kodunda çağrılan ve dersteki kodda geçmeyen adları, görülme sırasıyla öner.
+            calls = _CALLS.findall("\n".join(code for chunk in run.seen for code in marked_code(chunk["text"])))
+            alternatives = [name for name in dict.fromkeys(calls) if name not in example][:5]
+            if alternatives:
+                message += " Kaynaklardaki diğer kod adları: " + ", ".join(f"`{name}`" for name in alternatives) + "."
+            return message
 
     return ToolMessage(
         content="ok", name="submit_lesson", tool_call_id=runtime.tool_call_id, artifact=LessonSubmission(content, note),

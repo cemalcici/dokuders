@@ -231,6 +231,7 @@ async def _check_missing_topics(
         *(page for item in (state.get("scope_report") or {}).get("covered", []) for page in item["pages"]),
     ]
     seed_urls = {entry["url"] for entry in seeds}
+    seed_titles = {entry["title"].casefold() for entry in seeds}
     sections = {entry["section"] for entry in seeds}
     peers = [entry for entry in entries if entry["section"] in sections]
     peer_paths = {_entry_path(entry) for entry in peers}
@@ -252,7 +253,8 @@ async def _check_missing_topics(
         ranked = {}
         for priority, group in enumerate((
             direct,
-            [entry for entry in entries if entry["url"] in seed_urls],
+            # Aynı adlı sayfa başka bölümde de olabilir (ör. kütüphanenin kendi geliştirme belgesi).
+            [entry for entry in entries if entry["url"] in seed_urls or entry["title"].casefold() in seed_titles],
             [entry for entry in entries if entry["section"] in sections or parents[entry["section"]] & near],
             peer_children,
         )):

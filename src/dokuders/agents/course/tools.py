@@ -158,9 +158,13 @@ def finish_grilling(brief: CourseBrief, runtime: ToolRuntime) -> str | ToolMessa
         runtime: Görülen TOC maddelerini ve gerçek cevapları taşıyan bağlam.
 
     Returns:
-        Doğrulanmış brief ile ok sonucu ya da kapsam dayanağı hatası.
+        Doğrulanmış brief ile ok sonucu ya da düzeltme mesajı.
     """
-    source_slug = runtime.config.get("configurable", {}).get("source_slug")
+    config = runtime.config.get("configurable", {})
+    if runtime.state.get("question_count", 0) == 0 and config.get("path_id") is None:
+        return "Bitirmeden önce gördüğün doküman başlıklarına dayanarak ask_learner ile bir kapsam sorusu sor."
+
+    source_slug = config.get("source_slug")
     if source_slug is not None and brief.source_slug != source_slug:
         return "Kurs özeti için sunucunun seçtiği kaynağı kullan."
 
