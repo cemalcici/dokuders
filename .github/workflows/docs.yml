@@ -1,0 +1,58 @@
+name: Documentation
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (for example, v1.0.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-gh-pages
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Validate release tag
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Expected a stable SemVer tag such as v1.0.0"
+            exit 1
+          fi
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+          # A push with GITHUB_TOKEN does not trigger a branch-based Pages build.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.9"
+          python-version: "3.12"
+      - run: uv sync --frozen --only-group docs
+      - name: Publish version and Pages settings
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          uv run --frozen --only-group docs mike deploy --push --update-aliases "${RELEASE_TAG#v}" latest
+          uv run --frozen --only-group docs mike set-default latest
+
+          # mike places built files under the version. Pages needs CNAME at the branch root.
+          pages="$RUNNER_TEMP/dokuders-gh-pages"
+          git worktree add "$pages" gh-pages
+          cp docs/CNAME "$pages/CNAME"
+          touch "$pages/.nojekyll"
+          git -C "$pages" add CNAME .nojekyll
+          if ! git -C "$pages" diff --cached --quiet; then
+            git -C "$pages" commit -m "Configure GitHub Pages"
+          fi
+          git -C "$pages" push origin gh-pages

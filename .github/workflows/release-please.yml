@@ -1,0 +1,21 @@
+name: Release Please
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      # For the first public release, use a Conventional Commit with the footer
+      # "Release-As: 1.0.0" on main, then review and merge the Release Please PR.
+      - uses: googleapis/release-please-action@v4
+        with:
+          # Release PRs, tags and releases must trigger the downstream workflows.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}

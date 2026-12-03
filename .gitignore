@@ -7,3 +7,5 @@ evals/cache/
 .web/
 .states/
 uploaded_files/
+/site/
+site/

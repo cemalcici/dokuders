@@ -1,6 +1,6 @@
 [project]
 name = "dokuders"
-version = "0.1.0"
+version = "0.17.0"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi",
@@ -30,4 +30,8 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [dependency-groups]
-dev = ["pytest"]
+dev = ["pytest", "ruff"]
+docs = ["mkdocs-material", "mkdocs-static-i18n", "mike"]
+
+[tool.ruff.lint]
+select = ["E9", "F", "I"]
