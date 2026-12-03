@@ -1006,7 +1006,9 @@ def chat_panel() -> rx.Component:
                 )),
                 direction="column", spacing="3", class_name="dd-chat", role="log", aria_live="polite",
                 aria_label="Sohbet geçmişi",
-                max_height="min(28rem, 55vh)", overflow_y="auto", padding_right="0.25rem",
+                # Sabit panelin kalanı yaklaşık 32rem; "Gönder" 720 piksellik ekranda da görünür kalır.
+                max_height=rx.breakpoints(initial="min(28rem, 55dvh)", lg="clamp(10rem, 100dvh - 32rem, 28rem)"),
+                overflow_y="auto", padding_right="0.25rem",
             ),
             rx.cond(state.chat_warning != "", alert(state.chat_warning, tone="amber", icon="triangle-alert")),
             rx.cond(state.chat_error != "", alert(state.chat_error)),
