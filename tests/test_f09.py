@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from dokuders.lessons.schemas import LessonContent
+from dokuders.rag.search import Hit
 
 URL = "https://docs.example.org/current"
 EARLIER = "https://docs.example.org/earlier"
@@ -121,7 +122,32 @@ def test_search_filters_before_ranking(monkeypatch):
     assert [row["url"] for row in result] == [URL, EARLIER]
     assert [row["has_code"] for row in result] == [True, False]
     assert result == run.seen
-    assert filters == [(2, {"url": {"$in": [URL]}}), (1, {"url": {"$in": [EARLIER]}})]
+    assert filters == [(50, {"url": {"$in": [URL]}}), (50, {"url": {"$in": [EARLIER]}})]
+
+
+def test_search_adds_matching_headings(monkeypatch):
+    """Başlığı sorguyla eşleşen bölüm vektör sırasında geride kalsa da sonuçlara girer."""
+    from dokuders.agents.lesson import tools
+
+    titles = ["Testing PySpark", "Option 1: Using Only Built-in Functions", "Option 2: Using Unit Test",
+              "Putting It All Together!", "Build an Application", "Option 3: Using Pytest"]
+    pool = [Hit(str(i), URL, f"Guide > {title}", i, title, 0.2 + i / 25, i + 1) for i, title in enumerate(titles)]
+    monkeypatch.setattr(tools, "get_vectorstore", lambda *a, **kw: SimpleNamespace(
+        embeddings=SimpleNamespace(embed_query=lambda q: [1.0]),
+    ))
+    monkeypatch.setattr(tools, "vector_search", lambda *a, **kw: pool)
+
+    def search(query):
+        """Geçerli modülde ilk iki parçayı ister."""
+        return tools.search_approved_pages(tools.LessonRun(INPUTS, [URL], [EARLIER], "key"), query, 2)
+
+    hits = search("Using Pytest fixture")
+    assert [hit.heading.split(" > ")[1] for hit in hits] == [titles[0], titles[1], titles[5]]
+    assert [hit.heading_match for hit in hits] == [False, False, True]
+    # Birden çok başlıkta geçen sözcük ayırt etmez, çok uzaktaki bölüm eklenmez.
+    assert len(search("using option")) == 2
+    pool[5] = Hit("5", URL, f"Guide > {titles[5]}", 5, "", 0.6, 6)
+    assert len(search("Using Pytest fixture")) == 2
 
 
 def test_lesson_graph_retries_and_stops(monkeypatch):
@@ -150,7 +176,7 @@ def test_lesson_graph_retries_and_stops(monkeypatch):
     monkeypatch.setattr(tools, "get_vectorstore", lambda *a, **kw: SimpleNamespace(
         embeddings=SimpleNamespace(embed_query=lambda q: [1.0]),
     ))
-    monkeypatch.setattr(tools, "vector_search", lambda *a, **kw: [SimpleNamespace(**CHUNK)])
+    monkeypatch.setattr(tools, "vector_search", lambda *a, **kw: [Hit("chunk", CHUNK["url"], CHUNK["heading"], 0, CHUNK["text"], 0.2, 1)])
     model = Model(messages=iter([
         call("get_lesson_inputs"), call("search_docs", query="fixture"),
         call("submit_lesson", content=invalid), call("submit_lesson", content=valid),
@@ -272,7 +298,7 @@ def test_generation_and_owner_tracing(runtime_db, monkeypatch):
         embeddings=SimpleNamespace(embed_query=lambda query: [1.0]),
         _engine=SimpleNamespace(dispose=lambda: disposed.append(True)),
     ))
-    monkeypatch.setattr(tools, "vector_search", lambda *a, **kw: [SimpleNamespace(**CHUNK)])
+    monkeypatch.setattr(tools, "vector_search", lambda *a, **kw: [Hit("chunk", CHUNK["url"], CHUNK["heading"], 0, CHUNK["text"], 0.2, 1)])
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))

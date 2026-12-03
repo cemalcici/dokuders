@@ -365,8 +365,8 @@ def test_chat_uses_server_mode_sources_history_and_trace_policy(lesson_service, 
     monkeypatch.setattr(lessons, "make_llm", lambda ctx: model)
     monkeypatch.setattr(agent, "load_skill_prompt", lambda path: path.parent.name)
     monkeypatch.setattr(agent, "search_approved_pages", lambda run, *args: [
-        SimpleNamespace(**source, text="Kanıt", distance=0.30),
-        SimpleNamespace(**(source | {"heading": "Uzak"}), text="Uzak metin", distance=0.301),
+        SimpleNamespace(**source, text="Kanıt", distance=0.30, heading_match=False),
+        SimpleNamespace(**(source | {"heading": "Uzak"}), text="Uzak metin", distance=0.301, heading_match=False),
     ])
     monkeypatch.setattr(lessons.repo, "get_learner_kind", lambda *a, **kw: "owner")
     questions = []
@@ -587,7 +587,7 @@ def test_hint_mode_retries_final_answer_without_checkpointing_draft(mode, draft,
 
     source = {"url": "https://docs.example.org/current", "heading": "Veri"}
     monkeypatch.setattr(agent, "search_approved_pages", lambda *args: [
-        SimpleNamespace(**source, text="Kanıt", distance=0.30),
+        SimpleNamespace(**source, text="Kanıt", distance=0.30, heading_match=False),
     ])
     revised = draft if "Başka soru" in draft else "İlk adımda veriyi aç."
     replies = [

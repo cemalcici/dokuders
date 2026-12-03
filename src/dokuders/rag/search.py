@@ -2,7 +2,7 @@
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import psycopg
 from langchain_postgres import PGVector
@@ -25,6 +25,7 @@ class Hit:
     text: str
     distance: float | None
     rank: int
+    heading_match: bool = False
 
 
 def ensure_fts() -> None:
@@ -95,6 +96,22 @@ def vector_search(question: str, k: int, model: str | None = None,
             doc.page_content, float(distance), rank)
         for rank, (doc, distance) in enumerate(hits, start=1)
     ]
+
+
+def heading_matches(question: str, hits: list[Hit]) -> list[Hit]:
+    """Sorgudaki bir sözcüğü tek başına taşıyan bölüm başlığının parçalarını sırasıyla verir.
+
+    Uzun kod içeren bölümler vektör sırasında geride kalabilir. "pytest" yalnız
+    "Option 3: Using Pytest" başlığında geçiyorsa o bölüm aranan bölümdür. Birden
+    çok başlıkta geçen sözcükler ("using", "option") ayırt edici sayılmaz.
+    """
+    headings = {hit.heading: set(re.findall(r"\w+", hit.heading.rsplit(" > ", 1)[-1].casefold())) for hit in hits}
+    words = {word for word in re.findall(r"\w+", question.casefold()) if len(word) > 3}
+    found = {
+        owners[0] for word in words
+        if len(owners := [heading for heading, tokens in headings.items() if word in tokens]) == 1
+    }
+    return [replace(hit, heading_match=True) for hit in hits if hit.heading in found]
 
 
 def rrf_score_sql() -> str:

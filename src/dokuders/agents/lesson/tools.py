@@ -14,7 +14,7 @@ from langchain_core.messages import ToolMessage
 from langchain_postgres import PGVector
 from pydantic import Field
 
-from dokuders.config import EMBEDDING_MODEL
+from dokuders.config import DISTANCE_THRESHOLD, EMBEDDING_MODEL
 from dokuders.lessons.schemas import (
     CodeBlock,
     ExerciseBlock,
@@ -22,9 +22,12 @@ from dokuders.lessons.schemas import (
     QuizBlock,
     rubric_lines,
 )
-from dokuders.rag.search import Hit, vector_search
+from dokuders.rag.search import Hit, heading_matches, vector_search
 from dokuders.rag.store import get_vectorstore
 
+# Başlık eşleşmesi aranırken bakılan parça sayısı ve bu parçalar için gevşetilen uzaklık sınırı.
+_SEARCH_POOL = 50
+HEADING_DISTANCE = DISTANCE_THRESHOLD + 0.15
 _BACKTICK_FENCE = re.compile(r"^[ \t]*`{3,}[^`\n]*$", re.MULTILINE)
 _FENCE_LINE = re.compile(r"^(?:`{3,}|~{3,})")
 _CODE_SPANS = re.compile(
@@ -113,10 +116,15 @@ def search_approved_pages(run: LessonRun, query: str, k: int) -> list[Hit]:
     results = []
     for urls in (current, fallback):
         remaining = k - len(results)
-        if urls and remaining:
-            results.extend(vector_search(
-                query, remaining, metadata_filter={"url": {"$in": urls}}, query_vector=vector, store=run.store,
-            ))
+        if urls and remaining > 0:
+            pool = vector_search(
+                query, max(remaining, _SEARCH_POOL), metadata_filter={"url": {"$in": urls}},
+                query_vector=vector, store=run.store,
+            )
+            matched = {hit.id: hit for hit in heading_matches(query, pool) if hit.distance <= HEADING_DISTANCE}
+            results.extend(matched.get(hit.id, hit) for hit in pool[:remaining])
+            # Başlığı sorguyla eşleşen en yakın iki parça, sıralamada geride kalsa da görünsün.
+            results.extend([matched[hit.id] for hit in pool[remaining:] if hit.id in matched][:2])
     return results
 
 

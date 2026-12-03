@@ -65,7 +65,7 @@ def search_lesson_sources(query: str, runtime: ToolRuntime[LessonRun], k: int = 
     hits = [
         {
             "url": hit.url, "heading": hit.heading, "text": hit.text, "distance": hit.distance,
-            "relevant": hit.distance is not None and hit.distance <= DISTANCE_THRESHOLD,
+            "relevant": hit.distance is not None and (hit.distance <= DISTANCE_THRESHOLD or hit.heading_match),
         }
         for hit in search_approved_pages(runtime.context, query, k)
     ]
