@@ -57,7 +57,7 @@ Model türetilmiş veri olduğu için yansıtıcı ya da hakimiyet formülü de�
 | --- | --- |
 | Grilling'de en çok 8 soru (güvenlik sınırı; asıl sınır beceride), rota aşamasında en çok 2 | `agents/course/tools.py` `ask_learner` |
 | Brief kapsamı, çalışmada görülen içindekiler kayıtlarıyla eşleşmeli | `agents/course/tools.py` `finish_grilling` |
-| Kapsam kanıtı görülen sayfa ve başlıklar olmalı | `agents/course/design.py` `report_scope` |
+| Kapsam kanıtı görülen sayfa ve başlıklar olmalı; "dokümanda yok" hükmü için başlıkları sunucu arar | `agents/course/design.py` `report_scope` |
 | Her kapsam konusu bir modülde ya da ertelenmiş; en çok 5 modül × 4 ders | `agents/course/design.py` `submit_curriculum`, `lessons/schemas.py` |
 | Bir tasarım çalışmasında en çok üç öneri | `agents/course/design.py` |
 | Ders blokları aranmış parçalara dayanır; kod satırlarının en az %80'i birebir; sözlük kavramları | `agents/lesson/tools.py` `submit_lesson` |

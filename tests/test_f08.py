@@ -19,17 +19,22 @@ from pydantic import ValidationError
 from dokuders.agents.course import design, tools
 from dokuders.agents.course.progress import ProgressBoard
 from dokuders.api import courses, learner, main
-from dokuders.lessons.schemas import Curriculum, DeferredTopic, ScopeReport
+from dokuders.lessons.schemas import Curriculum, DeferredTopic
 from dokuders.memory import LearnerModel, strip_prompt_tags
 from dokuders.rag import lazy
 
 SOURCE = {"name": "PySpark", "slug": "pyspark", "docs_url": "https://docs.example.org"}
 PAGE = {"section": "Guide", "title": "Testing PySpark", "url": f"{SOURCE['docs_url']}/testing"}
 OTHER = {"section": "Guide", "title": "Configuration", "url": f"{SOURCE['docs_url']}/configuration"}
+TITLE_CHECK = "İçindekilerdeki bütün sayfa adları"
 REPORT = {
     "covered": [{"topic": "GİZLİ_KONU", "pages": [PAGE], "evidence": ["Using Pytest"]}],
-    "missing": [{"topic": "GİZLİ_EKSİK", "checked": [OTHER["title"]]}], "notes": "",
+    "missing": [{"topic": "GİZLİ_EKSİK", "checked": [
+        TITLE_CHECK, "Testing PySpark",
+        "Configuration",
+    ]}], "notes": "",
 }
+SUBMISSION = REPORT | {"missing": [{"topic": "GİZLİ_EKSİK", "search_terms": ["CI pipeline"], "dismissed": []}]}
 CURRICULUM = {
     "modules": [{"title": "GİZLİ_MODÜL", "summary": "Testler", "page_urls": [PAGE["url"]],
                  "lessons": [{"title": "Fixture", "objective": "Bir fixture kullan."}]}],
@@ -70,7 +75,7 @@ def test_referenced_skill_frontmatter(path):
 def test_scope_rejects_unseen_support(field, monkeypatch):
     """Görülmeyen sayfa üçlüsü ve başlık kanıtı kapsam raporuna giremez."""
     monkeypatch.setattr(design, "get_stream_writer", lambda: lambda event: None)
-    report = deepcopy(REPORT)
+    report = deepcopy(SUBMISSION | {"missing": []})
     if field == "pages":
         report["covered"][0]["pages"] = [OTHER | {"section": "Invented section"}]
     else:
@@ -81,7 +86,9 @@ def test_scope_rejects_unseen_support(field, monkeypatch):
         "toc_entries": [PAGE, OTHER],
         "outline_headings_by_url": {PAGE["url"]: ["Using Pytest"], OTHER["url"]: ["Other heading"]},
     }
-    result = design.report_scope.func(ScopeReport.model_validate(report), SimpleNamespace(state=state, tool_call_id="report"))
+    result = design.report_scope.func(
+        design.ScopeSubmission.model_validate(report), SimpleNamespace(state=state, tool_call_id="report"),
+    )
     assert ("get_toc çıktısıyla" if field == "pages" else "görülen başlıkları") in result
 
 
@@ -239,12 +246,27 @@ def test_progress_board_caps_entries():
 def test_scope_revision_merges_topics_across_lists(monkeypatch):
     """Yeni bir eksik kaydı aynı konunun önceki kapsanan kaydını değiştirir."""
     monkeypatch.setattr(design, "get_stream_writer", lambda: lambda event: None)
+    old = REPORT | {"missing": [{"topic": "GİZLİ_EKSİK", "checked": ["Önceki kontrol"]}]}
     updated = {
-        "covered": [], "missing": [{"topic": "GİZLİ_KONU", "checked": [PAGE["title"]]}], "notes": "Yeni",
+        "covered": [], "missing": [
+            {"topic": "GİZLİ_EKSİK", "search_terms": ["Fixture"], "dismissed": []},
+            {"topic": "GİZLİ_KONU", "search_terms": ["CI pipeline"], "dismissed": []},
+        ], "notes": "Yeni",
     }
-    runtime = SimpleNamespace(state={"scope_report": REPORT}, tool_call_id="report")
-    result = design.report_scope.func(ScopeReport.model_validate(updated), runtime)
-    assert result.update["scope_report"] == updated | {"missing": [*REPORT["missing"], *updated["missing"]]}
+
+    async def mcp(name, **kwargs):
+        """Yalnız TOC okunur, mevcut sayfa başlıkları durumdan gelir."""
+        assert name == "get_toc"
+        return {"entries": [PAGE]}
+
+    monkeypatch.setattr(tools, "call_mcp_tool", mcp)
+    state = {"scope_report": old, "source": SOURCE, "outline_headings_by_url": {PAGE["url"]: []}}
+    runtime = SimpleNamespace(state=state, tool_call_id="report")
+    result = design.report_scope.func(design.ScopeSubmission.model_validate(updated), runtime)
+    assert result.update["scope_report"] == updated | {"missing": [
+        {"topic": "GİZLİ_EKSİK", "checked": [TITLE_CHECK, "Testing PySpark"]},
+        {"topic": "GİZLİ_KONU", "checked": [TITLE_CHECK, "Testing PySpark"]},
+    ]}
 
 
 def test_progress_board_keeps_entry_being_written():
@@ -322,8 +344,8 @@ def design_script(monkeypatch, tmp_path):
         if name == "get_toc":
             assert kwargs["url"] == SOURCE["docs_url"]
             return {"entries": [PAGE, OTHER]}
-        assert name == "page_outline" and kwargs["url"] == PAGE["url"]
-        return {"headings": [{"level": 2, "text": "Using Pytest"}]}
+        assert name == "page_outline" and kwargs["url"] in {PAGE["url"], OTHER["url"]}
+        return {"headings": [{"level": 2, "text": "Using Pytest"}] if kwargs["url"] == PAGE["url"] else []}
 
     monkeypatch.setattr(tools, "call_mcp_tool", mcp)
     return [
@@ -331,7 +353,7 @@ def design_script(monkeypatch, tmp_path):
         ("discovery", calls("read_design_inputs", "inputs-discovery")),
         ("discovery", calls("get_toc", "toc", url=SOURCE["docs_url"])),
         ("discovery", calls("page_outline", "outline", url=PAGE["url"])),
-        ("discovery", calls("report_scope", "report", report=REPORT)),
+        ("discovery", calls("report_scope", "report", report=SUBMISSION)),
         ("discovery", AIMessage(content="Kapsam kaydedildi.")),
         *revision(1),
     ]
@@ -355,6 +377,7 @@ def test_design_interrupt_reject_and_cap(design_script):
     texts = [data["text"] for _, mode, data in chunks if mode == "custom"]
     assert texts == [
         "Kaynak keşfi başladı", "İçindekiler okunuyor: PySpark", "Başlıklar okunuyor: Testing PySpark",
+        "Eksik konuların başlıkları kontrol ediliyor",
         "Kapsam raporu hazır: 1 konu var, 1 konu yok", "Müfredat yazılıyor", "Müfredat yazıldı: 1 modül, 1 ders",
     ]
 
@@ -406,7 +429,7 @@ def test_design_api_background_approve_and_retry(monkeypatch, design_script, emp
     if empty_scope:
         for index, (role, reply) in enumerate(design_script):
             if reply.tool_calls and reply.tool_calls[0]["name"] == "report_scope":
-                design_script[index] = (role, calls("report_scope", "report", report=REPORT | {"covered": []}))
+                design_script[index] = (role, calls("report_scope", "report", report=SUBMISSION | {"covered": []}))
                 design_script = design_script[:index + 2]
                 break
     saver = InMemorySaver()
@@ -717,3 +740,203 @@ def test_mcp_outline_returns_headings_only(monkeypatch):
 
     monkeypatch.setattr(server, "fetch_text", lambda url: ("# Heading\n\nBody text", "text/markdown"))
     assert asyncio.run(server.page_outline(PAGE["url"])) == {"headings": [{"level": 1, "text": "Heading"}]}
+
+
+@pytest.mark.parametrize("outcome", ["covered", "dismissed", "absent", "partial", "unreadable", "toc_error", "titles_only"])
+def test_scope_checks_unopened_pages(monkeypatch, outcome):
+    """Eksik konu beyanını gerçek başlıklar ve okuma durumuna göre denetler."""
+    parent = PAGE | {"title": "Data guide"}
+    child = OTHER | {"section": "Guide > Data guide", "title": "Getting Started"}
+    dev = {"section": "Development", "title": "Development Testing", "url": SOURCE["docs_url"] + "/dev/testing"}
+    attempts = []
+
+    async def mcp(name, **kwargs):
+        """Kaynağın içindekilerini ve açılmamış iki sayfanın başlıklarını verir."""
+        if name == "get_toc":
+            assert kwargs["url"] == SOURCE["docs_url"]
+            if outcome == "toc_error":
+                raise RuntimeError("Dizin açılamadı.")
+            return {"entries": [parent, child, dev], "total_matches": 3}
+        assert name == "page_outline"
+        url = kwargs["url"]
+        attempts.append(url)
+        if outcome in {"partial", "unreadable"}:
+            raise RuntimeError("Sayfa açılamadı.")
+        heading = {child["url"]: "Creating DataFrames", dev["url"]: "Running Tests using GitHub Actions"}[url]
+        return {"headings": [{"level": 2, "text": heading}]}
+
+    monkeypatch.setattr(tools, "call_mcp_tool", mcp)
+    monkeypatch.setattr(design, "get_stream_writer", lambda: lambda event: None)
+    state = {
+        "source": SOURCE, "brief": BRIEF | {"scope_include": [parent] if outcome != "titles_only" else []},
+        "toc_entries": [parent], "outline_headings_by_url": {parent["url"]: ["Overview"]},
+    }
+    runtime = SimpleNamespace(state=state, tool_call_id="report")
+    if outcome == "unreadable":
+        state["outline_headings_by_url"] = {}
+    covered = [{"topic": "Veri rehberi", "pages": [parent], "evidence": ["Overview"]}]
+    missing = {"topic": "Veri çerçevesi oluşturma", "search_terms": ["create dataframe"], "dismissed": []}
+    if outcome == "dismissed":
+        missing = {
+            "topic": "CI hattı", "search_terms": ["continuous integration", "github actions"],
+            "dismissed": [
+                {"url": dev["url"], "heading": "Running Tests using GitHub Actions",
+                 "reason": "Kütüphanenin kendi test sürecini anlatıyor."},
+            ],
+        }
+    elif outcome in {"absent", "partial", "unreadable", "toc_error", "titles_only"}:
+        missing["search_terms"] = ["create deployment"]
+    if outcome == "titles_only":
+        covered = []
+    submission = {"covered": covered if outcome != "unreadable" else [], "missing": [missing], "notes": ""}
+    result = design.report_scope.func(design.ScopeSubmission.model_validate(submission), runtime)
+    assert isinstance(result, Command)
+    if outcome == "covered":
+        [message] = result.update["messages"]
+        assert message.status == "error"
+        assert all(value in message.content for value in (*child.values(), "Creating DataFrames"))
+        assert result.update["outline_headings_by_url"][child["url"]] == ["Creating DataFrames"]
+        state["outline_headings_by_url"].update(result.update["outline_headings_by_url"])
+        state["toc_entries"] += result.update["toc_entries"]
+        covered.append({"topic": missing["topic"], "pages": [child], "evidence": ["Creating DataFrames"]})
+        result = design.report_scope.func(
+            design.ScopeSubmission.model_validate(submission | {"missing": []}), runtime,
+        )
+        assert result.update["scope_report"]["covered"] == covered
+    elif outcome in {"unreadable", "toc_error"}:
+        assert result.update["scope_report"]["missing"] == []
+        assert result.update["scope_report"]["notes"] == "«Veri çerçevesi oluşturma» kontrol edilemedi."
+    else:
+        [item] = result.update["scope_report"]["missing"]
+        assert set(item) == {"topic", "checked"}
+        checked = " ".join(item["checked"])
+        assert not any(token in checked for token in ("get_toc", "page_outline", "query=", "https://"))
+        if outcome == "dismissed":
+            assert "Running Tests using GitHub Actions" in checked
+            assert "Kütüphanenin kendi test sürecini anlatıyor." in checked
+        elif outcome == "titles_only":
+            assert "bütün sayfa adları" in checked and not attempts
+        elif outcome == "partial":
+            assert "1 sayfa açılamadı" in item["checked"]
+            assert "Getting Started" not in checked
+            assert child["url"] not in {entry["url"] for entry in result.update["toc_entries"]}
+        else:
+            assert "Getting Started" in checked
+    if outcome != "unreadable":
+        assert parent["url"] not in attempts
+
+
+def test_scope_prioritizes_summary_matches_at_outline_limit(monkeypatch):
+    """Özet eşleşmesi bölümdeki diğer sayfalardan önce okunur ve çağrı sınırı korunur."""
+    peers = [OTHER | {"url": f"{OTHER['url']}/{index}"} for index in range(30)]
+    match = OTHER | {"section": "Other", "url": OTHER["url"] + "/match", "summary": "Transformations"}
+    attempts = []
+
+    async def mcp(name, **kwargs):
+        """Yalnız özeti eşleşen sayfanın başlığında aranan terimi verir."""
+        if name == "get_toc":
+            return {"entries": [PAGE, *peers, match]}
+        url = kwargs["url"]
+        attempts.append(url)
+        return {"headings": [{"text": "Transformations"}] if url == match["url"] else []}
+
+    monkeypatch.setattr(tools, "call_mcp_tool", mcp)
+    monkeypatch.setattr(design, "get_stream_writer", lambda: lambda event: None)
+    runtime = SimpleNamespace(state={"source": SOURCE, "brief": BRIEF}, tool_call_id="report")
+    report = design.ScopeSubmission.model_validate({
+        "covered": [], "missing": [{"topic": "Dönüşüm", "search_terms": ["transformation"], "dismissed": []}],
+        "notes": "",
+    })
+    result = design.report_scope.func(report, runtime)
+    [message] = result.update["messages"]
+    assert message.status == "error" and "Transformations" in message.content
+    assert len(attempts) == 25 and attempts[0] == match["url"]
+
+
+@pytest.mark.parametrize("terms", [[], ["a"] * 5, ["one two three four"], ["123"], ["çığ"]])
+def test_scope_search_term_validation_reaches_model(terms):
+    """Terim sınırlarını araç şemasına taşımadan düzeltme mesajında gösterir."""
+    schema = json.dumps(design.report_scope.tool_call_schema.model_json_schema())
+    assert "minItems" not in schema and "maxItems" not in schema
+    submission = SUBMISSION | {"missing": [SUBMISSION["missing"][0] | {"search_terms": terms}]}
+    response = design.report_scope.invoke({
+        "type": "tool_call", "name": "report_scope", "id": "report", "args": {"report": submission},
+    })
+    assert response.status == "error"
+    assert "1–4" in response.content and "1–3" in response.content and "ASCII" in response.content
+
+
+def test_scope_preserves_unresolved_notes(monkeypatch):
+    """Güncelleme yalnız çözülen konuların önceki kontrol notunu kaldırır."""
+    monkeypatch.setattr(design, "get_stream_writer", lambda: lambda event: None)
+
+    async def mcp(name, **kwargs):
+        """Başlık kontrolü için önceden okunmuş sayfayı döndürür."""
+        assert name == "get_toc"
+        return {"entries": [PAGE]}
+
+    monkeypatch.setattr(tools, "call_mcp_tool", mcp)
+    state = {
+        "source": SOURCE, "toc_entries": [PAGE],
+        "outline_headings_by_url": {PAGE["url"]: ["Using Pytest"]},
+        "scope_report": REPORT | {
+            "notes": "Eski açıklama. «GİZLİ_KONU», «Başka konu» kontrol edilemedi. "
+            "«GİZLİ_EKSİK» kontrol edilemedi. «Diğer konu» kontrol edilemedi.",
+        },
+    }
+    result = design.report_scope.func(
+        design.ScopeSubmission.model_validate(SUBMISSION | {"notes": "Yeni açıklama. «GİZLİ_KONU» kontrol edilemedi."}),
+        SimpleNamespace(state=state, tool_call_id="report"),
+    )
+    assert result.update["scope_report"]["notes"] == (
+        "Yeni açıklama. «Başka konu» kontrol edilemedi. «Diğer konu» kontrol edilemedi."
+    )
+
+
+def test_scope_caps_matches_and_stops_rejecting(monkeypatch):
+    """Yalnız gösterilen eşleşmeleri ve okunan sayfaları saklar, dördüncü raporu kabul eder."""
+    monkeypatch.setattr(design, "get_stream_writer", lambda: lambda event: None)
+    pages = [PAGE | {"url": f"{PAGE['url']}/{index}"} for index in range(40)]
+    pages.append(pages[25] | {"title": "Testing PySpark reference"})
+
+    async def mcp(name, **kwargs):
+        """Çok sayıda TOC eşleşmesi ve yalnız bir okunabilir sayfa verir."""
+        if name == "get_toc":
+            return {"entries": pages}
+        if kwargs["url"] == pages[24]["url"]:
+            return {"headings": []}
+        raise RuntimeError("Sayfa açılamadı.")
+
+    monkeypatch.setattr(tools, "call_mcp_tool", mcp)
+    state = {"source": SOURCE, "messages": []}
+    report = design.ScopeSubmission.model_validate({
+        "covered": [], "notes": "",
+        "missing": [
+            {"topic": "PySpark testi", "search_terms": ["Testing PySpark"], "dismissed": []},
+            {"topic": "Başka konu", "search_terms": ["fixture"], "dismissed": []},
+        ],
+    })
+    for index in range(4):
+        result = design.report_scope.func(report, SimpleNamespace(state=state, tool_call_id=str(index)))
+        [message] = result.update["messages"]
+        if index == 0:
+            assert message.content.count("«PySpark testi»") == 15
+            assert "ve 26 eşleşme daha, daha belirli terim ver" in message.content
+            assert [entry["url"] for entry in result.update["toc_entries"]] == [
+                page["url"] for page in [*pages[:15], pages[24]]
+            ]
+        if index < 3:
+            assert message.status == "error"
+        state["messages"].append(message)
+        state.update({key: value for key, value in result.update.items() if key != "messages"})
+    assert message.content == "ok"
+    assert state["scope_report"]["missing"] == [{"topic": "Başka konu", "checked": [TITLE_CHECK]}]
+    assert state["scope_report"]["notes"] == "«PySpark testi» kontrol edilemedi."
+
+
+def test_same_word_matches_inflections_only():
+    """Aynı sözcüğün çekimleri eşleşir, ortak başlangıçlı farklı sözcükler eşleşmez."""
+    for first, second in (("create", "creating"), ("creation", "creating"), ("transformations", "transform"), ("query", "queries")):
+        assert design._same_word(first, second)
+    for first, second in (("state", "station"), ("interactive", "interface"), ("part", "partition")):
+        assert not design._same_word(first, second)

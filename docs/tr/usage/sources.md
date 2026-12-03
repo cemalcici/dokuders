@@ -23,7 +23,7 @@ MCP aracı `get_toc` (`src/dokuders/mcp_server/server.py`) üç adapter'ı bu s�
 
 1. **`llms_txt`**: `docs_url` host'unun kökündeki `/llms.txt`, ya da `llms.txt` ile bitiyorsa `docs_url`'nin kendisi. En geniş kapsam.
 2. **`sphinx`**: `docs_url` dizinindeki `objects.inv` (Sphinx'in yayımladığı envanter).
-3. **`html`**: `docs_url` sayfasının kendisindeki bağlantılar. Kapsam o sayfanın bağlantı verdikleriyle sınırlıdır; site taranmaz.
+3. **`html`**: `docs_url` sayfasındaki bağlantılar ve bir düzey derinde, onun bağlantı verdiği ilk 60 sayfadaki bağlantılar. Daha derindeki sayfalar bulunmaz.
 
 `toc_format` sütunu hangi adapter'ın geçerli olduğunu kaydeder; `llms_txt`, `sphinx` ya da `html` olmalıdır. Sayfa gövdeleri `fetch_page` ile indirilir: HTML ana içeriği Markdown'a çevrilir, Markdown ve düz metin olduğu gibi kullanılır. Bütün indirmeler MCP sunucusunun SSRF denetimlerinden geçer; bu yüzden `docs_url` herkese açık bir `http`/`https` adresi olmalıdır.
 

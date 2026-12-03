@@ -29,7 +29,6 @@ def parse_html_links(html: str, page_url: str) -> dict:
     directory = urlsplit(urljoin(page_url, "."))
     directory_path = normpath(unquote(directory.path)).rstrip("/") + "/"
     entries = {}
-    # shortcut: Kapsam verilen sayfayla sınırlı. Menü kapsamı yetmezse site taramasını değerlendir.
     for link in soup.select("a[href]"):
         # Başlıksız ve sayfa içi bağlantılar keşif listesinde ayrı bir belgeyi temsil etmez.
         href = link["href"].strip()

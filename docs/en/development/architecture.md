@@ -57,7 +57,7 @@ Because the model is derived, it can be rebuilt from the log if the reflector or
 | --- | --- |
 | Grilling ≤8 questions (safety cap; the real limit is in the skill), ≤2 inside a path stage | `agents/course/tools.py` `ask_learner` |
 | Brief scope must match TOC entries seen in the run | `agents/course/tools.py` `finish_grilling` |
-| Scope evidence must be pages and headings seen | `agents/course/design.py` `report_scope` |
+| Scope evidence must be pages and headings seen; "not in the docs" requires a heading search by the server | `agents/course/design.py` `report_scope` |
 | Every scope topic in a module or deferred; ≤5 modules × 4 lessons | `agents/course/design.py` `submit_curriculum`, `lessons/schemas.py` |
 | At most three proposals per design run | `agents/course/design.py` |
 | Lesson blocks cite searched chunks; ≥80% of code lines verbatim; glossary concepts | `agents/lesson/tools.py` `submit_lesson` |

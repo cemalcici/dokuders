@@ -1,7 +1,9 @@
 """Doküman keşfi ve sayfa indirme için MCP tool'larını ve healthcheck'i sunar."""
 
 from collections import Counter
-from urllib.parse import urljoin, urlsplit
+from concurrent.futures import ThreadPoolExecutor
+from time import monotonic
+from urllib.parse import urldefrag, urljoin, urlsplit
 
 import anyio.to_thread
 import httpx
@@ -20,9 +22,49 @@ from dokuders.rag.chunking import page_headings
 mcp = FastMCP("dokuders-docs", host="0.0.0.0", port=8001, log_level="WARNING")
 # HTML sayfalarını ve XHTML belgelerini aynı adapter ile işlemek için ortak tür kümesi.
 _HTML_TYPES = {"text/html", "application/xhtml+xml"}
+_HTML_WORKERS = ThreadPoolExecutor(max_workers=8)
 
 
-def _load_toc(url: str) -> tuple[str, str, dict]:
+class _ParsedCache:
+    """MCP araçlarının ayrıştırılmış sonuçlarını süre ve kapasite sınırıyla saklar."""
+
+    def __init__(self, capacity: int):
+        """Boş önbelleği ve kayıt sınırını kurar."""
+        self.capacity = capacity
+        self.entries = {}
+
+    def get(self, url: str):
+        """Süresi dolan kaydı çıkarır ve yalnız geçerli sonucu döndürür."""
+        expires, value = self.entries.get(url, (0, None))
+        if expires > monotonic():
+            return value
+        self.entries.pop(url, None)
+        return None
+
+    def put(self, url: str, value, ttl: int = 600) -> None:
+        """Sonucu belirtilen süreyle saklar ve kapasite dolarsa en eski kaydı çıkarır."""
+        self.entries.pop(url, None)
+        if len(self.entries) == self.capacity:
+            self.entries.pop(next(iter(self.entries)))
+        self.entries[url] = (monotonic() + ttl, value)
+
+
+_TOC_CACHE = _ParsedCache(8)
+_OUTLINE_CACHE = _ParsedCache(128)
+
+
+def _html_child_links(parent: dict) -> list[dict] | None:
+    """Bağlantıyı güvenli yoldan indirir ve kendi dizinindeki alt bağlantıları çıkarır."""
+    try:
+        html, content_type = fetch_text(parent["url"])
+        if content_type.split(";", 1)[0].strip().lower() not in _HTML_TYPES:
+            return None
+        return parse_html_links(html, parent["url"])["entries"]
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError, TimeoutError):
+        return None
+
+
+def _load_toc(url: str) -> tuple[str, str, dict, bool]:
     """İçindekileri en yapılandırılmış kaynaktan başlayarak keşfeder.
 
     F02'nin llms.txt desteği F04'te Sphinx ve HTML adapter'larıyla genişledi.
@@ -33,7 +75,7 @@ def _load_toc(url: str) -> tuple[str, str, dict]:
         url: Dokümantasyon kökü, HTML sayfası veya doğrudan llms.txt URL'si.
 
     Returns:
-        Kullanılan kaynak URL'si, adapter biçimi ve başlık ile kayıtları içeren dizin.
+        Kaynak URL'si, adapter biçimi, ayrıştırılmış dizin ve indirmelerin tamamlanma durumu.
 
     Raises:
         httpx.HTTPError: İndirme başarısızsa ve hata fallback ile karşılanmıyorsa.
@@ -53,7 +95,7 @@ def _load_toc(url: str) -> tuple[str, str, dict]:
     else:
         # Bazı siteler eksik dosya için 200 ile HTML döner. Bu yanıtı dizin sayma.
         if content_type.split(";", 1)[0].strip().lower() not in _HTML_TYPES:
-            return source, "llms_txt", parse_llms_txt(text, source)
+            return source, "llms_txt", parse_llms_txt(text, source), True
 
     # F04: Sphinx envanterini verilen dokümantasyon dizininde ara.
     if parts.path.endswith(".html"):
@@ -70,11 +112,24 @@ def _load_toc(url: str) -> tuple[str, str, dict]:
     else:
         # 200 dönen HTML hata sayfasını ikili envanter sanmamak için imzayı denetle.
         if data.startswith(b"# Sphinx inventory"):
-            return source, "sphinx", parse_objects_inv(data, base)
+            return source, "sphinx", parse_objects_inv(data, base), True
 
-    # Yayımlanmış dizin yoksa Jekyll gibi sitelerde verilen sayfanın bağlantılarıyla yetin.
+    # shortcut: HTML keşfi ilk 60 bağlantıyı bir düzey açar, derin siteler için yayımlanmış dizin gerekir.
     html, _ = fetch_text(url)
-    return url, "html", parse_html_links(html, url)
+    toc = parse_html_links(html, url)
+    parents = toc["entries"][:60]
+    seen = {urldefrag(url)[0], *(entry["url"] for entry in toc["entries"])}
+    complete = True
+    for parent, children in zip(parents, _HTML_WORKERS.map(_html_child_links, parents), strict=True):
+        if children is None:
+            complete = False
+            continue
+        section = " > ".join(filter(None, (parent["section"], parent["title"])))
+        for child in children:
+            if child["url"] not in seen:
+                seen.add(child["url"])
+                toc["entries"].append(child | {"section": section})
+    return url, "html", toc, complete
 
 
 @mcp.tool()
@@ -87,11 +142,17 @@ async def get_toc(url: str, section: str | None = None, query: str | None = None
     filtreyi birlikte kullan. `limit` (varsayılan 50) yalnız filtreli sonuçlara uygulanır.
     Bölüm yolları, başlık adlarının " > " ayıracıyla birleştirilmesinden oluşur.
     Yolu, filtresiz çağrının döndürdüğü `sections` listesinden aynen kopyala.
-    Araç sırayla llms.txt, Sphinx envanteri ve verilen sayfadaki HTML
-    bağlantılarını dener. HTML bağlantıları yalnız o sayfanın kapsamını gösterir.
+    Araç sırayla llms.txt, Sphinx envanteri ve HTML bağlantılarını dener.
+    HTML keşfi verilen sayfayı ve ilk 60 belge bağlantısını bir düzey açar.
+    Tam dizinler on dakika, eksik HTML dizinleri altmış saniye bellekte saklanır.
     """
     # Senkron indirme ve ayrıştırma diğer MCP isteklerinin event loop'unu bekletmesin.
-    source, toc_format, toc = await anyio.to_thread.run_sync(_load_toc, url)
+    cached = _TOC_CACHE.get(url)
+    if cached is None:
+        source, toc_format, toc, complete = await anyio.to_thread.run_sync(_load_toc, url)
+        _TOC_CACHE.put(url, (source, toc_format, toc), ttl=600 if complete else 60)
+    else:
+        source, toc_format, toc = cached
     entries = toc["entries"]
     result = {"source": source, "format": toc_format}
     # Önce kapsamı küçük bir özetle göster, böylece ajanın bağlamı bağlantılarla dolmaz.
@@ -147,9 +208,13 @@ async def fetch_page(url: str) -> dict[str, str]:
 @mcp.tool()
 async def page_outline(url: str) -> dict:
     """Keşif sırasında belge gövdesini taşımadan yalnız başlıkları döndürür."""
-    # shortcut: Yayıncılar ayrı bir başlık dizini sunmadığı için MCP sayfayı indirir.
-    page = await fetch_page(url)
-    return {"headings": page_headings(page["text"])}
+    headings = _OUTLINE_CACHE.get(url)
+    if headings is None:
+        # shortcut: Ayrı başlık dizini yoksa sayfanın gövdesi indirilir, yalnız başlıklar saklanır.
+        page = await fetch_page(url)
+        headings = page_headings(page["text"])
+        _OUTLINE_CACHE.put(url, headings)
+    return {"headings": headings}
 
 
 @mcp.custom_route("/health", methods=["GET"])

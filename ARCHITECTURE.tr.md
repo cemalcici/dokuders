@@ -34,7 +34,7 @@ flowchart LR
 
 Ajanlar dokümanı doğrudan indirmez; MCP sunucusunu çağırır.
 
-- `get_toc(url, section, query, limit)` içindekileri keşfeder. Üç adapter'ı sırayla dener: site kökündeki `llms.txt`, verilen dizindeki Sphinx `objects.inv`, son olarak verilen HTML sayfasındaki bağlantılar. Filtresiz çağrıda yalnız bölüm adlarını ve sayılarını döndürür; büyük bir dizin ajanın bağlamını doldurmaz.
+- `get_toc(url, section, query, limit)` içindekileri keşfeder. Üç adapter'ı sırayla dener: site kökündeki `llms.txt`, verilen dizindeki Sphinx `objects.inv`, son olarak verilen HTML sayfasındaki ve bir düzey derinde onun bağlandığı sayfalardaki bağlantılar. Filtresiz çağrıda yalnız bölüm adlarını ve sayılarını döndürür; büyük bir dizin ajanın bağlamını doldurmaz.
 - `fetch_page(url)` Markdown ya da düz metin döndürür; HTML ana içeriği bağlantılar ve kod blokları korunarak Markdown'a çevrilir.
 - `page_outline(url)` bir sayfanın yalnız başlıklarını döndürür. Onaydan önce, hiçbir sayfa gövdesinin saklanmadığı ve embed edilmediği aşamada kullanılır.
 

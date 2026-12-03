@@ -1,6 +1,8 @@
 """Kaynak keşfi, müfredat tasarımı ve öğrenci onayını tek grafikte yürütür."""
 
+import asyncio
 import re
+from os.path import commonprefix
 from pathlib import Path
 from typing import Annotated, NotRequired
 
@@ -18,8 +20,10 @@ from langchain.tools import ToolRuntime, tool
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.config import get_stream_writer
 from langgraph.types import Command
+from pydantic import BaseModel, Field, field_validator
 
 from dokuders.agents.course import prompts
+from dokuders.agents.course import tools as course_tools
 from dokuders.agents.course.agent import (
     COURSE_AGENT_DIR,
     CourseAgentState,
@@ -30,7 +34,13 @@ from dokuders.agents.course.agent import (
 from dokuders.agents.course.tools import get_toc, page_outline
 from dokuders.config import get_pg_dsn
 from dokuders.db import repo
-from dokuders.lessons.schemas import CourseBrief, Curriculum, ScopeReport
+from dokuders.lessons.schemas import (
+    BriefText,
+    CourseBrief,
+    CoveredTopic,
+    Curriculum,
+    ScopeReport,
+)
 from dokuders.memory import LearnerModel, strip_prompt_tags
 
 DESIGN_SYSTEM_PROMPT = getattr(prompts, "DESIGN_SYSTEM_PROMPT", None)
@@ -39,6 +49,10 @@ SKILL_PATHS = {
     for name in ("kapsam-raporu", "mufredat")
 }
 MAX_PROPOSALS = 3
+MAX_SCOPE_REJECTIONS = 3
+MAX_SCOPE_MATCHES = 15
+SEARCH_TERMS_RULE = "search_terms için 1–4 terim yaz. Her terim 1–3 sözcük ve en az bir ASCII harf içermeli."
+_UNCHECKED_NOTE = re.compile(r"«[^»]+»(?:, «[^»]+»)* kontrol edilemedi\.")
 PROPOSAL_LIMIT = "Bu çalışmada en fazla üç müfredat önerisi sunulabilir."
 NO_COVERAGE = "Dokümanda bu isteği karşılayan sayfa görülmedi; farklı bir hedefle yeniden başlat."
 DELEGATION_PROGRESS = {
@@ -115,14 +129,199 @@ def read_design_inputs(runtime: ToolRuntime) -> dict:
     }
 
 
-@tool
-def report_scope(report: ScopeReport, runtime: ToolRuntime) -> str | Command:
-    """Kapsam raporunu, görülen sayfalar ve başlıklardan alınan kanıtıyla kaydeder."""
-    state = runtime.state
-    entries = state.get("toc_entries", [])
-    pages = {(item["section"], item["title"], item["url"]) for item in entries}
+class DismissedHeading(BaseModel):
+    """Konuya benzeyen bir başlığı ve neden kapsam dışında kaldığını belirtir."""
+
+    url: BriefText
+    heading: BriefText
+    reason: BriefText
+
+    @field_validator("reason")
+    @classmethod
+    def plain_reason(cls, reason: str) -> str:
+        """Öğrenciye gösterilecek gerekçeyi tek satırda ve araç ayrıntılarından arındırılmış tutar."""
+        reason = re.sub(
+            r"`?\b(?:get_toc|page_outline|read_design_inputs|report_scope)\b`?(?:\s+(?:ve|ile)\b)?|\bquery\s*=",
+            "", reason, flags=re.IGNORECASE,
+        ).lstrip(" :,;")
+        return " ".join(reason.split()) or "Konu kapsamına alınmadı."
+
+
+class MissingTopicCheck(BaseModel):
+    """Eksik olduğu düşünülen bir konunun başlık aramasını tarif eder."""
+
+    topic: BriefText
+    search_terms: list[BriefText] = Field(description=SEARCH_TERMS_RULE)
+    dismissed: list[DismissedHeading]
+
+    @field_validator("search_terms")
+    @classmethod
+    def validate_search_terms(cls, terms: list[str]) -> list[str]:
+        """Arama terimlerinin sayısını ve sözcüklerini doğrular."""
+        if not 1 <= len(terms) <= 4 or any(
+            not 1 <= len(re.findall(r"\w+", term)) <= 3 or not re.search(r"[A-Za-z]", term) for term in terms
+        ):
+            raise ValueError(SEARCH_TERMS_RULE)
+        return terms
+
+
+class ScopeSubmission(BaseModel):
+    """Araç girdisini saklanan kapsam raporundan ayrı tutar."""
+
+    covered: list[CoveredTopic]
+    missing: list[MissingTopicCheck]
+    notes: str
+
+
+# Aynı kökten gelen İngilizce sözcüklerin ortak başlangıçtan sonra alabileceği ekler.
+_ENDINGS = {"", "e", "s", "es", "ed", "ing", "ning", "ting", "y", "ies"}
+# İsim ekleri yalnız uzun köklerde sayılır; state ile station aynı sözcük değildir.
+_NOUN_ENDINGS = _ENDINGS | {"ion", "ions", "ation", "ations"}
+
+
+def _same_word(first: str, second: str) -> bool:
+    """create, creating ve creation gibi aynı sözcüğün farklı biçimlerini eşleştirir."""
+    shared = len(commonprefix([first, second]))
+    return first == second or any(
+        {first[cut:], second[cut:]} <= (_NOUN_ENDINGS if cut >= 5 else _ENDINGS) for cut in range(3, shared + 1)
+    )
+
+
+def _matches_terms(text: str, terms: list[str]) -> bool:
+    """Bir terimin bütün sözcükleri aynı başlıkta geçiyorsa eşleştirir."""
+    words = re.findall(r"\w+", text.casefold())
+    for term in terms:
+        tokens = re.findall(r"\w+", term.casefold())
+        if tokens and all(any(_same_word(word, token) for word in words) for token in tokens):
+            return True
+    return False
+
+
+def _entry_path(entry: dict) -> str:
+    """TOC maddesinin alt sayfalarında kullanılacak bölüm yolunu kurar."""
+    return " > ".join(filter(None, (entry["section"], entry["title"])))
+
+
+def _parent_paths(section: str) -> set[str]:
+    """Bölümün kendisini ve üst bölüm yollarını verir."""
+    parts = section.split(" > ")
+    return {" > ".join(parts[:depth]) for depth in range(1, len(parts) + 1)}
+
+
+async def _check_missing_topics(
+    state: dict, covered: list[CoveredTopic], missing: list[MissingTopicCheck], match_limit: int,
+):
+    """Kaynak dizinini ve öncelikli sayfaları okuyarak eksik konu kayıtlarını üretir."""
+    source = state["source"]
+    try:
+        toc = await course_tools.call_mcp_tool("get_toc", url=source["docs_url"], query="", limit=10_000)
+        raw_entries = toc["entries"]
+    except Exception:
+        return [], [item.topic for item in missing], [], [], {}
+
+    entries = [
+        {key: entry[key].strip() for key in ("section", "title", "url")} |
+        {"summary": entry.get("summary", ""), "source_slug": source["slug"]}
+        for entry in raw_entries
+    ]
+    seeds = [
+        *state.get("brief", {}).get("scope_include", []),
+        *(page.model_dump() for item in covered for page in item.pages),
+        *(page for item in (state.get("scope_report") or {}).get("covered", []) for page in item["pages"]),
+    ]
+    seed_urls = {entry["url"] for entry in seeds}
+    sections = {entry["section"] for entry in seeds}
+    peers = [entry for entry in entries if entry["section"] in sections]
+    peer_paths = {_entry_path(entry) for entry in peers}
+    parents = {section: _parent_paths(section) for section in {entry["section"] for entry in entries}}
+    peer_children = [entry for entry in entries if parents[entry["section"]] & peer_paths]
     outlines = state.get("outline_headings_by_url", {})
-    for item in report.covered:
+    candidates = []
+    priorities = {}
+    for item in missing:
+        dismissed_urls = {heading.url for heading in item.dismissed}
+        direct = [
+            entry for entry in entries
+            if entry["url"] in dismissed_urls or any(
+                _matches_terms(text, item.search_terms)
+                for text in (entry["title"], entry["summary"], *outlines.get(entry["url"], []))
+            )
+        ]
+        near = {_entry_path(entry) for entry in [*seeds, *direct]}
+        ranked = {}
+        for priority, group in enumerate((
+            direct,
+            [entry for entry in entries if entry["url"] in seed_urls],
+            [entry for entry in entries if entry["section"] in sections or parents[entry["section"]] & near],
+            peer_children,
+        )):
+            for entry in group:
+                url = entry["url"]
+                ranked.setdefault(url, priority)
+                priorities[url] = min(priorities.get(url, priority), priority)
+        candidates.append(ranked)
+
+    # shortcut: Her çağrı en çok 25 yeni sayfa okur, geniş aramalarda önce doğrudan eşleşmelere bakar.
+    selected = sorted((url for url in priorities if url not in outlines), key=priorities.__getitem__)[:25]
+    slots = asyncio.Semaphore(8)
+
+    async def read(url: str) -> list[str]:
+        """Bir sayfanın yalnız başlıklarını ortak eşzamanlılık sınırıyla alır."""
+        async with slots:
+            result = await course_tools.call_mcp_tool("page_outline", url=url)
+        return [heading["text"] for heading in result["headings"]]
+
+    results = await asyncio.gather(*(read(url) for url in selected), return_exceptions=True)
+    new_outlines = {url: result for url, result in zip(selected, results, strict=True) if isinstance(result, list)}
+    outlines = outlines | new_outlines
+    failed = set(selected) - new_outlines.keys()
+    seen_urls = set(new_outlines)
+    checked, unreadable, matches = [], [], []
+    titles = {entry["url"]: entry["title"] for entry in entries}
+    for item, ranked in zip(missing, candidates, strict=True):
+        if ranked and not outlines.keys() & ranked.keys():
+            unreadable.append(item.topic)
+            continue
+        dismissed = {(heading.url, heading.heading): heading.reason for heading in item.dismissed}
+        excluded, found = [], []
+        for index, entry in enumerate(entries):
+            url, title, section = entry["url"], entry["title"], entry["section"]
+            headings = outlines.get(url, []) if url in ranked or url in new_outlines else []
+            for heading in dict.fromkeys([title, *headings]):
+                if not _matches_terms(heading, item.search_terms):
+                    continue
+                if reason := dismissed.get((url, heading)):
+                    excluded.append(f"«{title}» sayfasında «{heading}» kapsam dışında bırakıldı. {reason}")
+                else:
+                    found.append((len(found), item.topic, index, (
+                        f"«{item.topic}» — {section or 'Kök bölüm'} / {title} ({url}) — «{heading}»"
+                    )))
+        matches.extend(found)
+        # Öğrenciye en ilgili birkaç sayfa adı yeter, kalanlar sayıyla belirtilir.
+        read_urls = [url for url in sorted(ranked, key=ranked.__getitem__) if url in outlines]
+        seen_urls.update(read_urls)
+        read_titles = list(dict.fromkeys(titles[url] for url in read_urls))
+        more = [f"ve {len(read_titles) - 6} sayfa daha"] if len(read_titles) > 6 else []
+        failures = [f"{count} sayfa açılamadı"] if (count := len(failed.intersection(ranked))) else []
+        checked.append({
+            "topic": item.topic,
+            "checked": ["İçindekilerdeki bütün sayfa adları", *read_titles[:6], *more, *failures, *dict.fromkeys(excluded)],
+        })
+    # Sınırlı listede her konunun ilk eşleşmeleri görünsün.
+    matches.sort(key=lambda match: match[0])
+    shown_entries = {index for _, _, index, _ in matches[:match_limit]}
+    matches = [(topic, description) for _, topic, _, description in matches]
+    seen = [
+        {key: value for key, value in entry.items() if key != "summary"}
+        for index, entry in enumerate(entries) if index in shown_entries or entry["url"] in seen_urls
+    ]
+    return checked, unreadable, matches, seen, new_outlines
+
+
+def _covered_error(covered: list[CoveredTopic], entries: list[dict], outlines: dict[str, list[str]]) -> str | None:
+    """Sayfa üçlülerinin ve kanıt başlıklarının aynı sayfalardan geldiğini doğrular."""
+    pages = {(item["section"], item["title"], item["url"]) for item in entries}
+    for item in covered:
         if any((page.section, page.title, page.url) not in pages for page in item.pages):
             return "Kapsanan sayfaların bölüm, başlık ve URL değerleri get_toc çıktısıyla eşleşmeli."
         urls = {page.url for page in item.pages}
@@ -130,17 +329,91 @@ def report_scope(report: ScopeReport, runtime: ToolRuntime) -> str | Command:
         headings.update(heading for url in urls for heading in outlines.get(url, []))
         if not set(item.evidence) <= headings:
             return "Kanıt olarak yalnız belirtilen sayfalarda get_toc ve page_outline ile görülen başlıkları kullan."
+    return None
 
-    merged = report.model_dump(mode="json")
-    if previous := state.get("scope_report"):
-        changed = {item.topic for item in [*report.covered, *report.missing]}
-        for field in ("covered", "missing"):
-            merged[field] = [item for item in previous[field] if item["topic"] not in changed] + merged[field]
+
+@tool
+def report_scope(report: ScopeSubmission, runtime: ToolRuntime) -> str | Command:
+    """Kapsanan konuların kanıtını ve eksik konuların İngilizce arama terimlerini doğrular."""
+    state = runtime.state
+    entries = state.get("toc_entries", [])
+    outlines = state.get("outline_headings_by_url", {})
+    previous = state.get("scope_report") or {"covered": [], "missing": [], "notes": ""}
+    missing = report.missing
+    # Alt ajanın mesajları her çağrıda yeniden başlar.
+    match_rejections = sum(
+        isinstance(message, ToolMessage) and message.name == "report_scope"
+        and message.status == "error" and message.artifact == "scope_matches"
+        for message in state.get("messages", [])
+    )
+    match_limit = MAX_SCOPE_MATCHES if match_rejections < MAX_SCOPE_REJECTIONS else 0
+    updates = {}
+    checked, unreadable, matches = [], [], []
+    if missing:
+        get_stream_writer()({"stage": "discovery", "text": "Eksik konuların başlıkları kontrol ediliyor"})
+        checked, unreadable, matches, new_entries, new_outlines = asyncio.run(
+            _check_missing_topics(state, report.covered, missing, match_limit),
+        )
+        entries = merge_sightings(entries, new_entries)
+        outlines = outlines | new_outlines
+        updates = {"toc_entries": new_entries, "outline_headings_by_url": new_outlines}
+
+    error = _covered_error(report.covered, entries, outlines)
+    rejecting_matches = bool(matches and match_limit)
+    if rejecting_matches:
+        extra = len(matches) - match_limit
+        question = "\n".join(filter(None, [
+            "Bu konular dokümanda var görünüyor. Başlık konuyu kısmen karşılasa da kapsama al. Yalnız kütüphanenin "
+            "kendi geliştirme sayfasını ya da aynı sözcüğü başka anlamda kullanan başlığı gerekçesiyle dışarıda bırak.",
+            *(description for _, description in matches[:match_limit]),
+            f"ve {extra} eşleşme daha, daha belirli terim ver" if extra > 0 else "",
+            "" if error else "Diğer konular kaydedildi, yalnız bu konuları yeniden gönder.",
+        ]))
+    if error:
+        if not updates:
+            return error
+        return Command(update=updates | {"messages": [ToolMessage(
+            name="report_scope", tool_call_id=runtime.tool_call_id, status="error",
+            content="\n".join([error, question] if rejecting_matches else [error]),
+            artifact="scope_matches" if rejecting_matches else None,
+        )]})
+
+    if matches:
+        matching_topics = dict.fromkeys(topic for topic, _ in matches)
+        checked = [item for item in checked if item["topic"] not in matching_topics]
+        if not rejecting_matches:
+            unreadable.extend(matching_topics)
+    changed = {item.topic for item in [*report.covered, *missing]}
+    seen_topics = {item.topic for item in report.covered} | {item["topic"] for item in checked}
+    notes = [_UNCHECKED_NOTE.sub("", report.notes.strip() or previous.get("notes", "")).strip()]
+    previous_notes = [re.findall(r"«([^»]+)»", note) for note in _UNCHECKED_NOTE.findall(previous.get("notes", ""))]
+    for group in [*previous_notes, unreadable]:
+        pending = [topic for topic in dict.fromkeys(group) if topic not in seen_topics]
+        if pending:
+            notes.append(", ".join(f"«{topic}»" for topic in pending) + " kontrol edilemedi.")
+            seen_topics.update(pending)
+    merged = {
+        "covered": [
+            *(item for item in previous["covered"] if item["topic"] not in changed),
+            *(item.model_dump(mode="json") for item in report.covered),
+        ],
+        "missing": [*(item for item in previous["missing"] if item["topic"] not in changed), *checked],
+        "notes": " ".join(filter(None, notes)),
+    }
+    if rejecting_matches:
+        return Command(update=updates | {
+            "scope_report": merged,
+            "curriculum": None,
+            "messages": [ToolMessage(
+                name="report_scope", tool_call_id=runtime.tool_call_id, status="error", content=question,
+                artifact="scope_matches",
+            )],
+        })
     get_stream_writer()({
         "stage": "discovery",
         "text": f"Kapsam raporu hazır: {len(merged['covered'])} konu var, {len(merged['missing'])} konu yok",
     })
-    return Command(update={
+    return Command(update=updates | {
         "scope_report": merged,
         "curriculum": None,
         "messages": [ToolMessage(name="report_scope", tool_call_id=runtime.tool_call_id, content="ok")],
@@ -234,7 +507,9 @@ def submit_curriculum(curriculum: Curriculum, runtime: ToolRuntime) -> str | Com
     })
 
 
-report_scope.handle_validation_error = "Kapsam raporunu geçerli alanlarla yeniden gönder."
+report_scope.handle_validation_error = (
+    f"Kapsam raporunu geçerli alanlarla yeniden gönder. {SEARCH_TERMS_RULE}"
+)
 submit_curriculum.handle_validation_error = "Müfredatı geçerli alanlarla yeniden gönder."
 
 

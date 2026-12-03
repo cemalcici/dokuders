@@ -34,7 +34,7 @@ flowchart LR
 
 Agents never fetch documentation directly; they call the MCP server.
 
-- `get_toc(url, section, query, limit)` discovers a table of contents. It tries three adapters in order: `llms.txt` at the site root, a Sphinx `objects.inv` in the given directory, then the links on the given HTML page. Without filters it returns only section names and counts, so a large index does not flood the agent context.
+- `get_toc(url, section, query, limit)` discovers a table of contents. It tries three adapters in order: `llms.txt` at the site root, a Sphinx `objects.inv` in the given directory, then the links on the given HTML page and, one level deeper, on the pages it links to. Without filters it returns only section names and counts, so a large index does not flood the agent context.
 - `fetch_page(url)` returns Markdown or plain text; HTML main content is converted to Markdown with links and code blocks preserved.
 - `page_outline(url)` returns only the headings of a page. It is used before approval, when no page body may be stored or embedded.
 

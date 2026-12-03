@@ -23,7 +23,7 @@ The MCP tool `get_toc` (in `src/dokuders/mcp_server/server.py`) tries three adap
 
 1. **`llms_txt`**: `/llms.txt` at the root of the `docs_url` host, or `docs_url` itself if it ends in `llms.txt`. Best coverage.
 2. **`sphinx`**: `objects.inv` in the `docs_url` directory (Sphinx's published inventory).
-3. **`html`**: the links on the `docs_url` page itself. Coverage is limited to what that page links to; there is no crawling.
+3. **`html`**: the links on the `docs_url` page and, one level deeper, on the first 60 pages it links to. Deeper pages are not found.
 
 The `toc_format` column records which adapter applies; it must be one of `llms_txt`, `sphinx`, `html`. Page bodies are fetched with `fetch_page`: HTML main content is converted to Markdown, while Markdown and plain text are used as they are. All fetches go through the MCP server's SSRF checks, so `docs_url` must be a public `http`/`https` address.
 

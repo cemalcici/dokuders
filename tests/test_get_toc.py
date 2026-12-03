@@ -118,6 +118,7 @@ def test_get_toc_adapter_order(monkeypatch, page_path, inventory_status, expecte
         inventory_status: Geçerli envanter, 404 veya HTML yanıt senaryosu.
         expected_format: Sonucu üretmesi gereken adapter biçimi.
     """
+    monkeypatch.setattr(server, "_TOC_CACHE", server._ParsedCache(8))
     base = "https://spark.apache.org/docs/latest/"
     page_url = f"{base}{page_path}"
     inventory = f"{base}objects.inv"
@@ -174,7 +175,8 @@ def test_get_toc_adapter_order(monkeypatch, page_path, inventory_status, expecte
         assert result["source"] == inventory
         assert result["total_entries"] == 240
     else:
-        assert calls[2:] == [page_url]
+        assert calls[2] == page_url
+        assert len(calls) > 3 and all(url.startswith(base) for url in calls[3:])
         assert result["source"] == page_url
         assert result["total_entries"] > 0
 
@@ -288,3 +290,75 @@ def test_fetch_page_html(monkeypatch):
         "format": "markdown",
         "text": "# Testing",
     }
+
+
+def test_html_toc_expands_once_and_retries_failed_download(monkeypatch):
+    """HTML dizini bir düzey genişler ve eksik sonuç altmış saniye saklanır."""
+    now = 1000
+    monkeypatch.setattr(server, "monotonic", lambda: now)
+    monkeypatch.setattr(server, "_TOC_CACHE", server._ParsedCache(8))
+    root = "https://example.org/docs/"
+    pages = {
+        root: """
+            <div class="dropdown"><span class="dropdown-toggle">Guide</span>
+            <a href="parent.html">Parent</a><a href="failed.html">Unavailable</a></div>
+        """,
+        root + "parent.html": """
+            <a href="child.html">Child</a><a href="failed.html">Duplicate</a>
+            <a href="../outside.html">Outside</a>
+        """,
+        root + "child.html": '<a href="grandchild.html">Grandchild</a>',
+    }
+    calls = []
+
+    def fetch(url):
+        """Başarısız sayfayı ilk okumada 404 olarak döndürür."""
+        calls.append(url)
+        if url not in pages:
+            httpx.Response(404, request=httpx.Request("GET", url)).raise_for_status()
+        return pages[url], "text/html"
+
+    monkeypatch.setattr(server, "fetch_text", fetch)
+    monkeypatch.setattr(server, "fetch_bytes", fetch)
+    first = asyncio.run(server.get_toc(root, query=""))
+    assert [entry["title"] for entry in first["entries"]] == ["Parent", "Unavailable", "Child"]
+    pages[root + "failed.html"] = '<a href="recovered.html">Recovered</a>'
+    previous_calls = calls.copy()
+    now += 59
+    assert asyncio.run(server.get_toc(root, query="")) == first
+    assert calls == previous_calls
+    now += 1
+    second = asyncio.run(server.get_toc(root, section="Guide"))
+    assert [entry["section"] for entry in second["entries"]] == [
+        "Guide", "Guide", "Guide > Parent", "Guide > Unavailable",
+    ]
+    assert root + "child.html" not in calls and calls.count(root + "failed.html") == 2
+    previous_calls = calls.copy()
+    assert asyncio.run(server.get_toc(root, query="Child"))["entries"] == [second["entries"][2]]
+    assert calls == previous_calls
+
+
+def test_page_outline_caches_parsed_headings_after_success(monkeypatch):
+    """Başlık indirme hatası tekrar denenir ve yalnız başarılı sonuç saklanır."""
+    calls = []
+    now = 1000
+    monkeypatch.setattr(server, "monotonic", lambda: now)
+
+    async def fetch(url):
+        """İlk çağrıda hata, sonraki çağrıda başlıklı Markdown döndürür."""
+        calls.append(url)
+        if len(calls) == 1:
+            raise TimeoutError
+        return {"text": "# Create a fixture\n\nGövde metni."}
+
+    monkeypatch.setattr(server, "fetch_page", fetch)
+    url = "https://example.org/docs/outline-cache.html"
+    with pytest.raises(TimeoutError):
+        asyncio.run(server.page_outline(url))
+    expected = {"headings": [{"level": 1, "text": "Create a fixture"}]}
+    assert asyncio.run(server.page_outline(url)) == expected
+    assert asyncio.run(server.page_outline(url)) == expected
+    assert calls == [url, url]
+    now += 600
+    assert asyncio.run(server.page_outline(url)) == expected
+    assert calls == [url, url, url]
