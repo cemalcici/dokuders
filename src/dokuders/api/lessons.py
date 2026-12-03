@@ -205,6 +205,12 @@ def _lesson_run(conn, ctx, tree, module, lesson, index, lessons):
     return LessonRun(
         inputs={
             "course": {field: tree[field] for field in ("title", "goal", "level")} | {"level_basis": brief["level_basis"]},
+            # Öğrencinin grilling'de verdiği kapsam kararları: dokümanda birden çok yol varsa
+            # (ör. pytest ve unittest) yazar öğrencinin seçtiğini öğretir.
+            "scope_decisions": {
+                "answers": [{"question": item["question"], "answer": item["answer"]} for item in brief.get("answers", [])][:8],
+                "excluded": list(brief.get("scope_exclude", []))[:8],
+            },
             "lesson": {field: lesson[field] for field in ("title", "objective", "position")},
             "module": {
                 "title": module["title"], "summary": module["summary"],

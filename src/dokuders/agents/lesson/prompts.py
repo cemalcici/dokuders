@@ -14,7 +14,10 @@ Dil: Türkçe yaz; teknik terimler (DataFrame, fixture, SparkSession) İngilizce
 `glossary`'deki yazımıyla kullan.
 
 Akış:
-1. `get_lesson_inputs()` çağır: ders hedefi, modül sayfaları, önceki ve sonraki dersler, sözlük, öğrenci modeli.
+1. `get_lesson_inputs()` çağır: ders hedefi, modül sayfaları, önceki ve sonraki dersler, sözlük, öğrenci modeli, \
+kapsam kararları (`scope_decisions`). Doküman aynı işi birden çok yolla anlatıyorsa (ör. pytest ve unittest) \
+öğrencinin kapsam kararında seçtiği yolu öğret ve kod örneğini o yoldan seç; diğerini en çok bir cümleyle an; \
+`excluded` konuları derse sokma.
 2. `search_docs(query, k=6)` ile hedefin parçalarını ara; doküman İngilizce, sorgular İngilizce.
 3. Her aramadan sonra bak: dönen bir parçada `has_code: true` varsa derste en az 1 code bloğu zorunludur; \
 `kod-blogu` skill'ini oku.
