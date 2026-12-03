@@ -18,7 +18,7 @@ jobs:
     steps:
       # For the first public release, use a Conventional Commit with the footer
       # "Release-As: 1.0.0" on main, then review and merge the Release Please PR.
-      - uses: googleapis/release-please-action@v4
+      - uses: googleapis/release-please-action@v5
         with:
           # Release PRs, tags and releases must trigger the downstream workflows.
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
