@@ -41,6 +41,7 @@ from dokuders.web.ui import (
     alert,
     busy_line,
     chip,
+    decision_bar,
     empty_state,
     link_button,
     page_container,
@@ -826,7 +827,7 @@ def course_form() -> rx.Component:
             mode_choice(),
             field_label("Ne öğrenmek istiyorsun?", "goal"),
             rx.text_area(
-                id="goal", name="goal", rows="4", max_length=2000, size="3",
+                id="goal", name="goal", rows="3", max_length=2000, size="3",
                 placeholder=rx.cond(
                     path_mode, "Örneğin, dbt'yi biliyorum; dbt'yi Spark üzerinde çalıştırmak istiyorum.",
                     "Örneğin, PySpark ile birim testi yazmayı öğrenmek istiyorum.",
@@ -911,13 +912,13 @@ def access_bar() -> rx.Component:
 
 
 def start_view() -> rx.Component:
-    """Kurs formundan önce model seçimini ve özgeçmiş ekleme seçeneğini gösterir."""
+    """Kurs formunu başta, isteğe bağlı model ve özgeçmiş ayarlarını altında gösterir."""
     return rx.card(
         rx.flex(
+            course_form(),
+            rx.separator(size="4"),
             model_select(),
             rx.box(background_form(), border="1px solid var(--gray-a5)", border_radius="var(--radius-3)"),
-            rx.separator(size="4"),
-            course_form(),
             direction="column", spacing="4",
         ),
         size="3", width="100%",
@@ -1043,7 +1044,7 @@ def question_card(view=None, answer=None, label: str = "Tanışma görüşmesi")
                         rx.cond(option.label != option.value,
                                 rx.badge("Önerilen", radius="full", variant="solid", flex_shrink="0")),
                         variant=rx.cond(option.label != option.value, "soft", "surface"), size="3",
-                        color_scheme=rx.cond(option.label != option.value, "teal", "gray"),
+                        color_scheme=rx.cond(option.label != option.value, "indigo", "gray"),
                         class_name="dd-option", data_suggested=rx.cond(option.label != option.value, "true", "false"),
                         disabled=view.busy,
                         on_click=answer(view.number, option.value),
@@ -1079,20 +1080,9 @@ def question_card(view=None, answer=None, label: str = "Tanışma görüşmesi")
 
 
 def decision_panel() -> rx.Component:
-    """Onay ve değişiklik isteğini öne çıkan bir kartta toplar."""
-    return rx.card(
-        rx.flex(
-            rx.flex(
-                rx.heading("Bu müfredatla devam edelim mi?", as_="h2", size="5"),
-                rx.text("Onaydan sonra yalnız onaylanan modüllerin sayfaları yüklenir.", size="2",
-                        color_scheme="gray"),
-                direction="column", spacing="1",
-            ),
-            rx.button(
-                rx.icon("check", size=18), "Onayla", size="3", width="fit-content", disabled=CourseState.busy,
-                on_click=CourseState.decide(CourseState.course_id, CourseState.proposal_number, "approve", ""),
-            ),
-            rx.separator(size="4"),
+    """Değişiklik isteğini kartta, onayı ekranın altındaki sabit çubukta gösterir."""
+    return rx.fragment(
+        rx.card(
             rx.form(
                 rx.flex(
                     field_label("Neyin değişmesini istersin?", "feedback"),
@@ -1106,9 +1096,15 @@ def decision_panel() -> rx.Component:
                     CourseState.course_id, CourseState.proposal_number, "reject", form.to(dict[str, str])["feedback"],
                 ),
             ),
-            direction="column", spacing="4",
+            size="3",
         ),
-        size="3", border="2px solid var(--accent-a7)",
+        decision_bar(
+            "Bu müfredatla devam edelim mi?", "Onaydan sonra yalnız onaylanan modüllerin sayfaları yüklenir.",
+            rx.button(
+                rx.icon("check", size=18), "Onayla", size="3", flex_shrink="0", disabled=CourseState.busy,
+                on_click=CourseState.decide(CourseState.course_id, CourseState.proposal_number, "approve", ""),
+            ),
+        ),
     )
 
 
@@ -1126,7 +1122,7 @@ def proposal_view() -> rx.Component:
                       rx.badge(CourseState.modules.length(), " modül", radius="full", color_scheme="gray")),
         rx.foreach(CourseState.modules, module_card),
         deferred_section(CourseState.deferred),
-        glossary_table(CourseState.glossary),
+        glossary_table(CourseState.glossary, collapsed=True),
         decision_panel(),
         direction="column", spacing="5", width="100%",
     )
@@ -1200,7 +1196,6 @@ def page() -> rx.Component:
         page_header(
             "Yeni kurs",
             "Hedefini yaz; kısa bir görüşme, kapsam raporu ve senin onayınla dokümandan kurs hazırlanır.",
-            "Kurs oluştur", "sparkles",
         ),
         rx.cond(CourseState.busy, busy_line(CourseState.busy_text)),
         rx.cond(CourseState.warning, alert(CourseState.warning, tone="amber", icon="triangle-alert")),
@@ -1231,7 +1226,7 @@ def owner_page() -> rx.Component:
     """
     state = CourseState
     return page_container(
-        page_header("Giriş", "Kurulum şifrenle gir", "Giriş", "log-in"),
+        page_header("Giriş", "Kurulum şifrenle gir"),
         access_bar(),
         rx.cond(
             state.access == "none",
@@ -1273,7 +1268,7 @@ def course_row_card(row: rx.Var[CourseRow]) -> rx.Component:
                     rx.cond(row.source != "", rx.badge(row.source, variant="outline", radius="full")),
                     rx.cond(row.showcase, rx.badge(rx.icon("library", size=12), "Vitrinde", color_scheme="green",
                                                    radius="full")),
-                    rx.cond(row.from_path, rx.badge(rx.icon("route", size=12), "Rotadan", color_scheme="blue",
+                    rx.cond(row.from_path, rx.badge(rx.icon("route", size=12), "Rotadan", color_scheme="indigo",
                                                     radius="full")),
                     spacing="2", wrap="wrap",
                 ),
@@ -1289,7 +1284,7 @@ def courses_page() -> rx.Component:
     """Sahibin kurslarını en yeniden eskiye basit bir liste olarak gösterir."""
     state = CourseState
     return page_container(
-        page_header("Kurslarım", "Bu kurulumda açtığın kurslar, en yeniden eskiye.", "Kurslar", "book-open"),
+        page_header("Kurslarım", "Bu kurulumda açtığın kurslar, en yeniden eskiye."),
         access_bar(),
         rx.cond(state.courses_status == "error", alert(state.error)),
         rx.match(

@@ -3,6 +3,7 @@
 import logging
 
 import reflex as rx
+from reflex.config import get_config
 from reflex_components_core.react_router.dom import ReactRouterLink
 
 HOME_PATH = "/"
@@ -17,11 +18,42 @@ OWNER_PATH = "/giris"
 INSTALL_ID = "kurulum"
 HEADER_HEIGHT = "3.75rem"
 
+# Dosya adı, CSS'teki aile adı ve ağırlık. Dosyalar assets/fonts altından, aynı adresten sunulur (CSP dış font almaz).
+FONTS = [("ibm-plex-sans", "IBM Plex Sans", 400), ("ibm-plex-sans", "IBM Plex Sans", 500),
+         ("ibm-plex-sans", "IBM Plex Sans", 600), ("familjen-grotesk", "Familjen Grotesk", 600),
+         ("jetbrains-mono", "JetBrains Mono", 400)]
+# Türkçe harflerin bir bölümü (ğ, ş, İ) latin-ext dosyasındadır; tarayıcı yalnız gereken dosyayı indirir.
+FONT_RANGES = {
+    "latin": "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, "
+             "U+2191, U+2193, U+2212, U+2215",
+    "latin-ext": "U+0100-0130, U+0132-0151, U+0154-02BA, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0",
+}
+
+
+def font_faces() -> str:
+    """Yazı tipi kurallarını, alt yol yayınında da doğru kalan adreslerle üretir."""
+    return "".join(
+        f'@font-face {{ font-family: "{family}"; font-weight: {weight}; font-display: swap; unicode-range: {codes}; '
+        f'src: url("{get_config().prepend_frontend_path(f"/fonts/{name}-{subset}-{weight}-normal.woff2")}") '
+        'format("woff2"); }\n'
+        for name, family, weight in FONTS for subset, codes in FONT_RANGES.items()
+    )
+
+
 # Radix tema değişkenleriyle çalışır; açık ve koyu modda aynı kurallar geçerlidir.
-# Dockerfile assets/ kopyalamadığı için stil dosyası yerine <head> içine yazılır.
-GLOBAL_CSS = """
-html { scroll-behavior: smooth; }
-.dd-wrap { box-sizing: border-box; width: 100%; max-width: 72rem; margin-inline: auto;
+GLOBAL_CSS = font_faces() + """
+/* Kobalt vurgu, beyaz yazıyla 5,5:1. Kendi color_scheme'i olan öğe de aynı mavi kalsın diye köke yazılmaz. */
+[data-accent-color="indigo"] { --accent-9: oklch(52% 0.19 258); --accent-10: oklch(47% 0.19 259);
+  --accent-contrast: oklch(98.6% 0.005 250); --accent-indicator: var(--accent-9); --accent-track: var(--accent-9); }
+.radix-themes.radix-themes { --color-background: oklch(98.6% 0.005 250); --font-weight-bold: 600;
+  --default-font-family: "IBM Plex Sans", system-ui, sans-serif;
+  --heading-font-family: "Familjen Grotesk", system-ui, sans-serif;
+  --code-font-family: "JetBrains Mono", ui-monospace, monospace; }
+.dark .radix-themes.radix-themes { --color-background: oklch(16% 0.012 258); }
+/* Alt boşluk, klavyeyle gelinen alanın sabit onay çubuğunun altında kalmasını önler. */
+html { scroll-behavior: smooth; scroll-padding-bottom: 7rem; }
+/* :where özgüllüğü sıfırlar; bileşenin verdiği max_width bu varsayılanı ezer. */
+:where(.dd-wrap) { box-sizing: border-box; width: 100%; max-width: 72rem; margin-inline: auto;
   padding-inline: clamp(1rem, 4vw, 2rem); }
 body { -webkit-font-smoothing: antialiased; }
 .rt-Badge { gap: .35rem; }
@@ -33,12 +65,12 @@ body { -webkit-font-smoothing: antialiased; }
   background: color-mix(in oklab, var(--color-background) 82%, transparent); }
 .dd-nav-link { color: var(--gray-11); text-decoration: none; padding: .4rem .6rem; border-radius: var(--radius-2); }
 .dd-nav-link:hover { color: var(--gray-12); background: var(--gray-a3); text-decoration: none; }
-.dd-hero { background:
-  radial-gradient(60rem 30rem at 85% -10%, var(--accent-a4), transparent 60%),
-  radial-gradient(40rem 24rem at -10% 10%, var(--accent-a2), transparent 60%); }
-.dd-mark { background: linear-gradient(135deg, var(--accent-9), var(--accent-11)); color: var(--accent-contrast); }
+.dd-mark { background: var(--accent-9); color: var(--accent-contrast); }
 .dd-lift { transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease; }
 .dd-lift:hover { transform: translateY(-1px); box-shadow: var(--shadow-3); }
+/* Alan kenarı zeminden en az 3:1 ayrılır. */
+.rt-TextFieldRoot.rt-variant-surface, .rt-TextAreaRoot.rt-variant-surface, .rt-SelectTrigger.rt-variant-surface {
+  box-shadow: inset 0 0 0 1px var(--gray-9); }
 .dd-chip { display: inline-flex; align-items: center; gap: .3rem; max-width: 100%;
   padding: .15rem .55rem; border-radius: 999px; font-size: var(--font-size-1); line-height: 1.5;
   background: var(--gray-a3); color: var(--gray-11); border: 1px solid var(--gray-a5); text-decoration: none; }
@@ -58,6 +90,8 @@ a.dd-chip:hover { background: var(--accent-a3); color: var(--accent-11); border-
 .dd-code pre { margin: 0 !important; border-radius: 0 !important; overflow-x: auto; font-size: .86rem !important; }
 .dd-option { justify-content: flex-start !important; text-align: left; white-space: normal;
   height: auto !important; min-height: 3rem; padding: .75rem 1rem !important; width: 100%; }
+/* Cevaplanan quizde öbür şıklar da okunur kalır. */
+.dd-option[data-mark=""]:disabled { color: var(--gray-11); }
 .dd-option[data-mark="yanlis"]:disabled { background: var(--red-a3); color: var(--red-11);
   box-shadow: inset 0 0 0 1px var(--red-a7); }
 .dd-option[data-mark="dogru"]:disabled { background: var(--green-a3); color: var(--green-11);
@@ -150,7 +184,7 @@ def header() -> rx.Component:
             justify="between", align="center", spacing="3",
             height=HEADER_HEIGHT, class_name="dd-wrap",
         ),
-        as_="nav", aria_label="Ana gezinme", class_name="dd-header",
+        role="navigation", aria_label="Ana gezinme", class_name="dd-header",
         position="sticky", top="0", z_index="10", border_bottom="1px solid var(--gray-a5)",
     )
 
@@ -167,7 +201,7 @@ def footer() -> rx.Component:
             ),
             justify="between", spacing="2", wrap="wrap", class_name="dd-wrap", padding_y="1.5rem",
         ),
-        as_="footer", border_top="1px solid var(--gray-a4)",
+        role="contentinfo", border_top="1px solid var(--gray-a4)",
     )
 
 
@@ -216,7 +250,7 @@ def layout(content: rx.Component) -> rx.Component:
     return rx.flex(
         rx.el.style(GLOBAL_CSS),
         header(),
-        rx.box(content, as_="main", id="icerik", flex="1", width="100%"),
+        rx.box(content, role="main", id="icerik", flex="1", width="100%"),
         footer(),
         error_notice(),
         direction="column", min_height="100vh", background="var(--color-background)",
@@ -233,14 +267,9 @@ def page_container(*children, width: str = "48rem", **props) -> rx.Component:
     )
 
 
-def page_header(title, subtitle=None, eyebrow=None, icon: str | None = None) -> rx.Component:
-    """Sayfa başlığını, üst etiketi ve açıklamayı tutarlı ölçekle çizer."""
+def page_header(title, subtitle=None) -> rx.Component:
+    """Sayfa başlığını ve açıklamayı tutarlı ölçekle çizer."""
     return rx.flex(
-        rx.flex(
-            rx.icon(icon, size=14, aria_hidden="true") if icon else rx.fragment(),
-            rx.text(eyebrow, size="2", weight="medium"),
-            spacing="1", align="center", color="var(--accent-11)",
-        ) if eyebrow is not None else rx.fragment(),
         rx.heading(title, as_="h1", size=rx.breakpoints(initial="7", md="8"), letter_spacing="-0.02em"),
         rx.text(subtitle, size="3", color_scheme="gray", max_width="40rem") if subtitle is not None else rx.fragment(),
         direction="column", spacing="2",
@@ -275,6 +304,22 @@ def alert(message, tone: str = "red", icon: str = "circle-alert", role: str = "a
         rx.callout.icon(rx.icon(icon, size=16)),
         rx.callout.text(message),
         color_scheme=tone, role=role, variant="surface",
+    )
+
+
+def decision_bar(title: str, text: str, button: rx.Component) -> rx.Component:
+    """Onay sorusunu ve düğmesini öneri boyunca ekranın altında tutar; uzun öneride kaydırmak gerekmez."""
+    return rx.flex(
+        rx.flex(
+            rx.heading(title, as_="h2", size="4"),
+            rx.text(text, size="2", color_scheme="gray", display=rx.breakpoints(initial="none", sm="block")),
+            direction="column", spacing="1", flex="1", min_width="10rem",
+        ),
+        button,
+        justify="between", align="center", spacing="4",
+        position="sticky", bottom="0.75rem", z_index="5", padding="0.75rem 1rem",
+        background="var(--color-panel-solid)", border="1px solid var(--accent-8)",
+        border_radius="var(--radius-4)", box_shadow="var(--shadow-3)",
     )
 
 

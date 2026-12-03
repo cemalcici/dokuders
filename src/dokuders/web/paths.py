@@ -33,6 +33,7 @@ from dokuders.web.ui import (
     alert,
     busy_line,
     chip,
+    decision_bar,
     empty_state,
     link_button,
     page_container,
@@ -422,7 +423,7 @@ def state_badge(state) -> rx.Component:
     return rx.match(
         state,
         ("done", rx.badge(rx.icon("check", size=12), "Tamamlandı", color_scheme="green", radius="full")),
-        ("in_progress", rx.badge(rx.icon("loader", size=12), "Sürüyor", color_scheme="blue", radius="full")),
+        ("in_progress", rx.badge(rx.icon("loader", size=12), "Sürüyor", color_scheme="indigo", radius="full")),
         ("skipped", rx.badge("Atlandı", color_scheme="gray", radius="full")),
         ("not_started", rx.badge("Başlamadı", color_scheme="gray", variant="outline", radius="full")),
         rx.fragment(),
@@ -536,19 +537,10 @@ def path_tracker() -> rx.Component:
 
 
 def decision_panel() -> rx.Component:
-    """Rota önerisi için onay ve değişiklik isteği kartı."""
+    """Rota önerisinin değişiklik isteğini kartta, onayını ekranın altındaki sabit çubukta gösterir."""
     state = PathState
-    return rx.card(
-        rx.flex(
-            rx.flex(
-                rx.heading("Bu rotayla devam edelim mi?", as_="h2", size="5"),
-                rx.text("Onaydan sonra her aşamayı sen başlatırsın; her aşama kendi kısa görüşmesiyle kurs olur.",
-                        size="2", color_scheme="gray"),
-                direction="column", spacing="1",
-            ),
-            rx.button(rx.icon("check", size=18), "Onayla", size="3", width="fit-content", disabled=state.path_busy,
-                      on_click=state.decide(state.proposal_no, "approve", "")),
-            rx.separator(size="4"),
+    return rx.fragment(
+        rx.card(
             rx.form(
                 rx.flex(
                     field_label("Neyin değişmesini istersin?", "path-feedback"),
@@ -560,9 +552,14 @@ def decision_panel() -> rx.Component:
                 key=state.proposal_no.to_string(),
                 on_submit=lambda form: state.decide(state.proposal_no, "reject", form.to(dict[str, str])["feedback"]),
             ),
-            direction="column", spacing="4",
+            size="3",
         ),
-        size="3", border="2px solid var(--accent-a7)",
+        decision_bar(
+            "Bu rotayla devam edelim mi?",
+            "Onaydan sonra her aşamayı sen başlatırsın; her aşama kendi kısa görüşmesiyle kurs olur.",
+            rx.button(rx.icon("check", size=18), "Onayla", size="3", flex_shrink="0", disabled=state.path_busy,
+                      on_click=state.decide(state.proposal_no, "approve", "")),
+        ),
     )
 
 
@@ -681,7 +678,7 @@ def path_row_card(row: rx.Var[PathRow]) -> rx.Component:
                 rx.text(row.title, weight="medium", size="3", flex="1", min_width="0"),
                 rx.cond(row.progress != "", rx.text(row.progress, size="1", color_scheme="gray")),
                 rx.badge(row.label, radius="full",
-                         color_scheme=rx.match(row.status, ("done", "green"), ("error", "red"), ("active", "blue"),
+                         color_scheme=rx.match(row.status, ("done", "green"), ("error", "red"), ("active", "indigo"),
                                                "gray")),
                 spacing="3", align="center", wrap="wrap",
             ),
@@ -695,8 +692,7 @@ def list_page() -> rx.Component:
     """Öğrencinin rotalarını basit bir liste olarak gösterir."""
     state = PathState
     return page_container(
-        page_header("Rotalarım", "Birden çok araç ya da geniş hedef için açtığın aşamalı yollar.", "Öğrenme rotası",
-                    "route"),
+        page_header("Rotalarım", "Birden çok araç ya da geniş hedef için açtığın aşamalı yollar."),
         access_bar(),
         rx.cond(state.path_error != "", alert(state.path_error)),
         rx.match(

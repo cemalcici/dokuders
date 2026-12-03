@@ -67,7 +67,7 @@ def status_card(name: str, icon: str, description: str, value: rx.Var[str]) -> r
 def page() -> rx.Component:
     """Durum başlığıyla dört sağlık sonucunu gösterir."""
     return page_container(
-        page_header("Durum", "Uygulamanın bağlı olduğu servislerin anlık sağlık sonucu.", "Sistem", "activity"),
+        page_header("Durum", "Uygulamanın bağlı olduğu servislerin anlık sağlık sonucu."),
         rx.grid(
             status_card("API", "server", "FastAPI rotaları", StatusState.api),
             status_card("Veritabanı", "database", "PostgreSQL", StatusState.database),

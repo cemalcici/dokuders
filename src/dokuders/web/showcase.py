@@ -32,6 +32,7 @@ from dokuders.web.learning import (
 )
 from dokuders.web.ui import (
     HOME_PATH,
+    INSTALL_ID,
     SHOWCASE_PATH,
     alert,
     empty_state,
@@ -44,6 +45,7 @@ from dokuders.web.ui import (
     skeleton_lines,
 )
 
+INSTALL_PATH = f"{HOME_PATH}#{INSTALL_ID}"
 COURSE_ROUTE = f"{SHOWCASE_PATH}/[course_id]"
 LESSON_ROUTE = f"{SHOWCASE_PATH}/[course_id]/ders/[lesson_id]"
 # Kurulum anlatımı şimdilik depodaki README'de; F18'de doküman sitesi bağlantısı gelecek.
@@ -218,7 +220,7 @@ def try_note(text: str) -> rx.Component:
     """Etkileşimli bloğun altında, denemek için kendi kursunu açmaya çağırır."""
     return rx.flex(
         rx.icon("lock-keyhole", size=14, color="var(--gray-a10)", aria_hidden="true", flex_shrink="0"),
-        rx.text(text, " ", rx.link("Kendi kurulumunu yap", href=HOME_PATH, weight="medium"), size="2",
+        rx.text(text, " ", rx.link("Kendi kurulumunu yap", href=INSTALL_PATH, weight="medium"), size="2",
                 color_scheme="gray"),
         spacing="2", align="center", padding="0.6rem 0.8rem", border_radius="var(--radius-3)",
         background="var(--gray-a2)", border="1px dashed var(--gray-a6)",
@@ -247,7 +249,7 @@ def example_option(option: rx.Var[Option]) -> rx.Component:
 def quiz_preview(block: rx.Var[LessonBlock]) -> rx.Component:
     """Quizi çözümlü örnek olarak gösterir; vitrinde şıklar tıklanmaz (karar 44)."""
     return rx.flex(
-        block_header("circle-help", "Quiz", "violet"),
+        block_header("circle-help", "Quiz"),
         rx.heading(inline_code(block.question), as_="h3", size="4", line_height="1.4"),
         rx.flex(rx.foreach(block.options, example_option), direction="column", spacing="2"),
         rx.text("Örnek soru: doğru cevap ve açıklamalar açık gösterilir.", size="1", color_scheme="gray"),
@@ -258,7 +260,7 @@ def quiz_preview(block: rx.Var[LessonBlock]) -> rx.Component:
 def code_preview(block: rx.Var[LessonBlock]) -> rx.Component:
     """Örnek kodu ve tahmin sorusunu açıklamasız gösterir."""
     return rx.flex(
-        block_header("code-xml", "Kod", "blue"),
+        block_header("code-xml", "Kod"),
         rx.box(
             rx.flex(
                 rx.badge(block.language, variant="soft", color_scheme="gray", radius="full"),
@@ -279,7 +281,7 @@ def code_preview(block: rx.Var[LessonBlock]) -> rx.Component:
 def exercise_preview(block: rx.Var[LessonBlock]) -> rx.Component:
     """Alıştırma metnini cevap formu olmadan gösterir."""
     return rx.flex(
-        block_header("pencil-line", "Alıştırma", "orange"),
+        block_header("pencil-line", "Alıştırma"),
         rx.box(safe_markdown(block.prompt), class_name="dd-prose"),
         try_note("Cevabını yazıp değerlendirme almak için:"),
         direction="column", spacing="3",
@@ -296,7 +298,7 @@ def showcase_block(block: rx.Var[LessonBlock]) -> rx.Component:
             rx.fragment(),
         ),
         key=f"{ShowcaseState.lesson_title}-{block.index}",
-        size="3", as_="section",
+        size="3",
     )
 
 
@@ -316,10 +318,10 @@ def own_course_card() -> rx.Component:
                         size="2", color_scheme="gray"),
                 direction="column", spacing="1", flex="1", min_width="16rem",
             ),
-            link_button("Nasıl kurulur", HOME_PATH, icon="server", size="3", variant="soft"),
+            link_button("Nasıl kurulur", INSTALL_PATH, icon="server", size="3", variant="soft"),
             justify="between", align="center", spacing="4", wrap="wrap",
         ),
-        size="3", class_name="dd-hero",
+        size="3",
     )
 
 
@@ -362,7 +364,6 @@ def list_page() -> rx.Component:
         page_header(
             "Örnek kurslar",
             "Dokümandan hazırlanmış gerçek bir kursu, derslerini ve sözlüğünü giriş yapmadan oku.",
-            "Vitrin", "library",
         ),
         rx.match(
             state.status,
@@ -452,7 +453,7 @@ def course_page() -> rx.Component:
                         )),
                         direction="column", spacing="4",
                     ),
-                    size="4", class_name="dd-hero",
+                    size="4",
                 ),
                 section_title("Müfredat", "list-tree"),
                 rx.foreach(state.modules, module_card),

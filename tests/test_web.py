@@ -1224,3 +1224,13 @@ def test_logout_reload_targets(courses):
         root.router = RouterData(url=ReflexURL(f"http://localhost{path}"))
         event = state._page_reload()
         assert (expected is None and event is None) or expected in str(event), path
+
+
+def test_proposal_approval_stays_visible_and_goal_comes_first(courses):
+    """Onay düğmesi öneride tek ve sabit çubuktadır; yeni kurs formu hedefle başlar."""
+    from dokuders.web import paths
+
+    for panel in (rendered(courses.decision_panel()), rendered(paths.decision_panel())):
+        assert panel.count('"Onayla"') == 1 and '"sticky"' in panel and "Değişiklik iste" in panel
+    start = rendered(courses.start_view())
+    assert start.index("Ne öğrenmek istiyorsun?") < start.index("1M token") < start.index("Özgeçmişini ekle")

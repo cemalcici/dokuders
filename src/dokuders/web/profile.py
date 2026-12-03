@@ -284,14 +284,14 @@ def concept_row(concept: rx.Var[ConceptRow]) -> rx.Component:
         rx.flex(
             rx.flex(
                 rx.code(concept.term, variant="ghost", size="2", weight="medium"),
-                rx.text(concept.percent, "%", size="2", weight="bold",
+                rx.text("%", concept.percent, size="2", weight="bold",
                         color=rx.cond(concept.percent >= 80, "var(--green-11)",
                                       rx.cond(concept.percent < 50, "var(--amber-11)", "var(--gray-12)"))),
                 justify="between", align="center", spacing="2",
             ),
             rx.progress(
                 value=concept.percent, max=100, size="2",
-                color_scheme=rx.cond(concept.percent >= 80, "green", rx.cond(concept.percent < 50, "amber", "teal")),
+                color_scheme=rx.cond(concept.percent >= 80, "green", rx.cond(concept.percent < 50, "amber", "indigo")),
                 aria_label=f"{concept.term} hakimiyeti yüzde {concept.percent}",
             ),
             rx.text(concept.attempts, " deneme", size="1", color_scheme="gray"),
@@ -377,7 +377,7 @@ def observation_card(item: rx.Var[ObservationRow]) -> rx.Component:
                     )),
                     rx.cond(item.locked, rx.badge(
                         rx.icon("lock", size=12, aria_hidden="true"), "Senin düzeltmen",
-                        color_scheme="iris", variant="soft", radius="full",
+                        color_scheme="indigo", variant="soft", radius="full",
                     )),
                     spacing="2", wrap="wrap", align="center",
                 ),
@@ -426,7 +426,7 @@ def observation_group(group: rx.Var[ObservationGroup]) -> rx.Component:
             size="2", color_scheme="gray",
         )),
         rx.foreach(group.observations, observation_card),
-        direction="column", spacing="3", as_="section",
+        direction="column", spacing="3",
     )
 
 
@@ -483,7 +483,7 @@ def profile_content() -> rx.Component:
                 ),
                 direction="column", spacing="4",
             ),
-            size="3", as_="section", aria_label="Kavram hakimiyeti",
+            size="3", role="region", aria_label="Kavram hakimiyeti",
         )),
         rx.cond(state.groups.length() > 0, rx.flex(
             section_title("Hakkında fark ettiklerim", "sparkles"),
@@ -500,7 +500,7 @@ def profile_content() -> rx.Component:
                 rx.box(safe_markdown(state.teaching_notes), class_name="dd-prose", font_size="var(--font-size-2)"),
                 direction="column", spacing="3",
             ),
-            size="3", as_="section", aria_label="Öğretme notları", variant="surface",
+            size="3", role="region", aria_label="Öğretme notları", variant="surface",
         )),
         rx.cond(state.retired.length() > 0, rx.el.details(
             rx.el.summary(rx.text("Artık geçerli olmayan gözlemler (", state.retired.length(), ")",
@@ -520,7 +520,6 @@ def page() -> rx.Component:
         page_header(
             "Seni nasıl tanıyorum",
             "Derslerini sana göre uyarlarken kullandığım her şey burada, dayandığı cevaplarınla birlikte.",
-            eyebrow="Öğrenen profil", icon="user-round",
         ),
         access_bar(),
         rx.cond((state.profile_error != "") & (state.profile_status != "error"), alert(state.profile_error)),

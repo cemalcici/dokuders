@@ -12,7 +12,7 @@ config = rx.Config(
     deploy_url=os.getenv("DOKUDERS_DEPLOY_URL") or None,
     telemetry_enabled=False,
     show_built_with_reflex=False,
-    plugins=[rx.plugins.RadixThemesPlugin(theme=rx.theme(accent_color="teal", gray_color="slate", radius="medium"))],
+    plugins=[rx.plugins.RadixThemesPlugin(theme=rx.theme(accent_color="indigo", gray_color="slate", radius="medium", scaling="110%"))],
     disable_plugins=[rx.plugins.SitemapPlugin],
     # Oturum bağlamı ve arka uca özel değerler diske yazılmaz.
     state_manager_mode=rx.constants.StateManagerMode.MEMORY,
