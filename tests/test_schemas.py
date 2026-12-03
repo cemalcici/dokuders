@@ -5,8 +5,15 @@ from copy import deepcopy
 import pytest
 from pydantic import ValidationError
 
-from dokuders.lessons.schemas import CourseBrief, Curriculum, ExerciseFeedback, LessonContent, ScopeReport, public_view
 from dokuders.learners import BackgroundSummary
+from dokuders.lessons.schemas import (
+    CourseBrief,
+    Curriculum,
+    ExerciseFeedback,
+    LessonContent,
+    ScopeReport,
+    public_view,
+)
 from dokuders.memory import ProfileUpdate
 
 

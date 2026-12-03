@@ -6,9 +6,18 @@ from langchain.agents.middleware import after_model, before_model
 from langchain_core.messages import ToolMessage
 
 from dokuders.agents.course.agent import (
-    FilesystemMiddleware, NoSubagents, ReadOnlyFilesystemBackend, create_deep_agent, serialize_tool_calls,
+    FilesystemMiddleware,
+    NoSubagents,
+    ReadOnlyFilesystemBackend,
+    create_deep_agent,
+    serialize_tool_calls,
 )
-from dokuders.agents.lesson.tools import LessonRun, get_lesson_inputs, search_docs, submit_lesson
+from dokuders.agents.lesson.tools import (
+    LessonRun,
+    get_lesson_inputs,
+    search_docs,
+    submit_lesson,
+)
 from dokuders.teaching_notes import mount_notes
 
 try:

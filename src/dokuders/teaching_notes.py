@@ -6,7 +6,12 @@ from xml.sax.saxutils import escape
 
 import psycopg
 from deepagents.backends import CompositeBackend, StoreBackend
-from deepagents.backends.protocol import DeleteResult, EditResult, FileUploadResponse, WriteResult
+from deepagents.backends.protocol import (
+    DeleteResult,
+    EditResult,
+    FileUploadResponse,
+    WriteResult,
+)
 from deepagents.middleware.memory import MemoryMiddleware
 
 from dokuders.config import get_pg_dsn

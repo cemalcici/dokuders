@@ -10,7 +10,15 @@ import re
 from typing import Annotated, Literal, Self, Union
 from urllib.parse import urlsplit
 
-from pydantic import AfterValidator, BaseModel, Field, StrictInt, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    Field,
+    StrictInt,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 
 class SourceRef(BaseModel):

@@ -8,7 +8,12 @@ from langchain_core.embeddings import Embeddings
 from langchain_openai import OpenAIEmbeddings
 from langchain_postgres import PGVector
 
-from dokuders.config import EMBEDDING_MODEL, EMBEDDING_PREFIXES, OPENROUTER_API_KEY, get_pg_dsn
+from dokuders.config import (
+    EMBEDDING_MODEL,
+    EMBEDDING_PREFIXES,
+    OPENROUTER_API_KEY,
+    get_pg_dsn,
+)
 
 _VECTORSTORE_BUILD_LOCK = Lock()
 

@@ -5,7 +5,15 @@ from reflex.config import get_config
 
 from dokuders.api.main import create_api
 from dokuders.web import courses, home, learning, paths, profile, showcase, status
-from dokuders.web.ui import HOME_PATH, OWNER_PATH, PATHS_PATH, PROFILE_PATH, SHOWCASE_PATH, STATUS_PATH, layout
+from dokuders.web.ui import (
+    HOME_PATH,
+    OWNER_PATH,
+    PATHS_PATH,
+    PROFILE_PATH,
+    SHOWCASE_PATH,
+    STATUS_PATH,
+    layout,
+)
 
 
 def index() -> rx.Component:

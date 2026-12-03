@@ -6,8 +6,9 @@ from xml.etree import ElementTree
 
 import pytest
 from pydantic import ValidationError
+from test_f09 import lesson_data
+from test_f09 import runtime_db as runtime_db
 
-from test_f09 import lesson_data, runtime_db
 from dokuders.lessons.schemas import ExerciseFeedback, LessonContent
 
 
@@ -128,6 +129,7 @@ def test_chat_context_keeps_only_public_fields():
 def lesson_service(runtime_db, monkeypatch):
     """Ders ve gönderim durumunu tutan sahte DB ile gerçek API servislerini hazırlar."""
     from contextlib import nullcontext
+
     from dokuders.api import lessons
 
     lesson, tree, _ = runtime_db
@@ -328,7 +330,9 @@ def test_chat_uses_server_mode_sources_history_and_trace_policy(lesson_service, 
     from openinference.instrumentation.langchain import LangChainInstrumentor
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
 
     from dokuders.agents.chat import agent
     from dokuders.api import learner, lessons, main

@@ -14,7 +14,12 @@ from langgraph.errors import GraphRecursionError
 from pydantic import BaseModel, Field, StringConstraints
 
 from dokuders import memory
-from dokuders.agents.chat.agent import ChatMode, build_chat_agent, chat_messages, lesson_chat_context
+from dokuders.agents.chat.agent import (
+    ChatMode,
+    build_chat_agent,
+    chat_messages,
+    lesson_chat_context,
+)
 from dokuders.agents.course.agent import learner_prompt_parts
 from dokuders.agents.course.progress import ProgressBoard
 from dokuders.agents.evaluator.agent import assess, exercise_sources
@@ -23,11 +28,27 @@ from dokuders.agents.lesson.tools import LessonRun, LessonSubmission
 from dokuders.agents.reflector.agent import make_reflector
 from dokuders.api import showcase
 from dokuders.api.courses import (
-    _BACKGROUND_JOB_LIMIT, _design_workers, _design_workers_lock, learner_connection, model_errors,
+    _BACKGROUND_JOB_LIMIT,
+    _design_workers,
+    _design_workers_lock,
+    learner_connection,
+    model_errors,
 )
-from dokuders.api.learner import CurrentLearner, LearnerContext, limit_model_operation, make_llm
+from dokuders.api.learner import (
+    CurrentLearner,
+    LearnerContext,
+    limit_model_operation,
+    make_llm,
+)
 from dokuders.db import repo
-from dokuders.lessons.schemas import VERDICT_LABELS, CodeBlock, ExerciseBlock, LessonContent, QuizBlock, public_view
+from dokuders.lessons.schemas import (
+    VERDICT_LABELS,
+    CodeBlock,
+    ExerciseBlock,
+    LessonContent,
+    QuizBlock,
+    public_view,
+)
 from dokuders.observability import traced_for
 from dokuders.teaching_notes import TeachingNotesBackend
 

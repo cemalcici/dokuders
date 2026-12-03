@@ -15,9 +15,20 @@ from dokuders.agents.course.progress import ProgressBoard
 from dokuders.agents.path.agent import build_path_agent, first_path_message
 from dokuders.agents.path.tools import PATH_PROPOSAL_LIMIT
 from dokuders.api.courses import (
-    AnswerRequest, CourseRequest, DecisionRequest, GoalRequest, course_lock, learner_connection, start_course,
+    AnswerRequest,
+    CourseRequest,
+    DecisionRequest,
+    GoalRequest,
+    course_lock,
+    learner_connection,
+    start_course,
 )
-from dokuders.api.learner import CurrentLearner, LearnerContext, limit_model_operation, make_llm
+from dokuders.api.learner import (
+    CurrentLearner,
+    LearnerContext,
+    limit_model_operation,
+    make_llm,
+)
 from dokuders.db import repo
 from dokuders.lessons.schemas import LearningPath, PathStage
 from dokuders.observability import traced_for

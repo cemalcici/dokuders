@@ -10,23 +10,31 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from langgraph.store.memory import InMemoryStore
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.store.memory import InMemoryStore
 from langgraph.types import Command
 from pydantic import ValidationError
+from test_repo import committed_learner_events as committed_learner_events
+from test_repo import conn as conn
+from test_repo import curriculum as curriculum
+from test_repo import learner_id as learner_id
+from test_repo import test_schema as test_schema
 
+from dokuders import memory
 from dokuders.agents.course import tools as course_tools
 from dokuders.agents.course.agent import first_message
 from dokuders.agents.course.design import load_skill_prompt
 from dokuders.agents.path import tools
-from dokuders.agents.path.agent import PATH_AGENT_DIR, build_path_agent, first_path_message
-from dokuders import memory
+from dokuders.agents.path.agent import (
+    PATH_AGENT_DIR,
+    build_path_agent,
+    first_path_message,
+)
 from dokuders.api import courses, learner, main, paths
 from dokuders.db import repo
 from dokuders.lessons.schemas import Curriculum, LearningPath
-from test_repo import committed_learner_events, conn, curriculum, learner_id, test_schema
 
 SOURCE = {"slug": "dbt", "name": "dbt", "docs_url": "https://docs.example.org"}
 PAGE = {"source_slug": "dbt", "section": "Guide", "title": "Models", "url": SOURCE["docs_url"] + "/models"}

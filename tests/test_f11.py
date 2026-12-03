@@ -1,8 +1,8 @@
 """F11 arka uç akışını sağlayıcıya bağlanmadan sınar."""
 
 import pytest
-from test_f09 import runtime_db
-from test_f10 import lesson_service
+from test_f09 import runtime_db as runtime_db
+from test_f10 import lesson_service as lesson_service
 
 from dokuders import memory
 from dokuders.agents.reflector import agent
@@ -69,12 +69,14 @@ def test_reflector_selects_model_and_retries_schema_error(monkeypatch):
 def test_lesson_writer_has_scoped_note_tools_and_requires_adaptation(monkeypatch):
     """Gerçek deepagents grafiğinde notu yükler, dosya kapsamını ve teslimi denetler."""
     from contextlib import nullcontext
+
     from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
     from langchain_core.messages import AIMessage, ToolMessage
     from langgraph.store.memory import InMemoryStore
     from test_f09 import CHUNK, INPUTS, URL, lesson_data
 
-    from dokuders.agents.lesson import agent as writer, tools
+    from dokuders.agents.lesson import agent as writer
+    from dokuders.agents.lesson import tools
     from dokuders.api.learner import LearnerContext
     from dokuders.teaching_notes import NOTE_KEY, NOTE_PATH, TeachingNotesBackend
 

@@ -16,13 +16,29 @@ from pydantic import ValidationError
 from dokuders.api import courses as course_service
 from dokuders.api import paths as service
 from dokuders.web.courses import (
-    Choice, CourseState, StaleIdentity, access_bar, access_gate, call_service, error_message, field_label,
+    Choice,
+    CourseState,
+    StaleIdentity,
+    access_bar,
+    access_gate,
+    call_service,
+    error_message,
+    field_label,
     question_card,
 )
 from dokuders.web.curriculum import PageLink, document_url, page_link
 from dokuders.web.ui import (
-    NEW_COURSE_PATH, PATHS_PATH, alert, busy_line, chip, empty_state, link_button, page_container, page_header,
-    section_title, skeleton_lines,
+    NEW_COURSE_PATH,
+    PATHS_PATH,
+    alert,
+    busy_line,
+    chip,
+    empty_state,
+    link_button,
+    page_container,
+    page_header,
+    section_title,
+    skeleton_lines,
 )
 
 PATH_ROUTE = f"{PATHS_PATH}/[path_id]"

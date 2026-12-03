@@ -7,7 +7,12 @@ import psycopg
 import yaml
 from deepagents import create_deep_agent
 from deepagents.middleware.subagents import SubAgent, SubAgentMiddleware
-from langchain.agents.middleware import AgentMiddleware, HumanInTheLoopMiddleware, after_model, before_model
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    HumanInTheLoopMiddleware,
+    after_model,
+    before_model,
+)
 from langchain.tools import ToolRuntime, tool
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.config import get_stream_writer
@@ -15,7 +20,10 @@ from langgraph.types import Command
 
 from dokuders.agents.course import prompts
 from dokuders.agents.course.agent import (
-    COURSE_AGENT_DIR, CourseAgentState, ReadOnlyFilesystemBackend, learner_prompt_parts,
+    COURSE_AGENT_DIR,
+    CourseAgentState,
+    ReadOnlyFilesystemBackend,
+    learner_prompt_parts,
     serialize_tool_calls,
 )
 from dokuders.agents.course.tools import get_toc, page_outline

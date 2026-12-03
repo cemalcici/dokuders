@@ -7,21 +7,28 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from conftest import require_test_dsn
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from conftest import require_test_dsn
-
 from dokuders import db
 from dokuders.db import repo
 from dokuders.learners import BackgroundSummary
-from dokuders.lessons.schemas import CourseBrief, Curriculum, DeferredTopic, LessonContent, ModulePlan
+from dokuders.lessons.schemas import (
+    CourseBrief,
+    Curriculum,
+    DeferredTopic,
+    LessonContent,
+    ModulePlan,
+)
 from dokuders.memory import (
-    LearnerModel, ProfileUpdate, context_for_prompt,
-    get_learner_model, put_learner_model, refresh_learner_model,
+    ProfileUpdate,
+    context_for_prompt,
+    get_learner_model,
+    refresh_learner_model,
 )
 
 

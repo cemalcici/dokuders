@@ -6,17 +6,38 @@ from operator import add
 from pathlib import Path
 from typing import Annotated, NotRequired
 
-from langchain.agents.middleware import AgentMiddleware, AgentState, after_model, before_model
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    AgentState,
+    after_model,
+    before_model,
+)
 from langchain_core.messages import AIMessage, ToolMessage
 
-from dokuders.agents.course.tools import ask_learner, finish_grilling, get_toc, list_sources, page_outline
-from dokuders.memory import LearnerModel, context_for_prompt, course_history_for_prompt, strip_prompt_tags
+from dokuders.agents.course.tools import (
+    ask_learner,
+    finish_grilling,
+    get_toc,
+    list_sources,
+    page_outline,
+)
+from dokuders.memory import (
+    LearnerModel,
+    context_for_prompt,
+    course_history_for_prompt,
+    strip_prompt_tags,
+)
 from dokuders.teaching_notes import mount_notes
 
 try:
     from deepagents import FilesystemMiddleware, create_deep_agent
     from deepagents.backends import FilesystemBackend
-    from deepagents.backends.protocol import DeleteResult, EditResult, FileUploadResponse, WriteResult
+    from deepagents.backends.protocol import (
+        DeleteResult,
+        EditResult,
+        FileUploadResponse,
+        WriteResult,
+    )
     from deepagents.graph import DeepAgentState
 except ImportError:
     create_deep_agent = None

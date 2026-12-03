@@ -18,7 +18,11 @@ from dokuders.config import get_pg_dsn
 from dokuders.db import repo
 from dokuders.lessons.schemas import Curriculum, LessonContent
 from dokuders.memory import (
-    LearnerModel, ProfileUpdate, context_for_prompt, put_learner_model, refresh_learner_model,
+    LearnerModel,
+    ProfileUpdate,
+    context_for_prompt,
+    put_learner_model,
+    refresh_learner_model,
 )
 
 SRC = [{"url": "https://docs.getdbt.com/docs/build/unit-tests", "heading": "Unit tests"}]

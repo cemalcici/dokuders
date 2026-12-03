@@ -318,6 +318,7 @@ def test_chat_send_and_hint_mode(learning, monkeypatch):
 def test_safe_markdown_blocks_raw_html_and_images():
     """Model metni ham HTML eklentisi olmadan çizilir; görsel yüklenmez, bağlantı yeni sekmede açılır."""
     import reflex as rx
+
     from dokuders.web.ui import safe_markdown
 
     markdown = safe_markdown(rx.Var(_js_expr="text", _var_type=str)).children[0]
@@ -334,6 +335,7 @@ def test_safe_markdown_links_only_http():
     import re
 
     import reflex as rx
+
     from dokuders.web.ui import safe_markdown
 
     link = safe_markdown(rx.Var(_js_expr="text", _var_type=str)).children[0].format_component("a")

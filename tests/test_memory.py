@@ -10,8 +10,15 @@ from pydantic import ValidationError
 
 from dokuders import memory
 from dokuders.memory import (
-    LearnerModel, Observation, ProfileUpdate, apply_mastery, apply_profile_update,
-    context_for_prompt, delete_learner_threads, get_learner_model, put_learner_model,
+    LearnerModel,
+    Observation,
+    ProfileUpdate,
+    apply_mastery,
+    apply_profile_update,
+    context_for_prompt,
+    delete_learner_threads,
+    get_learner_model,
+    put_learner_model,
 )
 
 

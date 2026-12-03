@@ -385,7 +385,9 @@ def test_design_api_background_approve_and_retry(monkeypatch, design_script, emp
     from openinference.instrumentation.langchain import LangChainInstrumentor
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
 
     if empty_scope:
         for index, (role, reply) in enumerate(design_script):
@@ -608,7 +610,6 @@ def test_lazy_ingestion_skips_present_and_continues_after_failure(monkeypatch, c
     """Yükleyici paylaşılan sayfayı atlar, hatalı modülü bekletir ve sonraki modülü damgalar."""
     from unittest.mock import MagicMock
 
-    from dokuders.rag import store
 
     failed = {"section": "Guide", "title": "Failure", "url": f"{SOURCE['docs_url']}/failure"}
     new = {"section": "Guide", "title": "New Page", "url": f"{SOURCE['docs_url']}/new"}

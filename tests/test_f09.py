@@ -96,8 +96,9 @@ def test_empty_glossary_allows_lesson_submission():
 
 def test_search_filters_before_ranking(monkeypatch):
     """Önce geçerli modülü, sonra kalan sayı için eski modülleri sorgular."""
-    from dokuders.agents.lesson import tools
     from langchain_core.documents import Document
+
+    from dokuders.agents.lesson import tools
 
     filters = []
 
@@ -127,6 +128,7 @@ def test_lesson_graph_retries_and_stops(monkeypatch):
     """Hatalı teslimi düzeltir ve kabulden sonra model çağrısını bitirir."""
     from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
     from langchain_core.messages import AIMessage, ToolMessage
+
     from dokuders.agents.lesson import agent, tools
     from dokuders.api.lessons import _LessonStepCounter
 
@@ -171,7 +173,9 @@ def test_lesson_graph_retries_and_stops(monkeypatch):
 def runtime_db(monkeypatch):
     """Sıralı müfredatı ve dersin kalıcı durumunu ağ bağlantısı olmadan taklit eder."""
     from contextlib import nullcontext
+
     from langgraph.store.memory import InMemoryStore
+
     from dokuders.api import lessons
 
     lesson = {
@@ -229,7 +233,10 @@ def test_generation_and_owner_tracing(runtime_db, monkeypatch):
     from openinference.instrumentation.langchain import LangChainInstrumentor
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
+
     from dokuders.agents.lesson import agent, tools
     from dokuders.api import lessons
     from dokuders.api.learner import LearnerContext
@@ -290,6 +297,7 @@ def test_generation_and_owner_tracing(runtime_db, monkeypatch):
 def test_generation_fails_without_exposing_details(runtime_db, monkeypatch, caplog, recursion):
     """Teslim gelmezse veya adım sınırı aşılırsa güvenli hata kaydeder."""
     from langgraph.errors import GraphRecursionError
+
     from dokuders.api import lessons
     from dokuders.api.learner import LearnerContext
 
@@ -324,6 +332,7 @@ def test_generation_fails_without_exposing_details(runtime_db, monkeypatch, capl
 def test_generation_background_guard_and_cap(runtime_db, monkeypatch):
     """Aynı dersi ikinci kez sıraya eklemez ve tasarım işlerinin sınırını paylaşır."""
     from fastapi import HTTPException
+
     from dokuders.api import lessons
     from dokuders.api.learner import LearnerContext
 
@@ -349,6 +358,7 @@ def test_first_lesson_runs_after_ingestion_in_same_worker(runtime_db, monkeypatc
     """Yansıtma, yükleme ve ilk ders aynı işte müfredat sırasını izler."""
     from contextlib import nullcontext
     from threading import current_thread
+
     from dokuders.api import courses, lessons
     from dokuders.api.learner import LearnerContext
 
@@ -382,6 +392,7 @@ def test_first_lesson_runs_after_ingestion_in_same_worker(runtime_db, monkeypatc
 def test_first_lesson_failure_keeps_design_ready(runtime_db, monkeypatch, progress_failure):
     """İlk dersin iç adımı hata verince ders hatası ve hazır tasarım ayrı kalır."""
     from contextlib import nullcontext
+
     from dokuders.api import courses, lessons
     from dokuders.api.learner import LearnerContext
 
@@ -430,7 +441,9 @@ def test_first_lesson_failure_keeps_design_ready(runtime_db, monkeypatch, progre
 def test_lesson_routes_and_completion(runtime_db, monkeypatch):
     """Yanlış, doğru ve kilitli quiz ile tek tamamlanmayı HTTP üzerinden doğrular."""
     from contextlib import nullcontext
+
     from fastapi.testclient import TestClient
+
     from dokuders.api import learner, lessons, main
 
     lesson, _, _ = runtime_db
@@ -505,8 +518,10 @@ def test_lesson_routes_and_completion(runtime_db, monkeypatch):
 def test_reflex_load_keeps_answers_out_of_state(monkeypatch, owner_key):
     """Sahte servisten ders yükleyen Reflex state'ini serileştirip gizli alanları arar."""
     import asyncio
+
     from reflex.istate.data import ReflexURL, RouterData
     from reflex.state import State
+
     from dokuders.web import learning
 
     root = State(_reflex_internal_init=True)
@@ -549,6 +564,7 @@ def test_lesson_skill_frontmatter(skill):
     dosya yoksa ders yazarı o beceriyi sessizce kaybeder.
     """
     import yaml
+
     from dokuders.agents.course.design import load_skill_prompt
     from dokuders.agents.lesson.agent import LESSON_AGENT_DIR
 
@@ -562,6 +578,7 @@ def test_lesson_skill_frontmatter(skill):
 def test_code_prediction_records_only_first_attempt_per_block(runtime_db, monkeypatch):
     """Her kod bloğunun yalnız ilk tahminini öğrenme olayına yazar."""
     from contextlib import nullcontext
+
     from dokuders.api import lessons
     from dokuders.api.learner import LearnerContext
 
@@ -640,7 +657,9 @@ def test_only_current_module_fences_require_code(chunk_url, text):
 def test_reflex_ignores_answer_from_previous_lesson(monkeypatch):
     """Sekme ders değiştirince gecikmiş bir quiz olayı yeni derse yazılmaz."""
     import asyncio
+
     from reflex.state import State
+
     from dokuders.web import learning
 
     monkeypatch.setattr(learning, "call_service", lambda *a: pytest.fail("Önceki dersin cevabı servise gitti."))

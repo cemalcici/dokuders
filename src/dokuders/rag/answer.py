@@ -2,7 +2,12 @@
 
 from langchain.chat_models import init_chat_model
 
-from dokuders.config import DISTANCE_THRESHOLD, EMBEDDING_MODEL, LLM_MODEL, OPENROUTER_API_KEY
+from dokuders.config import (
+    DISTANCE_THRESHOLD,
+    EMBEDDING_MODEL,
+    LLM_MODEL,
+    OPENROUTER_API_KEY,
+)
 from dokuders.rag.search import vector_search
 
 # Arama eşiği ve LLM, dayanak yetersizse aynı hazır yanıtı kullanır.

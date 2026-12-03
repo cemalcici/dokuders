@@ -13,9 +13,17 @@ import reflex as rx
 from dokuders.api import profile as service
 from dokuders.web.courses import CourseState, access_bar, access_gate, call_service
 from dokuders.web.ui import (
-    NEW_COURSE_PATH, PROFILE_PATH, alert, empty_state, link_button, page_container, page_header, safe_markdown,
-    section_title, skeleton_lines,
+    NEW_COURSE_PATH,
+    alert,
+    empty_state,
+    link_button,
+    page_container,
+    page_header,
+    safe_markdown,
+    section_title,
+    skeleton_lines,
 )
+
 TEXT_LIMIT = 500
 _MONTHS = ("Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara")
 # Panelde görünen grup sırası: önce dersleri en çok etkileyen yanılgılar.

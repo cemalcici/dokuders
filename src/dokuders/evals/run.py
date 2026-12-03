@@ -12,7 +12,13 @@ import psycopg
 
 from dokuders.config import EMBEDDING_CANDIDATES, get_pg_dsn
 from dokuders.evals import EVALS_DIR, cache_path, collection_name, normalize, write_text
-from dokuders.rag.search import Hit, cosine_distance, ensure_fts, hybrid_search, vector_search
+from dokuders.rag.search import (
+    Hit,
+    cosine_distance,
+    ensure_fts,
+    hybrid_search,
+    vector_search,
+)
 
 logger = logging.getLogger(__name__)
 SCORE_KEYS = ("recall@5", "rr@10", "evidence_hit@5")

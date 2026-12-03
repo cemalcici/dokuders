@@ -14,7 +14,13 @@ from langchain_postgres import PGVector
 from pydantic import Field
 
 from dokuders.config import EMBEDDING_MODEL
-from dokuders.lessons.schemas import CodeBlock, ExerciseBlock, LessonContent, QuizBlock, rubric_lines
+from dokuders.lessons.schemas import (
+    CodeBlock,
+    ExerciseBlock,
+    LessonContent,
+    QuizBlock,
+    rubric_lines,
+)
 from dokuders.rag.search import Hit, vector_search
 from dokuders.rag.store import get_vectorstore
 

@@ -10,7 +10,11 @@ from langgraph.config import get_stream_writer
 from langgraph.types import interrupt
 
 from dokuders.agents.course.agent import (
-    CourseAgentState, NoSubagents, ReadOnlyFilesystemBackend, first_message, serialize_tool_calls,
+    CourseAgentState,
+    NoSubagents,
+    ReadOnlyFilesystemBackend,
+    first_message,
+    serialize_tool_calls,
 )
 from dokuders.agents.course.design import MAX_PROPOSALS
 from dokuders.agents.course.tools import get_toc, list_sources, page_outline

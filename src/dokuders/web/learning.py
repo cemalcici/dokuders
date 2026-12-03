@@ -10,10 +10,25 @@ from dokuders.api import lessons as service
 from dokuders.lessons.schemas import CoveredTopic, GlossaryEntry, MissingTopic
 from dokuders.web.courses import CourseState, access_bar, access_gate, call_service
 from dokuders.web.curriculum import (
-    DeferredTopic, PageLink, coverage_report, deferred_section, deferred_topics, document_url, glossary_table,
+    DeferredTopic,
+    PageLink,
+    coverage_report,
+    deferred_section,
+    deferred_topics,
+    document_url,
+    glossary_table,
 )
 from dokuders.web.ui import (
-    PATHS_PATH, PROFILE_PATH, alert, busy_line, chip, empty_state, link_button, page_container, safe_markdown, section_title,
+    PATHS_PATH,
+    PROFILE_PATH,
+    alert,
+    busy_line,
+    chip,
+    empty_state,
+    link_button,
+    page_container,
+    safe_markdown,
+    section_title,
     skeleton_lines,
 )
 

@@ -19,12 +19,31 @@ from dokuders.api import showcase as service
 from dokuders.lessons.schemas import GlossaryEntry
 from dokuders.web.courses import error_message
 from dokuders.web.curriculum import (
-    DeferredTopic, PageLink, deferred_section, deferred_topics, document_url, glossary_table,
+    DeferredTopic,
+    PageLink,
+    deferred_section,
+    deferred_topics,
+    document_url,
+    glossary_table,
 )
-from dokuders.web.learning import LessonBlock, Option, block_header, explanation_block, quiz_block
+from dokuders.web.learning import (
+    LessonBlock,
+    Option,
+    block_header,
+    explanation_block,
+    quiz_block,
+)
 from dokuders.web.ui import (
-    HOME_PATH, SHOWCASE_PATH, alert, empty_state, link_button, page_container, page_header, safe_markdown,
-    section_title, skeleton_lines,
+    HOME_PATH,
+    SHOWCASE_PATH,
+    alert,
+    empty_state,
+    link_button,
+    page_container,
+    page_header,
+    safe_markdown,
+    section_title,
+    skeleton_lines,
 )
 
 COURSE_ROUTE = f"{SHOWCASE_PATH}/[course_id]"

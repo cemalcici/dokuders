@@ -11,7 +11,10 @@ from conftest import require_test_dsn
 from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from test_repo import conn, curriculum, make_course, make_lesson, test_schema
+from test_repo import conn as conn
+from test_repo import curriculum as curriculum
+from test_repo import make_course, make_lesson
+from test_repo import test_schema as test_schema
 
 from dokuders import config, db
 from dokuders.api import learner, showcase

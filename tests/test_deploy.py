@@ -4,14 +4,12 @@ import logging
 from contextlib import contextmanager, nullcontext
 
 import pytest
-from fastapi import HTTPException, Request, WebSocket
+from fastapi import Request, WebSocket
 from fastapi.testclient import TestClient
-
-from test_f09 import runtime_db
-from test_f10 import lesson_service
+from test_f09 import runtime_db as runtime_db
+from test_f10 import lesson_service as lesson_service
 
 from dokuders.api import learner, lessons, main, showcase
-from dokuders.api.courses import CourseRequest, start_course
 from dokuders.api.main import create_api
 
 
@@ -133,6 +131,7 @@ def test_exhausted_reflection_budget_preserves_quiz_and_allows_recovery(
 def test_showcase_reuses_only_public_snapshots_until_ttl(monkeypatch):
     """Açık görünüm süre sonunda yenilenir ve yayın kaldırılınca hemen silinir."""
     from test_f09 import lesson_data
+
     from dokuders.lessons.schemas import LessonContent, public_view
 
     now = [0]

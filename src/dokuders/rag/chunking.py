@@ -4,7 +4,10 @@ import re
 from collections.abc import Iterator
 
 from langchain_core.documents import Document
-from langchain_text_splitters import MarkdownHeaderTextSplitter, RecursiveCharacterTextSplitter
+from langchain_text_splitters import (
+    MarkdownHeaderTextSplitter,
+    RecursiveCharacterTextSplitter,
+)
 
 # F03'ün 1500 karakter hedefi, ölçülen 1100 karakterlik kod örneklerine yer bırakır.
 _CHUNK_SIZE = 1500

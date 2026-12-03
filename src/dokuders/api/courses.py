@@ -18,13 +18,28 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from dokuders import config, memory
-from dokuders.agents.course.agent import build_course_agent, first_message, learner_prompt_parts
-from dokuders.agents.course.design import MAX_PROPOSALS, NO_COVERAGE, PROPOSAL_LIMIT, build_design_agent, first_design_message
+from dokuders.agents.course.agent import (
+    build_course_agent,
+    first_message,
+    learner_prompt_parts,
+)
+from dokuders.agents.course.design import (
+    MAX_PROPOSALS,
+    NO_COVERAGE,
+    PROPOSAL_LIMIT,
+    build_design_agent,
+    first_design_message,
+)
 from dokuders.agents.course.progress import ProgressBoard
 from dokuders.agents.course.tools import finished_brief, list_sources
 from dokuders.agents.reflector.agent import make_reflector
 from dokuders.api.background import read_background, summarize_background
-from dokuders.api.learner import CurrentLearner, LearnerContext, limit_model_operation, make_llm
+from dokuders.api.learner import (
+    CurrentLearner,
+    LearnerContext,
+    limit_model_operation,
+    make_llm,
+)
 from dokuders.db import repo
 from dokuders.learners import BackgroundSummary
 from dokuders.lessons.schemas import CourseBrief

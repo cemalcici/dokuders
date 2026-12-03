@@ -16,8 +16,17 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from dokuders.learners import BackgroundSummary
-from dokuders.lessons.schemas import Block, CourseBrief, Curriculum, ExerciseBlock, LearningPath, LessonContent, QuizBlock, ScopeReport, public_view
-
+from dokuders.lessons.schemas import (
+    Block,
+    CourseBrief,
+    Curriculum,
+    ExerciseBlock,
+    LearningPath,
+    LessonContent,
+    QuizBlock,
+    ScopeReport,
+    public_view,
+)
 
 logger = logging.getLogger(__name__)
 _EVENT_KINDS = frozenset({

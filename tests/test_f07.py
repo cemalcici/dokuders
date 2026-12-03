@@ -6,8 +6,8 @@ import pytest
 from fastapi import HTTPException
 from starlette.requests import Request
 
-from dokuders.api import learner
 from dokuders.agents.course import tools
+from dokuders.api import learner
 
 
 def request_with(**headers):

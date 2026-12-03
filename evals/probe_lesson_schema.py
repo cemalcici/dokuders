@@ -4,13 +4,17 @@
 için şemayı ajanlar yazılmadan önce gerçek modelle deniyoruz. Anahtar yalnız api konteynerinde:
     docker compose exec web python /app/evals/probe_lesson_schema.py
 """
-import json, time
+import json
+import time
+
 from langchain.chat_models import init_chat_model
-from dokuders.lessons.schemas import LessonContent, Curriculum, public_view
+
+from dokuders.lessons.schemas import Curriculum, LessonContent, public_view
 from dokuders.rag.ingest import fetch_page_via_mcp
 
 url = "https://spark.apache.org/docs/latest/api/python/getting_started/testing_pyspark.html"
 import asyncio
+
 page = asyncio.run(fetch_page_via_mcp(url))
 text = page["text"] if isinstance(page, dict) else page
 llm = init_chat_model("openrouter:anthropic/claude-sonnet-5.5", temperature=0)

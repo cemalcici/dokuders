@@ -11,18 +11,42 @@ from pydantic import ValidationError
 
 from dokuders.api import courses as service
 from dokuders.api import paths as path_service
-from dokuders.api.background import MAX_PDF_BYTES, MAX_TEXT_CHARS, validate_pdf, validate_text
+from dokuders.api.background import (
+    MAX_PDF_BYTES,
+    MAX_TEXT_CHARS,
+    validate_pdf,
+    validate_text,
+)
 from dokuders.api.learner import resolve_learner, verify_owner_key
 from dokuders.config import ALLOWED_LLMS, LLM_PRICES
 from dokuders.learners import BackgroundRole, BackgroundSummary
 from dokuders.lessons.schemas import CoveredTopic, GlossaryEntry, MissingTopic
 from dokuders.web.curriculum import (
-    DeferredTopic, ModuleView, PageLink, coverage_report, deferred_section, deferred_topics, document_url, glossary_table,
+    DeferredTopic,
+    ModuleView,
+    PageLink,
+    coverage_report,
+    deferred_section,
+    deferred_topics,
+    document_url,
+    glossary_table,
     module_card,
 )
 from dokuders.web.ui import (
-    NEW_COURSE_PATH, OWNER_PATH, PATHS_PATH, PROFILE_PATH, SHOWCASE_PATH, alert, busy_line, chip, empty_state, link_button, page_container, page_header,
-    section_title, skeleton_lines,
+    NEW_COURSE_PATH,
+    OWNER_PATH,
+    PATHS_PATH,
+    PROFILE_PATH,
+    SHOWCASE_PATH,
+    alert,
+    busy_line,
+    chip,
+    empty_state,
+    link_button,
+    page_container,
+    page_header,
+    section_title,
+    skeleton_lines,
 )
 
 COURSE_PATH = NEW_COURSE_PATH

@@ -4,7 +4,6 @@ from importlib.resources import files
 
 import psycopg
 
-
 _SCHEMA_LOCK = 0x444F4B03
 
 

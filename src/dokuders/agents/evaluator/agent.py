@@ -4,7 +4,10 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from langchain.agents import create_agent
-from langchain.agents.structured_output import ProviderStrategy, StructuredOutputValidationError
+from langchain.agents.structured_output import (
+    ProviderStrategy,
+    StructuredOutputValidationError,
+)
 from langchain_core.messages import HumanMessage
 from psycopg.rows import tuple_row
 from pydantic import ValidationError
