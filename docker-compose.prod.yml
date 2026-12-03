@@ -52,7 +52,8 @@ services:
       OWNER_KEY: ${OWNER_KEY:?OWNER_KEY tanımlanmalı}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?OPENROUTER_API_KEY tanımlanmalı}
       MCP_URL: http://mcp:8001/mcp
-      PHOENIX_URL: http://phoenix:6006
+      # Üretimde Phoenix yok (gw01 belleği dar); izleme kapalı, Phoenix demosu yerel yığında.
+      PHOENIX_URL: ""
     networks:
       - default
       - dokploy-network
@@ -65,25 +66,9 @@ services:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:3000/dokuders/_api/health', timeout=3).close()"]
       interval: 5s
 
-  phoenix:
-    image: arizephoenix/phoenix:version-22.1.0
-    restart: unless-stopped
-    mem_limit: 768m
-    pids_limit: 256
-    environment:
-      PHOENIX_WORKING_DIR: /data
-      PHOENIX_ENABLE_AUTH: "false"
-    volumes:
-      - phoenix-data:/data
-    healthcheck:
-      test: ["CMD", "/usr/bin/python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:6006/healthz', timeout=3).close()"]
-      interval: 5s
-      start_period: 30s
-
 networks:
   dokploy-network:
     external: true
 
 volumes:
   postgres-data:
-  phoenix-data:

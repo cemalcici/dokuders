@@ -50,7 +50,14 @@ def setup_private_runtime_logs() -> None:
 
 
 def setup_tracing() -> None:
-    """İsteğe bağlı Phoenix kurulumunu dener ve API'nin açılmasını engellemez."""
+    """İsteğe bağlı Phoenix kurulumunu dener ve API'nin açılmasını engellemez.
+
+    `PHOENIX_URL` boşsa (üretimde Phoenix yok, sunucu belleği dar) izleme hiç kurulmaz;
+    böylece olmayan bir adrese iz göndermeye çalışan uyarılar da oluşmaz.
+    """
+    if not PHOENIX_URL:
+        logger.info("Phoenix izleme kapalı (PHOENIX_URL boş).")
+        return
     if register is None:
         logger.info("Phoenix izleme paketleri yüklenmemiş.")
         return
