@@ -9,8 +9,8 @@ dokuders is a single-user, self-hosted application. One owner runs it, signs in 
 | Service | Image / entry point | Role | Local port |
 | --- | --- | --- | ---: |
 | `web` | `Dockerfile` (`web` stage), `uvicorn dokuders.web.app:app --factory` | Reflex UI and the FastAPI routes in one process, background agent jobs | 3000 |
-| `mcp` | `Dockerfile` (`python-base` stage), `python -m dokuders.mcp_server.server` | MCP server (Streamable HTTP, `/mcp`) with `get_toc`, `fetch_page`, `page_outline` | 8001 |
-| `postgres` | `pgvector/pgvector:pg17` | Relational data, pgvector embeddings, LangGraph checkpoints and Store | 5432 |
+| `mcp` | `Dockerfile` (`mcp` stage), `python -m dokuders.mcp_server.server` | MCP server (Streamable HTTP, `/mcp`) with `get_toc`, `fetch_page`, `page_outline` | 8001 |
+| `postgres` | `pgvector/pgvector:pg17-bookworm` | Relational data, pgvector embeddings, LangGraph checkpoints and Store | 5432 |
 | `phoenix` | `arizephoenix/phoenix` | Optional OpenTelemetry tracing and eval experiments | 6006, 4317 |
 
 `docker-compose.yml` binds every port to `127.0.0.1`. `docker-compose.prod.yml` publishes no host ports, runs without Phoenix (`PHOENIX_URL` empty) and attaches only `web` to the reverse proxy network. The schema is applied idempotently by the API at startup (`src/dokuders/db/schema.sql`).
@@ -94,7 +94,7 @@ PostgreSQL holds three kinds of data.
 - **Safe markdown.** Model and learner text is rendered with raw HTML disabled and remote images not loaded (`safe_markdown` in `web/ui.py`).
 - **Owner password.** Startup fails unless `OWNER_KEY` has ≥32 characters and ≥12 distinct characters. Comparison is constant-time; failed attempts are delayed by 0.5 s and limited per minute (429), while the correct key keeps working. The key lives only in server-side UI state and is dropped after 30 minutes idle.
 - **Showcase.** Read-only, no model calls, no writes. Quizzes are shown as solved examples (correct option and explanations), not clickable. Per-minute budget: 600 reads.
-- **Production hardening.** `DOKUDERS_SECURE_COOKIE=1` disables `/docs`, `/redoc` and `/openapi.json`. The app does not log client IPs; the web container runs as a non-root user.
+- **Production hardening.** `DOKUDERS_SECURE_COOKIE=1` disables `/docs`, `/redoc` and `/openapi.json`. The app does not log client IPs; pages and API responses carry a Content Security Policy and other security headers. The web and MCP containers run as a non-root user without Linux capabilities.
 
 ## Known limits
 

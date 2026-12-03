@@ -1,5 +1,7 @@
 """Sayfaların ortak tasarım dilini taşır: yerleşim, üst çubuk, başlıklar, rozetler ve durumlar."""
 
+import logging
+
 import reflex as rx
 from reflex_components_core.react_router.dom import ReactRouterLink
 
@@ -169,6 +171,46 @@ def footer() -> rx.Component:
     )
 
 
+class ErrorState(rx.State):
+    """Olay işleyicilerinin yakalamadığı hatayı bütün sayfalarda bildirir."""
+
+    failed: bool = False
+
+    @rx.event
+    def show(self):
+        """Hata bildirimini açar."""
+        self.failed = True
+
+    @rx.event
+    def dismiss(self):
+        """Hata bildirimini kapatır."""
+        self.failed = False
+
+
+def backend_error(exception: Exception) -> rx.event.EventSpec:
+    """Yakalanmayan hatayı kaydeder ve bildirimini açar.
+
+    Reflex'in varsayılan bildirimi tarayıcıda `eval` ile çalışır, CSP bunu engeller.
+    """
+    # Bu günlükteki özel veri süzgeci yalnız hata türünü bırakır.
+    logging.getLogger("reflex.app").error("Arayüz olayı tamamlanamadı", exc_info=exception)
+    return ErrorState.show()
+
+
+def error_notice() -> rx.Component:
+    """Yakalanmayan hatayı sayfanın altında, kapatma düğmesiyle gösterir."""
+    return rx.cond(
+        ErrorState.failed,
+        rx.flex(
+            alert("İşlem tamamlanamadı. Biraz sonra tekrar dene."),
+            rx.button("Kapat", size="2", variant="soft", color_scheme="gray", on_click=ErrorState.dismiss),
+            spacing="2", align="center", justify="center",
+            position="fixed", bottom="1rem", left="1rem", right="1rem", z_index="20",
+            padding="0.5rem", border_radius="var(--radius-3)", background="var(--color-panel-solid)",
+        ),
+    )
+
+
 def layout(content: rx.Component) -> rx.Component:
     """Her sayfayı üst çubuk, içerik alanı ve alt bilgiyle sarar."""
     return rx.flex(
@@ -176,6 +218,7 @@ def layout(content: rx.Component) -> rx.Component:
         header(),
         rx.box(content, as_="main", id="icerik", flex="1", width="100%"),
         footer(),
+        error_notice(),
         direction="column", min_height="100vh", background="var(--color-background)",
     )
 

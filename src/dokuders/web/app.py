@@ -13,6 +13,7 @@ from dokuders.web.ui import (
     PROFILE_PATH,
     SHOWCASE_PATH,
     STATUS_PATH,
+    backend_error,
     layout,
 )
 
@@ -93,6 +94,7 @@ DESCRIPTION = "Resmî dokümantasyonu grilling, kapsam raporu, onay, ders ve qui
 app = rx.App(
     api_transformer=create_api(get_config().prepend_backend_path("/").rstrip("/")),
     html_lang="tr",
+    backend_exception_handler=backend_error,
 )
 app.add_page(index, route=HOME_PATH, title="dokuders · Dokümandan kişisel kurs", description=DESCRIPTION,
              on_load=courses.CourseState.open_home)

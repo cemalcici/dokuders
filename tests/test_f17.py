@@ -53,16 +53,15 @@ def budget(monkeypatch):
 
 
 def test_personal_routes_require_owner_header(owner_key, budget, monkeypatch):
-    """Yanlış anahtarlar iş parçacığında gecikir, dolu bütçe doğru anahtarı etkilemez."""
+    """Yanlış anahtar iş parçacığı tutmadan gecikir, dolu bütçe beklemez ve doğru anahtarı etkilemez."""
     tree = {"title": "Kurs", "goal": "Hedef", "scope_report": None, "deferred": [],
             "is_showcase": False, "modules": [], "glossary": []}
     connection = object()
     delays = []
 
-    def record_delay(seconds):
-        """Gerçek bekleme yerine süreyi kaydeder ve event loop dışında olduğumuzu doğrular."""
-        with pytest.raises(RuntimeError, match="no running event loop"):
-            asyncio.get_running_loop()
+    async def record_delay(seconds):
+        """Gerçek bekleme yerine süreyi kaydeder ve iş parçacığı yerine event loop'ta olduğumuzu doğrular."""
+        assert asyncio.get_running_loop()
         delays.append(seconds)
 
     monkeypatch.setattr(learner, "sleep", record_delay)
@@ -79,7 +78,7 @@ def test_personal_routes_require_owner_header(owner_key, budget, monkeypatch):
     assert client.get("/courses/1", headers={"X-Owner-Key": b"yanlis"}).status_code == 429
     response = client.get("/courses/1", headers={"X-Owner-Key": owner_key})
     assert response.status_code == 200 and response.json()["is_showcase"] is False
-    assert delays == [0.5] * 21
+    assert delays == [0.5] * 20
 
 
 def test_resolve_owner_uses_server_key_and_optional_ui_model(owner_key, monkeypatch):

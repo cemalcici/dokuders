@@ -2,9 +2,10 @@
 
 import hmac
 import os
+from asyncio import sleep
 from dataclasses import dataclass, field
 from threading import Lock
-from time import monotonic, sleep
+from time import monotonic
 from typing import Annotated, Literal
 
 import psycopg
@@ -12,6 +13,7 @@ from fastapi import Depends, HTTPException, Request
 from langchain.chat_models import init_chat_model
 from openrouter import OpenRouter
 from openrouter.utils.logger import NoOpLogger
+from starlette.concurrency import run_in_threadpool
 
 from dokuders import config
 from dokuders.db import repo
@@ -68,12 +70,12 @@ def verify_owner_key(key: str) -> bool:
     return False
 
 
-def get_learner_context(request: Request) -> LearnerContext:
+async def get_learner_context(request: Request) -> LearnerContext:
     """HTTP isteğindeki tek kimlik başlığını ortak sahip doğrulamasına iletir.
 
     ASGI başlık baytlarını Latin-1 olarak sunar. UTF-8 anahtarı geri açarız.
-    Bozuk bayt dizisi başarısız deneme sayılır. FastAPI bu senkron bağımlılığı
-    iş parçacığında çalıştırır, böylece doğrulama gecikmesi event loop'u bekletmez.
+    Bozuk bayt dizisi başarısız deneme sayılır. Yanlış anahtarın yanıtı event
+    loop'ta gecikir, iş parçacığı tutmaz. Deneme bütçesi dolunca 429 beklemeden döner.
     """
     key = request.headers.get("X-Owner-Key")
     if key is not None:
@@ -81,24 +83,23 @@ def get_learner_context(request: Request) -> LearnerContext:
             key = key.encode("latin-1").decode("utf-8")
         except UnicodeError:
             key = ""
-    return resolve_learner(supplied_owner_key=key)
+    try:
+        return await run_in_threadpool(resolve_learner, supplied_owner_key=key)
+    except HTTPException as error:
+        if key is not None and error.status_code == 401:
+            await sleep(0.5)
+        raise
 
 
 def resolve_learner(*, supplied_owner_key: str | None, model: str | None = None) -> LearnerContext:
     """HTTP ve arayüz için yalnız doğrulanmış sahibin bağlamını oluşturur.
 
     Anahtarı ve arayüzden gelebilen model seçimini DB bağlantısı açmadan
-    denetler. Sunulan anahtar yanlışsa 401 ve 429 yanıtlarından önce aynı
-    süreyi bekler. Geçerli anahtar, başarısız deneme bütçesi dolsa da çalışır.
+    denetler. Geçerli anahtar, başarısız deneme bütçesi dolsa da çalışır.
     Async çağıranlar bu senkron işlevi iş parçacığına taşımalıdır.
     """
-    try:
-        if supplied_owner_key is None or not verify_owner_key(supplied_owner_key):
-            raise HTTPException(401, "Kurulum şifresi gerekli veya geçersiz.")
-    except HTTPException:
-        if supplied_owner_key is not None:
-            sleep(0.5)
-        raise
+    if supplied_owner_key is None or not verify_owner_key(supplied_owner_key):
+        raise HTTPException(401, "Kurulum şifresi gerekli veya geçersiz.")
     if model is not None and model not in config.ALLOWED_LLMS:
         raise HTTPException(400, "Bu LLM modeli seçilemez.")
     with psycopg.connect(config.get_pg_dsn()) as conn:

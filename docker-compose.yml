@@ -2,7 +2,14 @@
 services:
   # PostgreSQL, kaynak kayıtlarını ve pgvector embedding'lerini saklar.
   postgres:
-    image: pgvector/pgvector:pg17
+    # pg17 etiketi ileride başka bir Debian sürümüne geçebilir. Collation değişmesin diye dağıtım sabittir.
+    image: pgvector/pgvector:pg17-bookworm
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    # Giriş betiği veri dizininin sahibini düzeltip postgres kullanıcısına geçer.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    read_only: true
+    tmpfs: [/tmp, /var/run/postgresql]
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: dokuders
@@ -18,8 +25,11 @@ services:
   mcp:
     build:
       context: .
-      target: python-base
-    command: ["python", "-m", "dokuders.mcp_server.server"]
+      target: mcp
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
     ports:
       - "127.0.0.1:8001:8001"
     healthcheck:
@@ -51,6 +61,9 @@ services:
       PG_DSN: ${PG_DSN:-postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/dokuders}
       MCP_URL: ${MCP_URL:-http://mcp:8001/mcp}
       PHOENIX_URL: ${PHOENIX_URL-http://phoenix:6006}
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    # Reflex açılışta .web/backend altına yazdığı için kök dosya sistemi salt okunur değil.
     volumes:
       - ./evals:/app/evals
     ports:

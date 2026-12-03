@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from dokuders.api.courses import model_errors, router
+from dokuders.api.headers import SecurityHeaders
 from dokuders.api.learner import CurrentLearner, limit_model_operation
 from dokuders.api.lessons import router as lessons_router
 from dokuders.api.paths import router as paths_router
@@ -180,6 +181,9 @@ def create_api(prefix: str = "") -> FastAPI:
     api.include_router(profile_router, prefix=prefix)
     api.include_router(showcase_router, prefix=prefix)
     api.add_middleware(PublicRequests, path=f"{prefix}/_upload")
+    api.add_middleware(
+        SecurityHeaders, docs_paths=frozenset({api.docs_url, api.redoc_url} if api.openapi_url else ()),
+    )
     return api
 
 

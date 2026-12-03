@@ -9,8 +9,8 @@ dokuders tek kullanıcılı, kendi sunucunda çalıştırdığın (self-hosted) 
 | Servis | İmaj / giriş noktası | Görev | Yerel port |
 | --- | --- | --- | ---: |
 | `web` | `Dockerfile` (`web` aşaması), `uvicorn dokuders.web.app:app --factory` | Reflex arayüzü ve FastAPI rotaları tek süreçte, arka plan ajan işleri | 3000 |
-| `mcp` | `Dockerfile` (`python-base` aşaması), `python -m dokuders.mcp_server.server` | `get_toc`, `fetch_page`, `page_outline` araçlarını sunan MCP sunucusu (Streamable HTTP, `/mcp`) | 8001 |
-| `postgres` | `pgvector/pgvector:pg17` | İlişkisel veri, pgvector embedding'leri, LangGraph checkpoint'leri ve Store | 5432 |
+| `mcp` | `Dockerfile` (`mcp` aşaması), `python -m dokuders.mcp_server.server` | `get_toc`, `fetch_page`, `page_outline` araçlarını sunan MCP sunucusu (Streamable HTTP, `/mcp`) | 8001 |
+| `postgres` | `pgvector/pgvector:pg17-bookworm` | İlişkisel veri, pgvector embedding'leri, LangGraph checkpoint'leri ve Store | 5432 |
 | `phoenix` | `arizephoenix/phoenix` | İsteğe bağlı OpenTelemetry izleme ve eval deneyleri | 6006, 4317 |
 
 `docker-compose.yml` bütün portları `127.0.0.1`'e bağlar. `docker-compose.prod.yml` host portu yayımlamaz, Phoenix olmadan çalışır (`PHOENIX_URL` boş) ve reverse proxy ağına yalnız `web`'i bağlar. Şemayı API açılışta, tekrar çalıştırılabilir biçimde uygular (`src/dokuders/db/schema.sql`).
@@ -94,7 +94,7 @@ PostgreSQL üç tür veri tutar.
 - **Safe markdown.** Model ve öğrenen metni ham HTML kapalı ve uzak görseller yüklenmeden çizilir (`web/ui.py` içindeki `safe_markdown`).
 - **Kurulum şifresi.** `OWNER_KEY` en az 32 karakter ve en az 12 farklı karakter içermiyorsa uygulama açılmaz. Karşılaştırma sabit zamanlıdır; yanlış denemeler 0,5 sn gecikir ve dakika başına sınırlanır (429), doğru anahtar ise çalışmaya devam eder. Anahtar yalnız sunucu tarafındaki arayüz durumunda tutulur ve 30 dakika işlem olmayınca bırakılır.
 - **Vitrin.** Salt okunur; model çağrısı ve yazma yok. Quizler tıklanmaz, çözümlü örnek olarak (doğru şık ve açıklamalar) gösterilir. Dakika başına bütçe: 600 okuma.
-- **Üretim sıkılaştırması.** `DOKUDERS_SECURE_COOKIE=1`, `/docs`, `/redoc` ve `/openapi.json` rotalarını kapatır. Uygulama istemci IP'si loglamaz; web konteyneri root olmayan kullanıcıyla çalışır.
+- **Üretim sıkılaştırması.** `DOKUDERS_SECURE_COOKIE=1`, `/docs`, `/redoc` ve `/openapi.json` rotalarını kapatır. Uygulama istemci IP'si loglamaz; sayfalar ve API yanıtları Content Security Policy ve diğer güvenlik başlıklarını taşır. Web ve MCP konteynerleri root olmayan kullanıcıyla, Linux yetkileri olmadan çalışır.
 
 ## Bilinen sınırlar
 

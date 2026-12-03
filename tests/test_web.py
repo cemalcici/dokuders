@@ -212,7 +212,8 @@ def test_pages_and_api_share_asgi_app(courses, tmp_path, monkeypatch):
     monkeypatch.setattr("dokuders.api.main.ensure_fts", lambda: startup.append("fts"))
     monkeypatch.setattr("dokuders.api.main.database_health", lambda: {"status": "ok", "db": "ok"})
     with TestClient(app()) as client:
-        assert client.get("/yeni-kurs?course=5").text == "Yeni kurs"
+        page = client.get("/yeni-kurs?course=5")
+        assert page.text == "Yeni kurs" and "script-src" in page.headers["Content-Security-Policy"]
         assert client.get("/health").json() == {"status": "ok", "db": "ok"}
         assert client.get("/llms").json() == courses.ALLOWED_LLMS
         assert client.get("/_health").is_success

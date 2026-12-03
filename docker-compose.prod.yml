@@ -2,10 +2,17 @@
 # Yalnız web, Traefik'in paylaşılan ağına katılır. Servisler host'a port yayımlamaz.
 services:
   postgres:
-    image: pgvector/pgvector:pg17
+    # pg17 etiketi ileride başka bir Debian sürümüne geçebilir. Collation değişmesin diye dağıtım sabittir.
+    image: pgvector/pgvector:pg17-bookworm
     restart: unless-stopped
     mem_limit: 1g
     pids_limit: 256
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    # Giriş betiği veri dizininin sahibini düzeltip postgres kullanıcısına geçer.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    read_only: true
+    tmpfs: [/tmp, /var/run/postgresql]
     environment:
       POSTGRES_DB: dokuders
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD tanımlanmalı}
@@ -18,11 +25,14 @@ services:
   mcp:
     build:
       context: .
-      target: python-base
+      target: mcp
     restart: unless-stopped
     mem_limit: 384m
     pids_limit: 128
-    command: ["python", "-m", "dokuders.mcp_server.server"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8001/health', timeout=3).close()"]
       interval: 5s
@@ -39,6 +49,9 @@ services:
     restart: unless-stopped
     mem_limit: 1536m
     pids_limit: 256
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    # Reflex açılışta .web/backend altına yazdığı için kök dosya sistemi salt okunur değil.
     environment:
       DOKUDERS_FRONTEND_PATH: /dokuders
       DOKUDERS_BACKEND_PATH: /dokuders/_api

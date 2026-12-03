@@ -1,6 +1,9 @@
 FROM python:3.12-slim AS python-base
 COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /usr/local/bin/uv
 
+# Düzeltilmiş sistem paketlerini alır. Önbellekteki katman yenilenmez, güncellerken --no-cache ile derle.
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 # Uygulama komutlarının sanal ortamdaki Python ve paketleri kullanmasını sağlar.
 ENV PATH="/app/.venv/bin:$PATH"
@@ -13,6 +16,10 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY src/ src/
 RUN uv sync --frozen --no-dev
 RUN useradd --uid 10001 --create-home --user-group dokuders
+
+FROM python-base AS mcp
+USER dokuders
+CMD ["python", "-m", "dokuders.mcp_server.server"]
 
 FROM python-base AS frontend
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip \
