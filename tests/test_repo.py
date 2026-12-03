@@ -743,8 +743,9 @@ def test_showcase_exposes_only_public_ready_owner_lessons(conn, curriculum):
     }
     view = repo.get_showcase_lesson(conn, owner_lesson)
     assert set(view) == {"title", "summary", "blocks"}
-    assert "correct_option" not in view["blocks"][1]
-    assert all("explanation" not in option for option in view["blocks"][1]["options"])
+    # Karar 44: vitrin quizi çözümlü örnektir; doğru şık ve gerekçeler görünür, ölçüt görünmez.
+    assert view["blocks"][1]["correct_option"] == 0
+    assert all(option["explanation"] for option in view["blocks"][1]["options"])
     assert "rubric" not in view["blocks"][2]
 
     # Kurs yayında kalsa bile üretim durumuna göre dersin içeriğini gizle.
@@ -809,8 +810,8 @@ def test_showcase_http_and_service_share_public_fields(conn, course_id, lesson_i
     lesson_view = client.get(f"{root}/{public_course}/lessons/{public_lesson}").json()
     assert lesson_view == showcase.get_showcase_lesson(public_course, public_lesson)
     assert set(lesson_view) == {"title", "summary", "blocks"}
-    assert "correct_option" not in lesson_view["blocks"][1]
-    assert all(set(option) == {"text"} for option in lesson_view["blocks"][1]["options"])
+    assert lesson_view["blocks"][1]["correct_option"] == 0
+    assert all(set(option) == {"text", "explanation"} for option in lesson_view["blocks"][1]["options"])
     assert "rubric" not in lesson_view["blocks"][2]
     assert "Önceki denemede girdi karıştırıldı." not in repr(lesson_view)
 

@@ -96,7 +96,7 @@ Başka bir alt yol kullanmak için `DOKUDERS_FRONTEND_PATH` ve `DOKUDERS_BACKEND
 
 **Log gizliliği.** Uygulama istemci IP'si loglamaz. Reverse proxy'n erişim logu yazıyorsa (ör. Dokploy'daki Traefik), ayarlarını kontrol et ve istemiyorsan bu uygulama için IP kaydını kapat.
 
-**Hız sınırları.** Sınırlar süreç başına sayılır ve IP kullanmaz: dakikada 20 başarısız sahip girişi, 600 vitrin okuması ve 120 vitrin quiz denetimi. Fazlası `429` alır. Toplu kötüye kullanıma karşı CDN ya da proxy katmanında kural ekle.
+**Hız sınırları.** Sınırlar süreç başına sayılır ve IP kullanmaz: dakikada 20 başarısız sahip girişi, ve 600 vitrin okuması. Fazlası `429` alır. Toplu kötüye kullanıma karşı CDN ya da proxy katmanında kural ekle.
 
 **Yedek.** Her güncellemeden önce `pg_dump` al:
 

@@ -667,7 +667,7 @@ def test_pages_without_identity_show_gate(learning, monkeypatch):
 
 
 def test_showcase_lesson_is_read_only(courses, monkeypatch):
-    """Vitrin dersi kimlik okumadan yüklenir, şıklar denenebilir ve ders ağaçtaki yerini bilir."""
+    """Vitrin dersi kimlik okumadan yüklenir, quiz çözümlü örnektir ve ders ağaçtaki yerini bilir."""
     from reflex.istate.data import ReflexURL, RouterData
     from reflex.state import State
 
@@ -681,7 +681,8 @@ def test_showcase_lesson_is_read_only(courses, monkeypatch):
     ]}
     content = {"title": "İkinci", "summary": "Özet", "blocks": [
         {"type": "explanation", "markdown": "Metin", "sources": [{"heading": "Ref", "url": "https://x.org"}]},
-        {"type": "quiz", "question": "Hangisi?", "options": [{"text": "A"}, {"text": "B"}], "sources": []},
+        {"type": "quiz", "question": "Hangisi?", "correct_option": 1, "sources": [],
+         "options": [{"text": "A", "explanation": "A değil."}, {"text": "B", "explanation": "B doğru."}]},
         {"type": "exercise", "prompt": "Yaz.", "sources": []},
     ]}
     monkeypatch.setattr(showcase.service, "get_showcase_curriculum", lambda course_id: tree)
@@ -701,8 +702,9 @@ def test_showcase_lesson_is_read_only(courses, monkeypatch):
     assert (state.prev_href, state.next_href) == ("/vitrin/3/ders/10", "/vitrin/3/ders/12")
     assert state.lesson_position == "Ders 2/3" and state.glossary[0].source_url == "https://docs.getdbt.com/model"
     quiz = state.blocks[1]
-    assert [option.text for option in quiz.options] == ["A", "B"] and not any(o.disabled for o in quiz.options)
-    assert not quiz.feedback and not quiz.solved and quiz.attempt_no == 0
+    assert [option.text for option in quiz.options] == ["A", "B"] and all(o.disabled for o in quiz.options)
+    assert [option.mark for option in quiz.options] == ["", "dogru"]
+    assert [option.explanation for option in quiz.options] == ["A değil.", "B doğru."]
 
     root.router = RouterData(url=ReflexURL("http://localhost/vitrin/abc"))
     state = asyncio.run(load())
@@ -712,8 +714,8 @@ def test_showcase_lesson_is_read_only(courses, monkeypatch):
 def test_showcase_state_drops_answer_fields(courses, monkeypatch):
     """Servis cevap alanları döndürse bile vitrin state'i ve tarayıcı çıktısı onları taşımaz.
 
-    Gerçek servis `public_view` ile ayıklar; bu test arayüzün ikinci savunma hattını sınar:
-    doğru şık, şık gerekçesi, kod açıklaması, rubrik ve beklenen cevap state'e aktarılmaz.
+    Quiz çözümlü örnek olduğundan (karar 44) quiz gerekçesi görünür; bu test arayüzün
+    ikinci savunma hattını sınar: kod açıklaması, rubrik ve beklenen cevap state'e aktarılmaz.
     """
     from reflex.istate.data import ReflexURL, RouterData
     from reflex.state import State
@@ -726,8 +728,8 @@ def test_showcase_state_drops_answer_fields(courses, monkeypatch):
     ]}
     content = {"title": "İlk", "summary": "Özet", "blocks": [
         {"type": "quiz", "question": "Hangisi?", "correct_option": 1, "sources": [],
-         "options": [{"text": "A", "explanation": secret, "is_correct": False},
-                     {"text": "B", "explanation": secret, "is_correct": True}]},
+         "options": [{"text": "A", "explanation": "A değil.", "is_correct": False},
+                     {"text": "B", "explanation": "B doğru.", "is_correct": True}]},
         {"type": "code", "code": "print(1)", "predict_prompt": "Ne yazar?", "explanation": secret, "sources": []},
         {"type": "exercise", "prompt": "Yaz.", "rubric": [secret], "expected_answer": secret, "sources": []},
     ]}
@@ -759,7 +761,8 @@ def showcase_lesson(monkeypatch):
     ]}
     content = {"title": "İlk", "summary": "", "blocks": [
         {"type": "explanation", "markdown": "Metin", "sources": []},
-        {"type": "quiz", "question": "Hangisi?", "options": [{"text": "A"}, {"text": "B"}], "sources": []},
+        {"type": "quiz", "question": "Hangisi?", "correct_option": 1, "sources": [],
+         "options": [{"text": "A", "explanation": "A değil."}, {"text": "B", "explanation": "B doğru."}]},
     ]}
     monkeypatch.setattr(showcase.service, "get_showcase_curriculum", lambda course_id: tree)
     monkeypatch.setattr(showcase.service, "get_showcase_lesson", lambda course_id, lesson_id: content)
@@ -772,46 +775,14 @@ def showcase_lesson(monkeypatch):
     return showcase, state
 
 
-def test_showcase_quiz_feedback_stays_in_tab(courses, monkeypatch):
-    """Vitrin quizi kimliksiz denetlenir; sonuç yalnız State'e yazılır, yeniden deneme serbesttir."""
+def test_showcase_quiz_is_static_example(monkeypatch):
+    """Vitrin quizi tıklanmaz: doğru şık işaretli, açıklamalar açık, tıklama olayı yok (karar 44)."""
     showcase, state = showcase_lesson(monkeypatch)
-    calls = []
-
-    def check(course_id, lesson_id, block_index, option):
-        """B doğru şıktır; servis doğru şıkkın indeksini döndürmez."""
-        calls.append((course_id, lesson_id, block_index, option))
-        return {"is_correct": option == 1, "explanation": f"Açıklama {option}"}
-
-    monkeypatch.setattr(showcase.service, "check_showcase_quiz", check, raising=False)
-    run = asyncio.run
-    run(showcase.ShowcaseState.check_quiz.fn(state, 1, 0))
     quiz = state.blocks[1]
-    assert [option.mark for option in quiz.options] == ["yanlis", ""] and not quiz.solved
-    assert quiz.feedback == "Açıklama 0" and quiz.attempt_no == 1
-    run(showcase.ShowcaseState.check_quiz.fn(state, 1, 1))
-    quiz = state.blocks[1]
-    assert [option.mark for option in quiz.options] == ["yanlis", "dogru"] and quiz.solved
-    assert quiz.feedback == "Açıklama 1" and quiz.attempt_no == 2
-    # Quiz olmayan blok ve aralık dışı şık servise gitmez.
-    run(showcase.ShowcaseState.check_quiz.fn(state, 0, 0))
-    run(showcase.ShowcaseState.check_quiz.fn(state, 1, 5))
-    assert calls == [(3, 10, 1, 0), (3, 10, 1, 1)]
-
-    def limited(*args):
-        """Kimliksiz denetimin hız sınırını taklit eder."""
-        raise courses.HTTPException(429, "Too many requests")
-
-    monkeypatch.setattr(showcase.service, "check_showcase_quiz", limited, raising=False)
-    run(showcase.ShowcaseState.check_quiz.fn(state, 1, 0))
-    assert state.quiz_error_block == 1 and state.quiz_error == showcase.RATE_LIMITED
-    assert state.blocks[1].attempt_no == 2
-
-    # Yeni yükleme geri bildirimi siler; hiçbir şey kalıcı değildir.
-    run(showcase.ShowcaseState.load_page.fn(state))
-    quiz = state.blocks[1]
-    assert quiz.attempt_no == 0 and not any(option.mark for option in quiz.options) and not state.quiz_error
+    assert all(option.disabled for option in quiz.options) and not hasattr(showcase.ShowcaseState, "check_quiz")
     page = rendered(showcase.lesson_page())
-    assert "check_quiz" in page and "Kendi kurulumunu yap" in page
+    assert "Doğru cevap" in page and "Kendi kurulumunu yap" in page
+    assert "check_quiz" not in page and "choose" not in page
 
 
 def test_showcase_toggle_on_owner_course_page(learning, monkeypatch):

@@ -96,7 +96,7 @@ To use a different sub-path, change `DOKUDERS_FRONTEND_PATH` and `DOKUDERS_BACKE
 
 **Privacy of logs.** The app does not log client IPs. If your reverse proxy writes access logs (for example Traefik in Dokploy), check its settings and turn off IP logging for this app if you do not want it.
 
-**Rate limits.** Limits are counted per process and do not use IPs: 20 failed owner sign-ins, 600 showcase reads and 120 showcase quiz checks per minute. Excess requests get `429`. For bulk abuse, add rules at your CDN or proxy.
+**Rate limits.** Limits are counted per process and do not use IPs: 20 failed owner sign-ins, and 600 showcase reads per minute. Excess requests get `429`. For bulk abuse, add rules at your CDN or proxy.
 
 **Backup.** Take a `pg_dump` before every upgrade:
 

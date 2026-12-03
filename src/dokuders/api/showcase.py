@@ -8,7 +8,6 @@ from typing import Annotated, cast
 
 import psycopg
 from fastapi import APIRouter, HTTPException, Path
-from pydantic import BaseModel, Field
 
 from dokuders.api.learner import LearnerContext, _take_budget
 from dokuders.config import get_pg_dsn
@@ -96,13 +95,6 @@ def get_showcase_lesson(course_id: PublicId, lesson_id: PublicId) -> dict:
     return snapshot
 
 
-class ShowcaseQuizRequest(BaseModel):
-    """Ders bloğunu ve seçilen şıkkı sıfırdan başlayan indekslerle taşır."""
-
-    block_index: int = Field(ge=0, strict=True)
-    option: int = Field(ge=0, strict=True)
-
-
 def set_course_showcase(ctx: LearnerContext, course_id: int, flag: bool) -> dict:
     """Sahip kursunun yayınını değiştirir ve ilgili açık görünümleri bırakır.
 
@@ -122,27 +114,3 @@ def set_course_showcase(ctx: LearnerContext, course_id: int, flag: bool) -> dict
             if not key or key[0] == course_id:
                 del _public_cache[key]
     return {"is_showcase": flag}
-
-
-def check_showcase_quiz(course_id: int, lesson_id: int, block_index: int, option: int) -> dict:
-    """Açık quiz yanıtını güncel yayın durumuyla, kimlik ve kayıt olmadan denetler.
-
-    Dakikalık bütçe HTTP ve Reflex arasında paylaşılır. Sorgu cevap
-    anahtarını açık ders önbelleğine koymadan yalnız seçimi değerlendirir.
-    """
-    _take_budget("showcase_quiz", 120)
-    if not (0 < course_id <= 2**63 - 1 and 0 < lesson_id <= 2**63 - 1):
-        raise HTTPException(404, "Vitrin dersi bulunamadı.")
-    try:
-        with psycopg.connect(get_pg_dsn()) as conn:
-            return repo.check_showcase_quiz(conn, course_id, lesson_id, block_index, option)
-    except LookupError:
-        raise HTTPException(404, "Vitrin dersi bulunamadı.") from None
-    except ValueError:
-        raise HTTPException(422, "Quiz bloğu veya seçenek geçersiz.") from None
-
-
-@router.post("/{course_id}/lessons/{lesson_id}/quiz")
-def post_showcase_quiz(course_id: PublicId, lesson_id: PublicId, request: ShowcaseQuizRequest) -> dict:
-    """Kimliksiz HTTP seçimini arayüzle ortak quiz servisine iletir."""
-    return check_showcase_quiz(course_id, lesson_id, request.block_index, request.option)

@@ -2,16 +2,14 @@
 
 Veri yalnız `dokuders.api.showcase` servisinden gelir. Bu servis cevap anahtarını,
 seçenek gerekçelerini, öğrenci ilerlemesini ve uyarlama notunu zaten vermez. Vitrin
-LLM çağırmaz ve hiçbir şey kaydetmez. Quiz şıkları tıklanabilir: tıklanan şık
-`check_showcase_quiz` ile denetlenir; doğru şıkkın indeksi hiç gelmez, yalnız seçilen
-şıkkın doğru olup olmadığı ve açıklaması döner. Sonuç yalnız o sekmenin State'inde
-durur, yeni ders yüklemesi siler; aynı soruda yeniden denemek serbesttir. Kimlik
+LLM çağırmaz ve hiçbir şey kaydetmez. Quizler tıklanmaz (karar 44): doğru şık
+işaretli ve her şıkkın açıklaması açık, salt örnek olarak gösterilir. Kimlik
 okunmaz, böylece vitrin her ortamda aynı görünür. Kendi kursunu oluşturmak isteyen
 kişi kendi kurulumunu yapmaya yönlendirilir.
 """
 
 import asyncio
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 import reflex as rx
 
@@ -31,7 +29,6 @@ from dokuders.web.learning import (
     Option,
     block_header,
     explanation_block,
-    quiz_block,
 )
 from dokuders.web.ui import (
     HOME_PATH,
@@ -50,7 +47,6 @@ COURSE_ROUTE = f"{SHOWCASE_PATH}/[course_id]"
 LESSON_ROUTE = f"{SHOWCASE_PATH}/[course_id]/ders/[lesson_id]"
 # Kurulum anlatımı şimdilik depodaki README'de; F18'de doküman sitesi bağlantısı gelecek.
 INSTALL_NOTE = "Kurulum: README"
-RATE_LIMITED = "Çok hızlı deniyorsun. Biraz bekleyip yeniden dene."
 
 
 @dataclass
@@ -86,14 +82,16 @@ def _valid_id(value: str) -> bool:
 
 
 def public_blocks(content: dict) -> list[LessonBlock]:
-    """Cevapsız ders görünümünü çizim bloklarına çevirir; quiz şıkları denenebilir başlar."""
+    """Vitrin ders görünümünü çizim bloklarına çevirir; quiz şıkları çözümlü örnektir."""
     return [
         LessonBlock(
             index=index, kind=block["type"], markdown=block.get("markdown", ""),
             sources=[PageLink(source.get("heading") or source["url"], document_url(source["url"]))
                      for source in block.get("sources", [])],
             question=block.get("question", ""),
-            options=[Option(option["text"], False) for option in block.get("options", [])],
+            options=[Option(option["text"], True, "dogru" if number == block.get("correct_option") else "",
+                            option.get("explanation") or "")
+                     for number, option in enumerate(block.get("options", []))],
             code=block.get("code", ""), language=block.get("language") or "text",
             predict_prompt=block.get("predict_prompt", ""), prompt=block.get("prompt", ""),
         )
@@ -105,7 +103,6 @@ class ShowcaseState(rx.State):
     """Vitrin listesini, açık kursun ağacını ve okunan dersi tutar."""
 
     _visit: int = 0
-    _lesson_id: int = 0
     status: str = "loading"
     error: str = ""
     courses: list[ShowcaseCourse] = []
@@ -124,9 +121,6 @@ class ShowcaseState(rx.State):
     blocks: list[LessonBlock] = []
     prev_href: str = ""
     next_href: str = ""
-    # Quiz denetimi başarısız olduysa hangi blokta olduğu ve Türkçe uyarısı; kalıcı değildir.
-    quiz_error_block: int = -1
-    quiz_error: str = ""
 
     def _show_course(self, data: dict):
         """Kursun hedefini, modül ağacını ve sözlüğünü ekrana hazırlar."""
@@ -153,8 +147,7 @@ class ShowcaseState(rx.State):
         """Yeni sayfa yüklemesi için sayaç alır ve önceki içeriği temizler."""
         self._visit += 1
         self.status = "loading"
-        self.error = self.quiz_error = ""
-        self.quiz_error_block = -1
+        self.error = ""
         return self._visit
 
     @rx.event(background=True)
@@ -214,46 +207,10 @@ class ShowcaseState(rx.State):
                 self.lesson_position = f"Ders {position + 1}/{len(order)}" if position >= 0 else ""
                 self.prev_href = order[position - 1][1].href if position > 0 else ""
                 self.next_href = order[position + 1][1].href if 0 <= position < len(order) - 1 else ""
-                self._lesson_id = lesson_id
                 self.lesson_title = content.get("title") or (order[position][1].title if position >= 0 else "")
                 self.summary = content.get("summary", "")
                 self.blocks = public_blocks(content)
             self.status = "ready"
-
-    @rx.event
-    async def check_quiz(self, index: int, chosen: int):
-        """Vitrin quizinde tıklanan şıkkı denetler ve sonucu yalnız bu sekmede gösterir.
-
-        `check_showcase_quiz` kimliksizdir, hiçbir şey kaydetmez ve doğru şıkkın indeksini
-        vermez. Dönen doğru/yanlış bilgisi seçilen şıkka işaret olarak, açıklama da bloğun
-        geri bildirimi olarak yazılır; aynı soruda başka şık denemek serbesttir. Hız sınırı
-        (429) ve diğer hatalar bloğun altında Türkçe uyarı olarak görünür.
-
-        Args:
-            index: Dersteki blok sırası.
-            chosen: Seçilen şıkkın sırası.
-        """
-        blocks = self.get_value("blocks")
-        if self.status != "ready" or not 0 <= index < len(blocks) or blocks[index].kind != "quiz" \
-                or not 0 <= chosen < len(blocks[index].options):
-            return
-        course_id, lesson_id, visit = self.course_id, self._lesson_id, self._visit
-        try:
-            result = await asyncio.to_thread(service.check_showcase_quiz, course_id, lesson_id, index, chosen)
-        except Exception as error:
-            if visit == self._visit:
-                limited = getattr(error, "status_code", None) == 429
-                self.quiz_error_block, self.quiz_error = index, RATE_LIMITED if limited else error_message(error)
-            return
-        if visit != self._visit:
-            return
-        self.quiz_error_block, self.quiz_error = -1, ""
-        block, correct = blocks[index], bool(result["is_correct"])
-        options = [replace(option, mark="dogru" if correct else "yanlis") if number == chosen else option
-                   for number, option in enumerate(block.options)]
-        updated = replace(block, options=options, attempt_no=block.attempt_no + 1, solved=correct,
-                          feedback=result.get("explanation") or "")
-        self.blocks = [updated if number == index else item for number, item in enumerate(blocks)]
 
 
 def try_note(text: str) -> rx.Component:
@@ -267,13 +224,32 @@ def try_note(text: str) -> rx.Component:
     )
 
 
-def quiz_preview(block: rx.Var[LessonBlock]) -> rx.Component:
-    """Quizi dersteki görünümle çizer; tıklama kaydetmeyen vitrin denetimine gider."""
-    state = ShowcaseState
+def example_option(option: rx.Var[Option]) -> rx.Component:
+    """Quiz şıkkını tıklanmayan satır olarak, doğruysa işaretli ve açıklamasıyla çizer."""
+    correct = option.mark == "dogru"
     return rx.flex(
-        quiz_block(block, choose=lambda chosen: state.check_quiz(block.index, chosen), busy=False),
-        rx.cond(state.quiz_error_block == block.index, alert(state.quiz_error, tone="amber", icon="triangle-alert")),
-        rx.text("Vitrinde cevapların kaydedilmez.", size="1", color_scheme="gray"),
+        rx.flex(
+            rx.icon(rx.cond(correct, "circle-check", "circle"), size=18, aria_hidden="true", flex_shrink="0",
+                    color=rx.cond(correct, "var(--green-11)", "var(--gray-a9)")),
+            rx.text(option.text, size="3", flex="1", weight=rx.cond(correct, "medium", "regular")),
+            rx.cond(correct, rx.badge("Doğru cevap", color_scheme="green", radius="full")),
+            spacing="2", align="center",
+        ),
+        rx.cond(option.explanation != "", rx.text(option.explanation, size="2", color_scheme="gray",
+                                                   padding_left="1.75rem")),
+        direction="column", spacing="1", padding="0.6rem 0.8rem", border_radius="var(--radius-3)",
+        border=rx.cond(correct, "1px solid var(--green-a7)", "1px solid var(--gray-a5)"),
+        background=rx.cond(correct, "var(--green-a2)", "transparent"),
+    )
+
+
+def quiz_preview(block: rx.Var[LessonBlock]) -> rx.Component:
+    """Quizi çözümlü örnek olarak gösterir; vitrinde şıklar tıklanmaz (karar 44)."""
+    return rx.flex(
+        block_header("circle-help", "Quiz", "violet"),
+        rx.heading(block.question, as_="h3", size="4", line_height="1.4"),
+        rx.flex(rx.foreach(block.options, example_option), direction="column", spacing="2"),
+        rx.text("Örnek soru: doğru cevap ve açıklamalar açık gösterilir.", size="1", color_scheme="gray"),
         direction="column", spacing="3",
     )
 
@@ -467,7 +443,7 @@ def course_page() -> rx.Component:
                             rx.text(state.goal, size="3", color_scheme="gray"),
                             spacing="2",
                         ),
-                        rx.text("Sahibin kendisi için hazırladığı kurs. Dersleri okuyup quizleri deneyebilirsin; "
+                        rx.text("Sahibin kendisi için hazırladığı kurs. Dersleri ve çözümlü quiz örneklerini okuyabilirsin; "
                                 "hiçbir şey kaydedilmez, sahibin cevapları ve ilerlemesi gösterilmez.",
                                 size="2", color_scheme="gray"),
                         rx.cond(state.first_href != "", link_button(

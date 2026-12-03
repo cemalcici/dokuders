@@ -96,39 +96,44 @@ def test_resolve_owner_uses_server_key_and_optional_ui_model(owner_key, monkeypa
     assert error.value.status_code == 400
 
 
-def test_quiz_read_only_query_and_global_budget(budget, monkeypatch):
-    """Quiz yalnız yayın sorgusu çalıştırır ve açıklamayı seçilen şıktan alır."""
+def test_showcase_lesson_shows_solved_quiz_only_for_published_course(budget, monkeypatch):
+    """Vitrin dersi quizi çözümlü örnek olarak döndürür (karar 44); yayın denetimi aynı sorgudadır.
+
+    Doğru şık ve şık açıklamaları görünür, kod açıklaması ve alıştırma ölçütü görünmez.
+    Sorgu kurs yayında değilse satır döndürmez; ders 404 olur. Tıklama ucu yoktur.
+    """
     from test_f09 import lesson_data
 
     data = lesson_data()
     data["blocks"][1]["options"][0]["explanation"] = "İlk şıkkın gerekçesi."
     data["blocks"][1]["options"][1]["explanation"] = "İkinci şıkkın gerekçesi."
+    published = True
     calls = []
 
     def execute(query, params):
-        """Repo'nun gerçek sorgusunu yakalar ve yayımdaki dersin içeriğini döndürür."""
+        """Repo'nun gerçek sorgusunu yakalar; yayında değilse satır döndürmez."""
         calls.append(query)
         assert params == (4, 2, 2)
-        return SimpleNamespace(fetchone=lambda: {"content": data})
+        return SimpleNamespace(fetchone=lambda: {"content": data} if published else None)
 
     cursor = SimpleNamespace(execute=execute)
     db_connection = SimpleNamespace(cursor=lambda **kw: nullcontext(cursor))
+    monkeypatch.setattr(showcase, "_public_cache", {})
     monkeypatch.setattr(showcase, "get_pg_dsn", lambda: "test")
     monkeypatch.setattr(showcase.psycopg, "connect", lambda *a: nullcontext(db_connection))
     client = TestClient(create_api())
-    url = "/showcase/2/lessons/4/quiz"
-    expected = data["blocks"][1]["options"]
-    for option in (0, 1):
-        result = client.post(url, json={"block_index": 1, "option": option})
-        assert result.status_code == 200
-        assert result.json() == {"is_correct": option == 0, "explanation": expected[option]["explanation"]}
-    assert client.post(url, json={"block_index": 0, "option": 0}).status_code == 422
-    assert client.post(url, json={"block_index": 1, "option": 99}).status_code == 422
-    for _ in range(116):
-        showcase.check_showcase_quiz(2, 4, 1, 0)
-    assert client.post(url, json={"block_index": 1, "option": 0}).status_code == 429
-    assert len(calls) == 120
+    view = client.get("/showcase/2/lessons/4").json()
+    quiz = view["blocks"][1]
+    assert quiz["correct_option"] == 0
+    assert [option["explanation"] for option in quiz["options"]][:2] == ["İlk şıkkın gerekçesi.", "İkinci şıkkın gerekçesi."]
+    assert all("explanation" not in block for block in view["blocks"] if block["type"] == "code")
+    assert all("rubric" not in block for block in view["blocks"] if block["type"] == "exercise")
+    assert client.post("/showcase/2/lessons/4/quiz", json={"block_index": 1, "option": 0}).status_code in (404, 405)
     assert all(query.strip().startswith("SELECT") and "courses.is_showcase" in query for query in calls)
+
+    published = False
+    monkeypatch.setattr(showcase, "_public_cache", {})
+    assert client.get("/showcase/2/lessons/4").status_code == 404
 
 
 def test_showcase_negative_cache_expires(budget, monkeypatch):
@@ -207,7 +212,7 @@ def test_showcase_inflight_read_cannot_restore_unpublished_cache(budget, monkeyp
 
 
 def test_set_showcase_clears_warmed_public_views(conn, curriculum, owner_key, budget, monkeypatch):
-    """Gerçek SQL üzerinde yayın görünürlüğünü ve quiz sırasında satır sayısını sınar."""
+    """Gerçek SQL üzerinde yayın görünürlüğünü ve vitrin okumasında satır sayısını sınar."""
     owner_id = repo.get_owner_id(conn)
     course_id = make_course(conn, owner_id, curriculum)
     lesson_id = make_lesson(conn, owner_id, course_id)
@@ -220,9 +225,7 @@ def test_set_showcase_clears_warmed_public_views(conn, curriculum, owner_key, bu
     course_url = f"/courses/{course_id}"
     public_url = f"/showcase/{course_id}"
     lesson_url = f"{public_url}/lessons/{lesson_id}"
-    quiz = {"block_index": 1, "option": 0}
 
-    assert client.post(f"{lesson_url}/quiz", json=quiz).status_code == 404
     assert client.get(public_url).status_code == client.get(lesson_url).status_code == 404
     assert course_id not in {item["id"] for item in client.get("/showcase").json()}
     assert client.post(f"{course_url}/showcase", json={"flag": True}, headers=headers).json() == {"is_showcase": True}
@@ -230,27 +233,22 @@ def test_set_showcase_clears_warmed_public_views(conn, curriculum, owner_key, bu
     assert course_id in {item["id"] for item in client.get("/showcase").json()}
     assert client.get(public_url).status_code == 200
     public = client.get(lesson_url).json()
-    assert "correct_option" not in public["blocks"][1]
-    assert all(set(option) == {"text"} for option in public["blocks"][1]["options"])
+    assert public["blocks"][1]["correct_option"] == 0
+    assert all(set(option) == {"text", "explanation"} for option in public["blocks"][1]["options"])
 
     counts = """SELECT (SELECT count(*) FROM learning_events) AS events,
                        (SELECT count(*) FROM progress) AS progress,
                        (SELECT count(*) FROM quiz_attempts) AS attempts"""
     before = conn.execute(counts).fetchone()
-    assert client.post(f"{lesson_url}/quiz", json=quiz).json() == {"is_correct": True, "explanation": "Doğru."}
-    assert client.post(f"{lesson_url}/quiz", json=quiz | {"option": 1}).json() == {
-        "is_correct": False, "explanation": "Çıktı girdiden elde edilir.",
-    }
-    assert conn.execute(counts).fetchone() == before
     assert client.get(lesson_url).json() == public
-    assert client.post(f"/showcase/{another}/lessons/{lesson_id}/quiz", json=quiz).status_code == 404
+    assert conn.execute(counts).fetchone() == before
+    assert client.get(f"/showcase/{another}/lessons/{lesson_id}").status_code == 404
 
     assert client.post(f"{course_url}/showcase", json={"flag": False}).status_code == 401
     assert client.post(f"{course_url}/showcase", json={"flag": False}, headers=headers).json() == {"is_showcase": False}
     assert client.get(course_url, headers=headers).json()["is_showcase"] is False
     assert course_id not in {item["id"] for item in client.get("/showcase").json()}
     assert client.get(public_url).status_code == client.get(lesson_url).status_code == 404
-    assert client.post(f"{lesson_url}/quiz", json=quiz).status_code == 404
 
 
 def test_f12_archive_preserves_owner_data(monkeypatch):

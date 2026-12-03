@@ -25,7 +25,7 @@ Documentation: **<https://dokuders.cemalcici.com>**
 8. **Learner profile.** An event log, a reflector that writes evidence-backed observations, a "How I know you" panel where you can correct them, and adaptation of the next lesson.
 9. **Learning path.** Goals that span several tools become a path of single-source courses; stages you have already completed are skipped.
 
-Courses you publish appear in the read-only **showcase**: anyone can read them and try the quizzes, and nothing is recorded.
+Courses you publish appear in the read-only **showcase**: anyone can read them, quizzes appear as solved examples, and nothing is recorded.
 
 ## Quick start (5 minutes)
 

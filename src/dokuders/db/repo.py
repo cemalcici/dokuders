@@ -1563,8 +1563,20 @@ def list_showcase_courses(conn: Connection, *, course_id: int | None = None) -> 
 
 
 def get_showcase_lesson(conn: Connection, lesson_id: int, *, course_id: int | None = None) -> dict:
-    """Hazır vitrin dersini cevap anahtarları çıkarılmış açık görünüme dönüştürür."""
-    return public_view(_read_lesson_content(_showcase_lesson_content(conn, lesson_id, course_id)))
+    """Hazır vitrin dersini açık görünüme dönüştürür; quizler çözümlü örnek olarak kalır.
+
+    Vitrinde quiz tıklanmaz (karar 44): doğru şık ve her şıkkın açıklaması gösterilir.
+    Kod açıklaması ve alıştırma ölçütü yine çıkarılır. Sorgu yalnız vitrindeki
+    kursun hazır dersini okuduğundan cevaplar vitrin dışına açılmaz.
+    """
+    lesson = _read_lesson_content(_showcase_lesson_content(conn, lesson_id, course_id))
+    view = public_view(lesson)
+    for shown, block in zip(view["blocks"], lesson.blocks, strict=True):
+        if isinstance(block, QuizBlock):
+            shown["correct_option"] = block.correct_option
+            for option, source in zip(shown["options"], block.options, strict=True):
+                option["explanation"] = source.explanation
+    return view
 
 
 def _showcase_lesson_content(conn: Connection, lesson_id: int, course_id: int | None) -> dict:
@@ -1572,7 +1584,7 @@ def _showcase_lesson_content(conn: Connection, lesson_id: int, course_id: int | 
 
     Yayın, kurs bağlantısı ve hazır olma durumu içerikle aynı sorguda
     denetlenir. İlerleme, uyarlama notu ve öğrenci yanıtları okunmaz.
-    Ham blokları yalnız açık görünüm üretimi ve quiz doğrulaması kullanır.
+    Ham blokları yalnız vitrin görünümü üretimi kullanır.
     """
     # Yayın durumunu ve içeriği aynı sorguda oku.
     with conn.cursor(row_factory=dict_row) as cursor:
@@ -1591,18 +1603,6 @@ def _showcase_lesson_content(conn: Connection, lesson_id: int, course_id: int | 
     if row is None:
         raise LookupError(f"Vitrin dersi bulunamadı: {lesson_id}")
     return row["content"]
-
-
-def check_showcase_quiz(conn: Connection, course_id: int, lesson_id: int, block_index: int, option: int) -> dict:
-    """Yayımdaki quiz seçimini doğrular ve yalnız seçilen şıkkın gerekçesini döndürür.
-
-    Ders ve blok eski içerikler için de özel dersle aynı şemadan geçer.
-    Yanıt doğrulaması yalnız SELECT kullanır, kişisel ilerleme başlatmaz.
-    """
-    block = _lesson_block(_showcase_lesson_content(conn, lesson_id, course_id), block_index)
-    if not isinstance(block, QuizBlock) or type(option) is not int or not 0 <= option < len(block.options):
-        raise ValueError("Blok bir quiz olmalı ve seçim quiz seçeneklerinin aralığında olmalı.")
-    return {"is_correct": option == block.correct_option, "explanation": block.options[option].explanation}
 
 
 def create_learning_path(

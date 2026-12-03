@@ -66,6 +66,8 @@ class Option:
     disabled: bool
     # Yalnız öğrencinin kendi denemelerinden gelir: "yanlis" denenip tutmayan, "dogru" çözen şıktır.
     mark: str = ""
+    # Yalnız vitrinin çözümlü quiz örneğinde dolar; öğrencinin kendi dersinde boş kalır.
+    explanation: str = ""
 
 
 @dataclass

@@ -93,7 +93,7 @@ PostgreSQL üç tür veri tutar.
 - **SSRF koruması.** `mcp_server/fetch.py` yalnız `http`/`https` kabul eder, host'un bütün adreslerini çözer ve genel olmayanları (özel ağ, loopback, link-local, metadata) reddeder, her yönlendirme adımını yeniden denetler, onaylanan IP'ye bağlanır ve boyutu (5 MiB), yönlendirme sayısını (5) ve süreyi (30 sn) sınırlar.
 - **Safe markdown.** Model ve öğrenen metni ham HTML kapalı ve uzak görseller yüklenmeden çizilir (`web/ui.py` içindeki `safe_markdown`).
 - **Sahip şifresi.** `OWNER_KEY` en az 32 karakter ve en az 12 farklı karakter içermiyorsa uygulama açılmaz. Karşılaştırma sabit zamanlıdır; yanlış denemeler 0,5 sn gecikir ve dakika başına sınırlanır (429), doğru anahtar ise çalışmaya devam eder. Anahtar yalnız sunucu tarafındaki arayüz durumunda tutulur ve 30 dakika işlem olmayınca bırakılır.
-- **Vitrin.** Salt okunur; model çağrısı ve yazma yok. Quiz tıklaması yalnız seçimin doğru olup olmadığını ve o şıkkın açıklamasını döndürür. Dakika başına bütçe: 600 okuma, 120 quiz denetimi.
+- **Vitrin.** Salt okunur; model çağrısı ve yazma yok. Quizler tıklanmaz, çözümlü örnek olarak (doğru şık ve açıklamalar) gösterilir. Dakika başına bütçe: 600 okuma.
 - **Üretim sıkılaştırması.** `DOKUDERS_SECURE_COOKIE=1`, `/docs`, `/redoc` ve `/openapi.json` rotalarını kapatır. Uygulama istemci IP'si loglamaz; web konteyneri root olmayan kullanıcıyla çalışır.
 
 ## Bilinen sınırlar

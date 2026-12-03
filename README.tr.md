@@ -25,7 +25,7 @@ Belgeler: **<https://dokuders.cemalcici.com>**
 8. **Öğrenen profil.** Olay günlüğü, kanıta dayalı gözlemler yazan yansıtıcı, bu gözlemleri düzeltebildiğin "Seni nasıl tanıyorum" paneli ve sonraki dersin uyarlanması.
 9. **Öğrenme rotası.** Birden çok aracı kapsayan hedefler tek kaynaklı kurslardan oluşan bir rotaya bölünür; daha önce tamamladığın aşamalar atlanır.
 
-Yayımladığın kurslar salt okunur **vitrinde** görünür: herkes okuyup quizleri deneyebilir, hiçbir şey kaydedilmez.
+Yayımladığın kurslar salt okunur **vitrinde** görünür: herkes okuyabilir, quizler çözümlü örnek olarak görünür, hiçbir şey kaydedilmez.
 
 ## Hızlı başlangıç (5 dakika)
 

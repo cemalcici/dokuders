@@ -93,7 +93,7 @@ PostgreSQL holds three kinds of data.
 - **SSRF protection.** `mcp_server/fetch.py` allows only `http`/`https`, resolves every address of a host and rejects non-global ones (private, loopback, link-local, metadata), re-checks every redirect hop, connects to the approved IP, and caps size (5 MiB), redirects (5) and time (30 s).
 - **Safe markdown.** Model and learner text is rendered with raw HTML disabled and remote images not loaded (`safe_markdown` in `web/ui.py`).
 - **Owner password.** Startup fails unless `OWNER_KEY` has ≥32 characters and ≥12 distinct characters. Comparison is constant-time; failed attempts are delayed by 0.5 s and limited per minute (429), while the correct key keeps working. The key lives only in server-side UI state and is dropped after 30 minutes idle.
-- **Showcase.** Read-only, no model calls, no writes. A quiz click returns only whether the choice is correct and that option's explanation. Per-minute budgets: 600 reads, 120 quiz checks.
+- **Showcase.** Read-only, no model calls, no writes. Quizzes are shown as solved examples (correct option and explanations), not clickable. Per-minute budget: 600 reads.
 - **Production hardening.** `DOKUDERS_SECURE_COOKIE=1` disables `/docs`, `/redoc` and `/openapi.json`. The app does not log client IPs; the web container runs as a non-root user.
 
 ## Known limits

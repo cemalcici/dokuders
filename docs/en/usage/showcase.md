@@ -16,13 +16,13 @@ To unpublish, click **Vitrinden çıkar** (remove from showcase). It takes effec
 
 - The course title, goal, module and lesson titles, glossary and next steps (deferred topics).
 - Lessons that are ready, read-only.
-- Quizzes are clickable: the server answers only whether the chosen option is correct and returns that option's explanation. It does not reveal the correct option, and nothing is stored.
+- Quizzes as solved examples: the correct option is marked and every option's explanation is shown. Quizzes are not clickable; the showcase has no interaction and stores nothing.
 
-Visitors do not see exercise answers, rubrics, adaptation notes, your profile or your learning paths. The showcase never calls a model, so visitors cannot spend your OpenRouter credit.
+Visitors do not see code explanations, exercise answers, rubrics, adaptation notes, your profile or your learning paths. The showcase never calls a model, so visitors cannot spend your OpenRouter credit.
 
 ## Limits
 
-Showcase requests share per-minute budgets in the app process: 600 reads and 120 quiz checks. Requests over the budget get `429`.
+Showcase reads share a per-minute budget of 600 in the app process. Requests over the budget get `429`.
 
 ## Showcase API
 
@@ -32,7 +32,6 @@ The same data is available as JSON under the API prefix (empty locally, `/dokude
 | --- | --- |
 | `GET /showcase` | Published courses |
 | `GET /showcase/{course_id}` | Goal, module and lesson titles, glossary, deferred topics |
-| `GET /showcase/{course_id}/lessons/{lesson_id}` | A ready lesson without answers |
-| `POST /showcase/{course_id}/lessons/{lesson_id}/quiz` | `{"block_index": 1, "option": 0}` → correctness and explanation of that option |
+| `GET /showcase/{course_id}/lessons/{lesson_id}` | A ready lesson; quizzes include `correct_option` and option explanations, code explanations and rubrics are removed |
 
 Block and option indexes start at 0.
