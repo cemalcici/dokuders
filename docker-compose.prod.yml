@@ -1,4 +1,4 @@
-# Bu dosya yazarın kurulumuna göre; kendi kurulumunda DOKUDERS_API_URL ve DOKUDERS_DEPLOY_URL'i kendi alan adınla değiştir (açık kaynak hazırlığında parametreli olacak).
+# Public URL of this installation (scheme + host, no path), e.g. https://example.com. Required: the browser connects to it.
 # Yalnız web, Traefik'in paylaşılan ağına katılır. Servisler host'a port yayımlamaz.
 services:
   postgres:
@@ -33,8 +33,8 @@ services:
       args:
         DOKUDERS_FRONTEND_PATH: /dokuders
         DOKUDERS_BACKEND_PATH: /dokuders/_api
-        DOKUDERS_API_URL: https://projects.cemalcici.com
-        DOKUDERS_DEPLOY_URL: https://projects.cemalcici.com
+        DOKUDERS_API_URL: ${DOKUDERS_PUBLIC_URL:?DOKUDERS_PUBLIC_URL must be set to this installation's public URL}
+        DOKUDERS_DEPLOY_URL: ${DOKUDERS_PUBLIC_URL:?DOKUDERS_PUBLIC_URL must be set to this installation's public URL}
         DOKUDERS_SECURE_COOKIE: "1"
     restart: unless-stopped
     mem_limit: 1536m
@@ -42,8 +42,8 @@ services:
     environment:
       DOKUDERS_FRONTEND_PATH: /dokuders
       DOKUDERS_BACKEND_PATH: /dokuders/_api
-      DOKUDERS_API_URL: https://projects.cemalcici.com
-      DOKUDERS_DEPLOY_URL: https://projects.cemalcici.com
+      DOKUDERS_API_URL: ${DOKUDERS_PUBLIC_URL:?DOKUDERS_PUBLIC_URL must be set to this installation's public URL}
+      DOKUDERS_DEPLOY_URL: ${DOKUDERS_PUBLIC_URL:?DOKUDERS_PUBLIC_URL must be set to this installation's public URL}
       # Canlı yayında API dokümantasyon rotalarını kapatır.
       DOKUDERS_SECURE_COOKIE: "1"
       # Parola tek yerden gelir; elle yazılan DSN'deki biçim hataları (tırnak, eksik önek) web'i düşürüyordu.

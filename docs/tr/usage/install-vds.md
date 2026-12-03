@@ -68,12 +68,12 @@ Uygulamayı alan adı yerine IP adresiyle sunuyorsan o IP için geçerli ve tara
 
 `docker-compose.prod.yml` bir üretim dosyasıdır: yeniden başlatma politikaları, bellek sınırları, host portu yok, Phoenix yok ve Traefik'in kullandığı harici `dokploy-network` ağına yalnız `web` katılır. Uygulama `/dokuders` alt yolunda sunulur (arayüz `/dokuders`, API `/dokuders/_api`).
 
-> **Yazarın alan adını değiştir**
+> **Herkese açık adresini ver**
 >
-> Dosya yazarın kurulumuna göre hazırlanmıştır. Dağıtmadan önce `DOKUDERS_API_URL` ve `DOKUDERS_DEPLOY_URL` satırlarındaki `https://projects.cemalcici.com` değerini kendi HTTPS adresinle değiştir. Her biri iki kez geçer: `build.args` altında ve `environment` altında. Bu değerler derleme sırasında ön yüze yazılır.
+> `docker-compose.prod.yml`, `DOKUDERS_PUBLIC_URL` değişkenini zorunlu tutar (şema ve alan adı, yol yok; ör. `https://ders.example.com`). Değer derleme sırasında ön yüze yazılır ve hem `DOKUDERS_API_URL` hem `DOKUDERS_DEPLOY_URL` olarak kullanılır; eksikse derleme durur.
 
 1. Dokploy'da bir proje ve içinde bir **Docker Compose** servisi aç. Git deposunu ve revizyonu seç, compose yolunu `docker-compose.prod.yml` yap. Sunucuda harici `dokploy-network` ağının olduğundan emin ol.
-2. Servisin **Environment** ekranına `POSTGRES_PASSWORD`, `OWNER_KEY` ve `OPENROUTER_API_KEY` değerlerini gir. `PG_DSN` girme; compose dosyası onu `POSTGRES_PASSWORD`'dan kurar.
+2. Servisin **Environment** ekranına `POSTGRES_PASSWORD`, `OWNER_KEY`, `OPENROUTER_API_KEY` ve `DOKUDERS_PUBLIC_URL` değerlerini gir. `PG_DSN` girme; compose dosyası onu `POSTGRES_PASSWORD`'dan kurar.
 3. **Domains** ekranında `web` servisi için bir alan adı ekle ([Dokploy compose domain ayarları](https://docs.dokploy.com/docs/core/docker-compose/domains)):
 
     | Ayar | Değer |

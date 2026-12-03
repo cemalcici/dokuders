@@ -26,6 +26,7 @@ dokuders is configured with environment variables. With Docker Compose, put them
 
 | Variable | Default | Description |
 | --- | --- | --- |
+| `DOKUDERS_PUBLIC_URL` | — (required in `docker-compose.prod.yml`) | Public origin of a server installation; production compose uses it for both values below. |
 | `DOKUDERS_API_URL` | `http://localhost:3000` | Public origin the browser uses for the WebSocket and uploads (Reflex `api_url`). Use your HTTPS origin on a server. |
 | `DOKUDERS_DEPLOY_URL` | empty | Public origin of the UI (Reflex `deploy_url`). |
 | `DOKUDERS_FRONTEND_PATH` | empty | Sub-path for the UI, for example `/dokuders`. |

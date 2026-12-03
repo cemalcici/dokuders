@@ -26,6 +26,7 @@ dokuders ortam değişkenleriyle yapılandırılır. Docker Compose ile proje k�
 
 | Değişken | Varsayılan | Açıklama |
 | --- | --- | --- |
+| `DOKUDERS_PUBLIC_URL` | — (`docker-compose.prod.yml`'de zorunlu) | Sunucu kurulumunun herkese açık kökeni; üretim compose'u aşağıdaki iki değer için bunu kullanır. |
 | `DOKUDERS_API_URL` | `http://localhost:3000` | Tarayıcının WebSocket ve yüklemeler için kullandığı herkese açık köken (Reflex `api_url`). Sunucuda kendi HTTPS adresini yaz. |
 | `DOKUDERS_DEPLOY_URL` | boş | Arayüzün herkese açık kökeni (Reflex `deploy_url`). |
 | `DOKUDERS_FRONTEND_PATH` | boş | Arayüzün alt yolu, ör. `/dokuders`. |

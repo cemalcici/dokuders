@@ -68,12 +68,12 @@ If you serve the app on an IP address instead of a domain, use a TLS certificate
 
 `docker-compose.prod.yml` is a production file: restart policies, memory limits, no host ports, no Phoenix, and only `web` joins the external `dokploy-network` used by Traefik. The app is served under the sub-path `/dokuders` (UI at `/dokuders`, API at `/dokuders/_api`).
 
-> **Replace the author's domain**
+> **Set your public URL**
 >
-> The file is written for the author's installation. Before deploying, replace `https://projects.cemalcici.com` in the `DOKUDERS_API_URL` and `DOKUDERS_DEPLOY_URL` lines with your own HTTPS origin. Each appears twice: under `build.args` and under `environment`. These values are baked into the frontend at build time.
+> `docker-compose.prod.yml` requires `DOKUDERS_PUBLIC_URL` (scheme and host, no path, e.g. `https://ders.example.com`). It is baked into the frontend at build time and used as both `DOKUDERS_API_URL` and `DOKUDERS_DEPLOY_URL`; the build fails if it is missing.
 
 1. In Dokploy, create a project and a **Docker Compose** service. Select the Git repository and revision, and set the compose path to `docker-compose.prod.yml`. Make sure the server has the external `dokploy-network` network.
-2. In the service's **Environment** screen, enter `POSTGRES_PASSWORD`, `OWNER_KEY` and `OPENROUTER_API_KEY`. Do not enter `PG_DSN`; the compose file builds it from `POSTGRES_PASSWORD`.
+2. In the service's **Environment** screen, enter `POSTGRES_PASSWORD`, `OWNER_KEY`, `OPENROUTER_API_KEY` and `DOKUDERS_PUBLIC_URL`. Do not enter `PG_DSN`; the compose file builds it from `POSTGRES_PASSWORD`.
 3. In **Domains**, add a domain for the `web` service ([Dokploy compose domains](https://docs.dokploy.com/docs/core/docker-compose/domains)):
 
     | Setting | Value |
