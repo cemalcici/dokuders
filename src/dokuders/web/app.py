@@ -64,7 +64,7 @@ def showcase_lesson() -> rx.Component:
 
 
 def owner() -> rx.Component:
-    """Ortak yerleşim içinde sahip girişini açar."""
+    """Ortak yerleşim içinde kurulumun giriş sayfasını açar."""
     return layout(courses.owner_page())
 
 
@@ -89,4 +89,4 @@ app.add_page(showcase_course, route=showcase.COURSE_ROUTE, title="Örnek kurs ·
              on_load=showcase.ShowcaseState.load_page)
 app.add_page(showcase_lesson, route=showcase.LESSON_ROUTE, title="Örnek ders · dokuders",
              on_load=showcase.ShowcaseState.load_page)
-app.add_page(owner, route=OWNER_PATH, title="Sahip girişi · dokuders", on_load=courses.CourseState.check_access)
+app.add_page(owner, route=OWNER_PATH, title="Giriş · dokuders", on_load=courses.CourseState.check_access)

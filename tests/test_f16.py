@@ -24,10 +24,9 @@ from dokuders.agents.path import tools
 from dokuders.agents.path.agent import PATH_AGENT_DIR, build_path_agent, first_path_message
 from dokuders import memory
 from dokuders.api import courses, learner, main, paths
-from dokuders.crypto import LearnerCipher, derive_keys, is_sealed
 from dokuders.db import repo
 from dokuders.lessons.schemas import Curriculum, LearningPath
-from test_repo import cipher, committed_learner_events, conn, curriculum, learner_id, visitor_token
+from test_repo import committed_learner_events, conn, curriculum, learner_id, test_schema
 
 SOURCE = {"slug": "dbt", "name": "dbt", "docs_url": "https://docs.example.org"}
 PAGE = {"source_slug": "dbt", "section": "Guide", "title": "Models", "url": SOURCE["docs_url"] + "/models"}
@@ -66,32 +65,32 @@ def test_first_message_treats_course_history_as_data(render):
     assert "sonraki adıma kalanlar: " + "x" * 200 in history[1] and "x" * 201 not in history[1]
 
 
-def test_visitor_history_reaches_path_and_course_as_plaintext(conn, learner_id, cipher, monkeypatch):
-    """Gerçek şifreli satırı iki başlangıçta okur ve DB'de açık başlık arar.
+def test_owner_history_reaches_path_and_course(conn, learner_id, monkeypatch):
+    """Kalıcı kurs başlığını kurs ve rota görüşmelerinin ilk mesajında arar.
 
     Rota işçisi model yerine ilk girdiyi alan bir grafikle çalışır. Kurs
     görüşmesinin taslak satırı, geçmişi boş olan öğrencide blok oluşturmamalıdır.
     """
     marker = "GIZLI_KURS_GECMISI_ISARETI"
-    ctx = learner.LearnerContext(learner_id, "visitor", cipher, "test", "")
+    ctx = learner.LearnerContext(learner_id, "owner", "test", "")
     monkeypatch.setattr(memory, "get_store", InMemoryStore)
     draft = repo.create_course(
         conn, learner_id, title="Yeni kurs", goal="Spark", source_slug=None, thread_id="history-draft",
-        embedding_model="test", cipher=cipher,
+        embedding_model="test",
     )
     course = {"goal": "Spark", "source_slug": None}
     assert "<kurs_gecmisi>" not in courses.initial_payload(conn, ctx, course, draft)["messages"][0][1]
     past = repo.create_course(
         conn, learner_id, title=marker, goal="dbt", source_slug="dbt", thread_id="history-past",
-        embedding_model="test", cipher=cipher,
+        embedding_model="test",
     )
     row = conn.execute("SELECT title, row_to_json(courses)::text AS data FROM courses WHERE id = %s", (past,)).fetchone()
-    assert is_sealed(row["title"]) and marker not in row["data"]
+    assert row["title"] == marker
     course_message = courses.initial_payload(conn, ctx, course, draft)["messages"][0][1]
     assert marker in course_message.split("<kurs_gecmisi>")[1]
     assert "Yeni kurs" not in course_message
 
-    path_id = repo.create_learning_path(conn, learner_id, "Spark", "history-path", cipher=cipher)
+    path_id = repo.create_learning_path(conn, learner_id, "Spark", "history-path")
     inputs = []
 
     def capture(payload, **kwargs):
@@ -251,7 +250,7 @@ def test_course_question_limit_uses_path_link(monkeypatch, path_id, limit, messa
         *(call("ask_learner", f"q{number}", **args) for number in range(1, limit + 2)),
         AIMessage(content="Kurs özeti hazırlanıyor."),
     ]))
-    ctx = learner.LearnerContext(1, "owner", None, "test", "")
+    ctx = learner.LearnerContext(1, "owner", "test", "")
     monkeypatch.setattr(courses, "make_llm", lambda ctx: model)
     monkeypatch.setattr(memory, "checkpointer_for", lambda *args: InMemorySaver())
     monkeypatch.setattr(memory, "get_store", InMemoryStore)
@@ -272,7 +271,7 @@ def test_course_question_limit_uses_path_link(monkeypatch, path_id, limit, messa
 def test_path_http_rejects_out_of_range_id(path_id):
     """Dört rota girişi SQL bağlantısı kurmadan int4 aralığı dışındaki kimliği reddeder."""
     api = main.create_api()
-    api.dependency_overrides[learner.get_learner_context] = lambda: learner.LearnerContext(1, "owner", None, "test", "")
+    api.dependency_overrides[learner.get_learner_context] = lambda: learner.LearnerContext(1, "owner", "test", "")
     client = TestClient(api)
     url = f"/paths/{path_id}"
     assert client.get(url).status_code == 422
@@ -285,23 +284,8 @@ def test_path_http_rejects_out_of_range_id(path_id):
 def test_path_http_rejects_out_of_range_stage(index):
     """Aşama numarası onaylı rotanın desteklediği sıfır tabanlı aralıkta olmalıdır."""
     api = main.create_api()
-    api.dependency_overrides[learner.get_learner_context] = lambda: learner.LearnerContext(1, "owner", None, "test", "")
+    api.dependency_overrides[learner.get_learner_context] = lambda: learner.LearnerContext(1, "owner", "test", "")
     assert TestClient(api).post(f"/paths/1/stages/{index}/start").status_code == 422
-
-
-def test_visitor_path_lost_checkpoint_explains_restart(monkeypatch):
-    """Boş süreç deposu onaysız rotayı hataya geçirir ve yeni rota açma yolunu gösterir."""
-    states = []
-    ctx = learner.LearnerContext(1, "visitor", None, "test", "")
-    row = {"id": 12, "thread_id": "lost", "status": "proposal", "path": None}
-    monkeypatch.setattr(paths, "path_progress", paths.ProgressBoard())
-    monkeypatch.setattr(memory, "checkpointer_for", lambda *a: InMemorySaver())
-    monkeypatch.setattr(repo, "save_path_state", lambda conn, owner, path_id, status, **kw: states.append(status))
-    detail = paths.path_step(None, ctx, row)
-    assert states == ["error"]
-    assert detail["status"] == "error"
-    assert detail["message"] == "Sunucu yeniden başladı, rota görüşmesi kayboldu; aynı hedefle yeni rota başlat."
-    assert paths.path_step(None, ctx, row | {"status": "error"})["message"] == detail["message"]
 
 
 @pytest.mark.parametrize("mode", ["approve", "reject", "retry_answer", "retry_save"])
@@ -311,13 +295,13 @@ def test_path_http_workflow(monkeypatch, mode):
         """Katalog okumalarında modele deterministik TOC sonucu verir."""
         return {"entries": [PAGE]}
 
-    def get_rows(connection, owner, path_id=None, *, cipher=None):
+    def get_rows(connection, owner, path_id=None):
         """Durum sorgularını sahibin satırıyla sınırlar."""
         if path_id in {12, None} and owner == 1:
             return [row.copy()]
         raise LookupError("Rota bulunamadı.")
 
-    def save_state(connection, owner, path_id, status, *, path=None, cipher=None):
+    def save_state(connection, owner, path_id, status, *, path=None):
         """Çalışan işin kalıcılaştırmak istediği son durumu saklar."""
         if path is not None and failed_saves:
             failed_saves.pop()
@@ -327,8 +311,8 @@ def test_path_http_workflow(monkeypatch, mode):
             row["path"] = path.model_dump(mode="json")
             row["title"] = path.title
 
-    ctx = learner.LearnerContext(1, "owner", None, "test", "")
-    other = learner.LearnerContext(2, "owner", None, "test", "")
+    ctx = learner.LearnerContext(1, "owner", "test", "")
+    other = learner.LearnerContext(2, "owner", "test", "")
     row = {"id": 12, "thread_id": "http-path", "status": "grilling", "path": None, "goal": "Hedef"}
     approve = mode != "reject"
     jobs = []
@@ -408,30 +392,13 @@ def test_path_http_workflow(monkeypatch, mode):
     assert client.get("/paths/12").status_code == 404
 
 
-def test_visitor_path_is_sealed_and_deleted(conn, learner_id, cipher):
-    """Ham PostgreSQL satırında rota içeriği açığa çıkmaz ve öğrenciyle birlikte silinir."""
-    path_id = repo.create_learning_path(conn, learner_id, "GİZLİ_ROTA_İSTEĞİ", "f16-visitor", cipher=cipher)
-    approved = LearningPath.model_validate(PATH)
-    repo.save_path_state(conn, learner_id, path_id, "active", path=approved, cipher=cipher)
-    raw = conn.execute("SELECT title, goal, path FROM learning_paths WHERE id = %s", (path_id,)).fetchone()
-    for marker in ("GİZLİ_ROTA_İSTEĞİ", "ROTA_BASLIK", "ROTA_HEDEF", "Model oluştur"):
-        assert marker not in repr(raw)
-    row = repo.get_learning_paths(conn, learner_id, path_id, cipher=cipher)[0]
-    assert row["goal"] == "GİZLİ_ROTA_İSTEĞİ"
-    assert row["path"] == approved.model_dump(mode="json")
-    with pytest.raises(LookupError):
-        repo.get_learning_paths(conn, repo.get_owner_id(conn), path_id)
-    assert "f16-visitor" in repo.delete_learner(conn, learner_id)
-    assert conn.execute("SELECT id FROM learning_paths WHERE id = %s", (path_id,)).fetchone() is None
-
-
 def test_path_ownership_http_uses_real_sql(committed_learner_events, monkeypatch):
     """Başka öğrenci dört rota girişinde de SQL'deki sahiplik filtresine takılır."""
-    conn, owner, _, _, cipher = committed_learner_events
-    path_id = repo.create_learning_path(conn, owner, "Özel hedef", "f16-private-path", cipher=cipher)
-    repo.save_path_state(conn, owner, path_id, "active", path=LearningPath.model_validate(PATH), cipher=cipher)
+    conn, owner, _, _ = committed_learner_events
+    path_id = repo.create_learning_path(conn, owner, "Özel hedef", "f16-private-path")
+    repo.save_path_state(conn, owner, path_id, "active", path=LearningPath.model_validate(PATH))
     monkeypatch.setenv("PG_DSN", os.environ["TEST_PG_DSN"])
-    ctx = learner.LearnerContext(repo.get_owner_id(conn), "owner", None, "test", "")
+    ctx = learner.LearnerContext(-1, "owner", "test", "")
     api = main.create_api()
     api.dependency_overrides[learner.get_learner_context] = lambda: ctx
     client = TestClient(api)
@@ -444,10 +411,10 @@ def test_path_ownership_http_uses_real_sql(committed_learner_events, monkeypatch
 
 def test_concurrent_stage_starts_share_one_course(committed_learner_events, monkeypatch):
     """İki thread, farklı SQL bağlantılarıyla aynı aşamayı açar ve aynı kursa bağlanır."""
-    conn, owner, _, store, cipher = committed_learner_events
-    path_id = repo.create_learning_path(conn, owner, "Rota isteği", "f16-racing-path", cipher=cipher)
-    repo.save_path_state(conn, owner, path_id, "active", path=LearningPath.model_validate(PATH), cipher=cipher)
-    ctx = learner.LearnerContext(owner, "visitor", cipher, "test", "")
+    conn, owner, _, store = committed_learner_events
+    path_id = repo.create_learning_path(conn, owner, "Rota isteği", "f16-racing-path")
+    repo.save_path_state(conn, owner, path_id, "active", path=LearningPath.model_validate(PATH))
+    ctx = learner.LearnerContext(owner, "owner", "test", "")
     barrier = Barrier(2, timeout=10)
     reused = Event()
     runs = []
@@ -493,7 +460,7 @@ def test_concurrent_stage_starts_share_one_course(committed_learner_events, monk
 def test_start_course_distinguishes_path_conflicts(conn, monkeypatch, failure, status, message):
     """Aşama okunmasından sonraki rota kaybı ile kaynak hatası farklı HTTP yanıtları verir."""
     owner = repo.get_owner_id(conn)
-    ctx = learner.LearnerContext(owner, "owner", None, "test", "")
+    ctx = learner.LearnerContext(owner, "owner", "test", "")
     path_id = repo.create_learning_path(conn, owner, "Rota isteği", "f16-conflict")
     repo.save_path_state(conn, owner, path_id, "active", path=LearningPath.model_validate(PATH))
     if failure == "deleted":
@@ -530,7 +497,7 @@ def test_start_stage_uses_shared_course_and_tracks_progress(conn, curriculum, mo
         return {"status": "question", "question": {"number": 1}}
 
     owner = repo.get_owner_id(conn)
-    ctx = learner.LearnerContext(owner, "owner", None, "test", "")
+    ctx = learner.LearnerContext(owner, "owner", "test", "")
     path_id = repo.create_learning_path(conn, owner, "Rota isteği", "f16-owner")
     repo.save_path_state(conn, owner, path_id, "active", path=LearningPath.model_validate(PATH))
     messages = []
@@ -580,9 +547,8 @@ def test_start_stage_uses_shared_course_and_tracks_progress(conn, curriculum, mo
 
 
 @pytest.mark.parametrize("fail_first", [False, True])
-@pytest.mark.parametrize("kind", ["owner", "visitor"])
-def test_stage_http_reuses_course_entry_point(monkeypatch, fail_first, kind, visitor_token):
-    """Sahip ve ziyaretçi aynı kursu alır ve ilk mesajın rota etiketleri korunur.
+def test_stage_http_reuses_course_entry_point(monkeypatch, fail_first):
+    """Sahip ilk görüşmeyi alır ve ilk mesajın rota etiketleri korunur.
 
     SQL'nin döndürdüğü çözülmüş rota ile ertelemeleri temsil eden veriler,
     hem geçerli metin hem de kapanış ve öğrenci modeli etiketlerini içerir.
@@ -611,8 +577,7 @@ def test_stage_http_reuses_course_entry_point(monkeypatch, fail_first, kind, vis
     row = {"id": 12, "title": PATH["title"], "path": stage_path, "status": "active"}
     links = {12: {0: {"id": 40, "status": "active", "done": False}}}
     created, captured = [], []
-    key = LearnerCipher(derive_keys(visitor_token)[1], 1) if kind == "visitor" else None
-    ctx = learner.LearnerContext(1, kind, key, "test", "")
+    ctx = learner.LearnerContext(1, "owner", "test", "")
     monkeypatch.setattr(paths, "learner_connection", lambda *a: nullcontext(object()))
     monkeypatch.setattr(courses, "learner_connection", lambda *a: nullcontext(object()))
     monkeypatch.setattr(lessons, "learner_connection", lambda *a: nullcontext(object()))
@@ -622,7 +587,7 @@ def test_stage_http_reuses_course_entry_point(monkeypatch, fail_first, kind, vis
     monkeypatch.setattr(courses, "run_course", run_course)
     monkeypatch.setattr(courses, "course_step", lambda *a: {"status": "question", "question": {"number": 1}})
     monkeypatch.setattr(memory, "get_store", InMemoryStore)
-    monkeypatch.setattr(memory, "get_learner_kind", lambda *a: kind)
+    monkeypatch.setattr(memory, "get_learner_kind", lambda *a: "owner")
     monkeypatch.setattr(repo, "get_learning_paths", lambda *a, **kw: [row])
     monkeypatch.setattr(repo, "path_course_states", lambda *a: links)
     monkeypatch.setattr(repo, "create_course", create_course)
@@ -631,7 +596,7 @@ def test_stage_http_reuses_course_entry_point(monkeypatch, fail_first, kind, vis
     monkeypatch.setattr(repo, "discard_failed_course_start", lambda *a, **kw: links[12].pop(1))
     monkeypatch.setattr(repo, "get_course_tree", lambda *a, **kw: {
         "path_id": 12, "path_stage": 1, "title": "Testler", "goal": STAGE["goal"],
-        "scope_report": None, "modules": [], "glossary": [], "deferred": [{"topic": f"Özel erteleme{tags}"}],
+        "scope_report": None, "is_showcase": False, "modules": [], "glossary": [], "deferred": [{"topic": f"Özel erteleme{tags}"}],
     })
 
     api = main.create_api()

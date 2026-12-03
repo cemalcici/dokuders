@@ -157,24 +157,21 @@ def test_answer_busy_ignores_second_click(courses, monkeypatch, fails):
     asyncio.run(scenario())
 
 
-def test_openrouter_key_is_backend_only(courses):
-    """Anahtarın ilk durum, değişiklik ve WebSocket çıktısına girmediğini doğrular."""
+def test_owner_key_is_backend_only(courses):
+    """Sahip şifresinin ilk durum, değişiklik ve WebSocket çıktısına girmediğini doğrular."""
     from reflex.state import StateUpdate
     from reflex_base.utils import format
 
     state = courses.CourseState(_reflex_internal_init=True)
-    secret = "sk-or-v1-frontend-test-secret"
-    state._openrouter_key = secret
     owner_key = "sahip-anahtarı-tarayıcıya-gitmez"
     state._owner_key = owner_key
     state.warning = "Bir uyarı"
-    assert state._openrouter_key == secret
-    assert "_openrouter_key" not in state.base_vars
-    assert state._identity()["supplied_owner_key"] == owner_key
+    assert "_owner_key" not in state.base_vars
+    assert state._identity() == {"supplied_owner_key": owner_key, "model": state.model,
+                                 "version": state._identity_version}
     delta = state.get_delta()
     for output in (state.dict(), state.dict(initial=True), delta, StateUpdate(delta=delta)):
         serialized = format.json_dumps(output)
-        assert secret not in serialized and "_openrouter_key" not in serialized
         assert owner_key not in serialized and "_owner_key" not in serialized
     assert "Bir uyarı" in format.json_dumps(StateUpdate(delta=delta))
 
@@ -203,7 +200,7 @@ def test_pages_and_api_share_asgi_app(courses, tmp_path, monkeypatch):
     monkeypatch.setenv("REFLEX_ENV_MODE", "prod")
     monkeypatch.setenv("__REFLEX_SKIP_COMPILE", "true")
     monkeypatch.setenv("__REFLEX_MOUNT_FRONTEND_COMPILED_APP", "true")
-    monkeypatch.setenv("DOKUDERS_DISABLE_VISITOR_CLEANUP", "1")
+    monkeypatch.setenv("OWNER_KEY", OWNER_KEY)
     static = web / "build/client/yeni-kurs"
     static.mkdir(parents=True)
     (static / "index.html").write_text("Yeni kurs", encoding="utf-8")
@@ -240,6 +237,18 @@ def learning(courses):
     from dokuders.web import learning
 
     return learning
+
+
+OWNER_KEY = "test-sahip-sifresi-24-karakterden-uzun"
+
+
+def owner_login(state, monkeypatch):
+    """Kurulumun `OWNER_KEY`'ini ortama koyar ve kurs state'inde sahip girişi yapar."""
+    from dokuders.web import courses
+
+    monkeypatch.setenv("OWNER_KEY", OWNER_KEY)
+    asyncio.run(courses.CourseState.owner_login.fn(state, {"owner_key": OWNER_KEY}))
+    assert state.access == "owner"
 
 
 def lesson_state(learning):
@@ -320,6 +329,25 @@ def test_safe_markdown_blocks_raw_html_and_images():
     assert '"_blank"' in link and "noopener noreferrer nofollow" in link
 
 
+def test_safe_markdown_links_only_http():
+    """Yalnız http(s) adresi bağlantı olur; `javascript:` ve öbür şemalar düz metin kalır."""
+    import re
+
+    import reflex as rx
+    from dokuders.web.ui import safe_markdown
+
+    link = safe_markdown(rx.Var(_js_expr="text", _var_type=str)).children[0].format_component("a")
+    guard = re.search(r"isTrue\(/(.+?)/i\.test\(props\.href", link)
+    web = re.compile(guard[1].replace("\\/", "/"), re.I)
+    assert web.match("https://example.org") and web.match("HTTP://example.org/a")
+    for href in ("javascript:alert(1)", "JaVaScRiPt:alert(1)", "data:text/html,x", "mailto:a@b.c", "/yerel", ""):
+        assert not web.match(href)
+    # Bağlantı yalnız koşulun doğru kolunda; yanlış kolda yalnız çocuk metin var.
+    shown, plain = link.split("isTrue(", 1)[1].split("):(", 1)
+    assert "RadixThemesLink" in shown and "href:props.href" in shown
+    assert "RadixThemesLink" not in plain and "href" not in plain
+
+
 def test_load_poll_error_keeps_lesson(learning, monkeypatch):
     """Ders gösterildikten sonra gelen yenileme hatası dersi silmez, yalnız uyarı gösterir."""
     from reflex.istate.data import ReflexURL, RouterData
@@ -344,7 +372,7 @@ def test_load_poll_error_keeps_lesson(learning, monkeypatch):
 
     monkeypatch.setattr(learning, "call_service", call)
     monkeypatch.setattr(learning.asyncio, "sleep", no_wait)
-    monkeypatch.setenv("DOKUDERS_LOCAL_OWNER", "1")
+    owner_login(asyncio.run(root.get_state(learning.CourseState)), monkeypatch)
 
     async def load():
         """Ders sayfasını yükler; bekleyen değerlendirme yenilemeyi tetikler."""
@@ -396,7 +424,6 @@ def test_profile_stale_read_cannot_restore_cleared_notes(courses, monkeypatch):
             """Durum farklarını bu testte kullanmaz."""
 
         monkeypatch.setattr(profile.asyncio, "to_thread", call)
-        monkeypatch.setenv("DOKUDERS_LOCAL_OWNER", "1")
         manager = StateManagerMemory()
         token = BaseStateToken(ident="profile-race", cls=profile.ProfileState)
         processor = BaseStateEventProcessor().configure(
@@ -405,6 +432,9 @@ def test_profile_stale_read_cannot_restore_cleared_notes(courses, monkeypatch):
         async with processor:
             async with manager.modify_state(token) as root:
                 state = await root.get_state(profile.ProfileState)
+                monkeypatch.setenv("OWNER_KEY", OWNER_KEY)
+                await profile.CourseState.owner_login.fn(await root.get_state(profile.CourseState),
+                                                         {"owner_key": OWNER_KEY})
             load = await processor.enqueue(token.ident, Event(
                 name=format_event_handler(profile.ProfileState.load_profile), payload={},
             ))
@@ -431,6 +461,13 @@ def test_document_url_shows_dbt_html_page():
     assert document_url("javascript:alert(1)") == "" and document_url(None) == ""
 
 
+def rendered(component) -> str:
+    """Derlenen bileşenin JS çıktısındaki `\\uXXXX` kaçışlarını okunur Türkçeye çevirir."""
+    import re
+
+    return re.sub(r"\\u([0-9a-fA-F]{4})", lambda match: chr(int(match[1], 16)), str(component))
+
+
 def serialized(state) -> str:
     """State'in tarayıcıya gidebilecek bütün çıktılarını tek metinde toplar."""
     from reflex.state import StateUpdate
@@ -450,53 +487,25 @@ def course_root(courses):
     return root, asyncio.run(root.get_state(courses.CourseState))
 
 
-def test_visitor_key_and_owner_login_states(courses, monkeypatch):
-    """BYOK ve sahip girişinin durum geçişlerini ve anahtarların tarayıcıya gitmediğini sınar."""
-    monkeypatch.delenv("DOKUDERS_LOCAL_OWNER", raising=False)
+def test_owner_login_and_logout_states(courses, monkeypatch):
+    """Giriş, yanlış şifre, hız sınırı ve çıkış geçişlerini; şifrenin tarayıcıya gitmediğini sınar."""
     _, state = course_root(courses)
-    state._refresh_access()
-    assert state.access == "none"
-    monkeypatch.setenv("DOKUDERS_LOCAL_OWNER", "1")
-    assert state._refresh_access() and state.access == "local"
+    assert not state._refresh_access() and state.access == "none"
     run = asyncio.run
-
-    # Biçimi bozuk anahtar oturum açmaz ve bellekte kalmaz.
-    run(courses.CourseState.save_visitor_key.fn(state, {"openrouter_key": "sk-yanlis", "model": "x"}))
-    assert state.access_error and not state._openrouter_key and not state.session_token
-
-    secret = "sk-or-v1-test_Anahtar-123"
-    model = courses.ALLOWED_LLMS[-1]
-    run(courses.CourseState.save_visitor_key.fn(state, {"openrouter_key": f" {secret} ", "model": model}))
-    assert state.access == "visitor" and state._openrouter_key == secret and state.model == model
-    token = state.session_token
-    assert token and not state.access_error
-    identity = state._identity()
-    assert identity == {"session": token, "visitor_key": secret, "model": model, "supplied_owner_key": None,
-                        "version": identity["version"]}
-    assert secret not in serialized(state)
-
-    # Ziyaretçi açılışı çerezi aynı değerle yeniden gönderir; tarayıcı 7 günlük süreyi baştan başlatır.
-    state._clean()
-    state._refresh_access()
-    assert token in str(state.get_delta())
-    cookie = courses.CourseState.__fields__["session_token"].default_value()
-    assert cookie.max_age == 7 * 24 * 60 * 60 and cookie.path == "/"
-
-    # Anahtar unutulunca çerez kalır; sayfa anahtarı yeniden ister.
-    run(courses.CourseState.forget_key.fn(state))
-    assert state.access == "expired" and not state._openrouter_key and state.session_token == token
-    run(courses.CourseState.save_visitor_key.fn(state, {"openrouter_key": secret, "model": model}))
-    assert state.session_token == token and state.access == "visitor"
 
     checked = []
     monkeypatch.setattr(courses, "verify_owner_key", lambda key: checked.append(key) or key == "dogru-anahtar")
     run(courses.CourseState.owner_login.fn(state, {"owner_key": "yanlis"}))
-    assert state.access == "visitor" and state.access_error == "Anahtar doğrulanamadı." and not state._owner_key
+    assert state.access == "none" and state.access_error == "Şifre doğrulanamadı." and not state._owner_key
+    model = courses.ALLOWED_LLMS[-1]
+    state.model = model
     run(courses.CourseState.owner_login.fn(state, {"owner_key": "dogru-anahtar"}))
-    assert state.access == "owner" and state._identity()["supplied_owner_key"] == "dogru-anahtar"
+    assert state.access == "owner" and not state.access_error
+    identity = state._identity()
+    assert identity == {"supplied_owner_key": "dogru-anahtar", "model": model, "version": identity["version"]}
     assert "dogru-anahtar" not in serialized(state)
     run(courses.CourseState.owner_logout.fn(state))
-    assert state.access == "visitor" and not state._owner_key
+    assert state.access == "none" and not state._owner_key and state.access_notice == "Çıkış yapıldı."
     assert checked == ["yanlis", "dogru-anahtar"]
 
     def limited(key):
@@ -505,7 +514,15 @@ def test_visitor_key_and_owner_login_states(courses, monkeypatch):
 
     monkeypatch.setattr(courses, "verify_owner_key", limited)
     run(courses.CourseState.owner_login.fn(state, {"owner_key": "yanlis"}))
-    assert "tekrar dene" in state.access_error and state.access == "visitor"
+    assert "tekrar dene" in state.access_error and state.access == "none"
+
+
+def test_login_page_and_lock_card(courses):
+    """Giriş sayfası kurulumun sahip şifresini ister; kilit kartı giriş ve vitrine yönlendirir."""
+    page = rendered(courses.owner_page())
+    assert "Giriş" in page and "Bu kurulumun sahip şifresi" in page and "Sahip şifresi" in page
+    gate = rendered(courses.access_gate())
+    assert "Giriş yap" in gate and '"/sahip"' in gate and "Örnek kursları gez" in gate and '"/vitrin"' in gate
 
 
 SENTINEL = "KISISEL-SENTINEL"
@@ -544,7 +561,7 @@ def test_owner_logout_clears_personal_state(courses, monkeypatch):
     state._refresh_access()
     version = state._identity_version
     asyncio.run(courses.CourseState.owner_logout.fn(state))
-    assert state.access_notice == "Sahip oturumu kapatıldı." and state._identity_version == version + 1
+    assert state.access_notice == "Çıkış yapıldı." and state._identity_version == version + 1
     assert_personal_empty(course, learning, profile)
 
 
@@ -585,7 +602,6 @@ def test_late_result_after_logout_is_dropped(courses, monkeypatch):
             """Durum farklarını bu testte kullanmaz."""
 
         monkeypatch.setattr(courses.asyncio, "to_thread", call)
-        monkeypatch.delenv("DOKUDERS_LOCAL_OWNER", raising=False)
         manager = StateManagerMemory()
         token = BaseStateToken(ident="logout-race", cls=profile.ProfileState)
         processor = BaseStateEventProcessor().configure(
@@ -619,84 +635,21 @@ def test_late_result_after_logout_is_dropped(courses, monkeypatch):
     asyncio.run(scenario())
 
 
-def test_delete_my_data_clears_session(courses, monkeypatch):
-    """Başarılı silme kişisel state'i boşaltır, anahtarı bırakır ve çerezi aynı yolla kaldırır."""
-    root, state = course_root(courses)
-    course, learning, profile = fill_personal(root, courses)
-    state.session_token, state._openrouter_key = "oturum", "sk-or-v1-x"
-    state._refresh_access()
-    calls = []
-    monkeypatch.setattr(courses, "call_service", lambda identity, operation: calls.append((identity, operation)))
-    events = asyncio.run(courses.CourseState.delete_my_data.fn(state))
-    assert calls[0][1] is courses.service.delete_learner and calls[0][0]["session"] == "oturum"
-    assert not state._openrouter_key and not state.session_token and state.access != "visitor"
-    assert state.access_notice == "Verilerin silindi." and not state.busy
-    assert_personal_empty(course, learning, profile)
-    removal = events[0]
-    args = {str(name): str(value) for name, value in removal.args}
-    assert removal.handler.fn.__qualname__ == "_remove_cookie"
-    assert args["key"] == '"dokuders_session"' and '["path"] : "/"' in args["options"]
-
-
-def test_delete_failure_keeps_session(courses, monkeypatch):
-    """Silme servisi hata verirse oturum, anahtar ve kişisel veri kalır, hata eylemin yanında görünür."""
-    root, state = course_root(courses)
-    course, learning, profile = fill_personal(root, courses)
-    state.session_token, state._openrouter_key = "oturum", "sk-or-v1-x"
-    state._refresh_access()
-
-    def fail(identity, operation):
-        """Silme servisinin başarısız olduğunu taklit eder."""
-        raise courses.HTTPException(503, "Silme şu an yapılamadı.")
-
-    monkeypatch.setattr(courses, "call_service", fail)
-    assert asyncio.run(courses.CourseState.delete_my_data.fn(state)) is None
-    assert state.session_token == "oturum" and state._openrouter_key == "sk-or-v1-x" and state.access == "visitor"
-    assert state.delete_error == "Silme şu an yapılamadı." and not state.busy and not state.access_notice
-    assert course.course_id == 9 and profile.teaching_notes
-    page = str(courses.owner_page())
-    assert "delete_error" in page
-
-
-def test_rejected_key_is_dropped_and_form_shown(courses, learning, monkeypatch):
-    """OpenRouter'ın reddettiği anahtar bellekten çıkar, çerez kalır, sayfa anahtar formunu gösterir."""
-    root, state = course_root(courses)
-    state.session_token, state._openrouter_key = "oturum", "sk-or-v1-reddedilen"
-    state._refresh_access()
-
-    def reject(*args, **kwargs):
-        """Sağlayıcının 401'ini `model_errors` çevirisiyle döndürür."""
-        raise courses.HTTPException(401, courses.KEY_REJECTED)
-
-    monkeypatch.setattr(courses, "call_service", reject)
-    asyncio.run(courses.CourseState.import_text.fn(state, {"background": "Veri mühendisiyim."}))
-    assert not state._openrouter_key and state.session_token == "oturum" and state.access == "expired"
-    assert state.access_error and not state.busy
-
-    lesson = asyncio.run(root.get_state(learning.LearningState))
-    state._openrouter_key = "sk-or-v1-reddedilen"
-    state._refresh_access()
-    lesson.view_status, lesson._visit = "error", 2
-    assert lesson._failed(courses.HTTPException(401, courses.KEY_REJECTED)) == ""
-    assert lesson.view_status == "locked" and state.access == "expired" and not state._openrouter_key
-
-
 def test_password_inputs_are_uncontrolled(courses):
-    """Sahip ve BYOK anahtar alanları state'e bağlanmaz: ne value ne on_change taşır."""
+    """Sahip şifresi alanı state'e bağlanmaz: ne value ne on_change taşır."""
     import re
 
-    for component in (courses.owner_page(), courses.byok_form()):
+    for component in (courses.owner_page(),):
         props = re.findall(r'jsx\(RadixThemesTextField\.Root,\{([^{}]*type:"password"[^{}]*)\}', str(component))
         assert len(props) == 1
         assert "value:" not in props[0] and "onChange" not in props[0] and "defaultValue" not in props[0]
 
 
 def test_pages_without_identity_show_gate(learning, monkeypatch):
-    """Kimliksiz kurs sayfası servisi çağırmadan anahtar ve vitrin yönlendirmesine geçer."""
+    """Girişsiz kurs sayfası servisi çağırmadan kilit kartına (giriş ve vitrin) geçer."""
     from reflex.istate.data import ReflexURL, RouterData
     from reflex.state import State
 
-    monkeypatch.delenv("DOKUDERS_LOCAL_OWNER", raising=False)
     monkeypatch.setattr(learning, "call_service", lambda *args, **kwargs: pytest.fail("servis çağrılmamalı"))
     root = State(_reflex_internal_init=True)
     root.router = RouterData(url=ReflexURL("http://localhost/kurs/7"))
@@ -712,7 +665,7 @@ def test_pages_without_identity_show_gate(learning, monkeypatch):
 
 
 def test_showcase_lesson_is_read_only(courses, monkeypatch):
-    """Vitrin dersi kimlik okumadan yüklenir, şıklar tıklanamaz ve ders ağaçtaki yerini bilir."""
+    """Vitrin dersi kimlik okumadan yüklenir, şıklar denenebilir ve ders ağaçtaki yerini bilir."""
     from reflex.istate.data import ReflexURL, RouterData
     from reflex.state import State
 
@@ -746,7 +699,7 @@ def test_showcase_lesson_is_read_only(courses, monkeypatch):
     assert (state.prev_href, state.next_href) == ("/vitrin/3/ders/10", "/vitrin/3/ders/12")
     assert state.lesson_position == "Ders 2/3" and state.glossary[0].source_url == "https://docs.getdbt.com/model"
     quiz = state.blocks[1]
-    assert [option.text for option in quiz.options] == ["A", "B"] and all(option.disabled for option in quiz.options)
+    assert [option.text for option in quiz.options] == ["A", "B"] and not any(o.disabled for o in quiz.options)
     assert not quiz.feedback and not quiz.solved and quiz.attempt_no == 0
 
     root.router = RouterData(url=ReflexURL("http://localhost/vitrin/abc"))
@@ -790,7 +743,131 @@ def test_showcase_state_drops_answer_fields(courses, monkeypatch):
     state = asyncio.run(load())
     assert state.status == "ready" and len(state.blocks) == 3
     assert secret not in serialized(state) and secret not in repr(state.blocks)
-    assert all(option.disabled for option in state.blocks[0].options)
+
+
+def showcase_lesson(monkeypatch):
+    """Tek quizli bir vitrin dersini yükler; kalıcı servislerin çağrılması testi düşürür."""
+    from reflex.istate.data import ReflexURL, RouterData
+    from reflex.state import State
+
+    from dokuders.web import learning, showcase
+
+    tree = {"id": 3, "title": "dbt", "goal": "dbt öğren", "glossary": [], "modules": [
+        {"title": "Giriş", "lessons": [{"id": 10, "title": "İlk"}]},
+    ]}
+    content = {"title": "İlk", "summary": "", "blocks": [
+        {"type": "explanation", "markdown": "Metin", "sources": []},
+        {"type": "quiz", "question": "Hangisi?", "options": [{"text": "A"}, {"text": "B"}], "sources": []},
+    ]}
+    monkeypatch.setattr(showcase.service, "get_showcase_curriculum", lambda course_id: tree)
+    monkeypatch.setattr(showcase.service, "get_showcase_lesson", lambda course_id, lesson_id: content)
+    monkeypatch.setattr(learning, "call_service", lambda *args, **kwargs: pytest.fail("kalıcı çağrı yapılmamalı"))
+    root = State(_reflex_internal_init=True)
+    root.router = RouterData(url=ReflexURL("http://localhost/vitrin/3/ders/10"))
+    state = asyncio.run(root.get_state(showcase.ShowcaseState))
+    asyncio.run(showcase.ShowcaseState.load_page.fn(state))
+    assert state.status == "ready"
+    return showcase, state
+
+
+def test_showcase_quiz_feedback_stays_in_tab(courses, monkeypatch):
+    """Vitrin quizi kimliksiz denetlenir; sonuç yalnız State'e yazılır, yeniden deneme serbesttir."""
+    showcase, state = showcase_lesson(monkeypatch)
+    calls = []
+
+    def check(course_id, lesson_id, block_index, option):
+        """B doğru şıktır; servis doğru şıkkın indeksini döndürmez."""
+        calls.append((course_id, lesson_id, block_index, option))
+        return {"is_correct": option == 1, "explanation": f"Açıklama {option}"}
+
+    monkeypatch.setattr(showcase.service, "check_showcase_quiz", check, raising=False)
+    run = asyncio.run
+    run(showcase.ShowcaseState.check_quiz.fn(state, 1, 0))
+    quiz = state.blocks[1]
+    assert [option.mark for option in quiz.options] == ["yanlis", ""] and not quiz.solved
+    assert quiz.feedback == "Açıklama 0" and quiz.attempt_no == 1
+    run(showcase.ShowcaseState.check_quiz.fn(state, 1, 1))
+    quiz = state.blocks[1]
+    assert [option.mark for option in quiz.options] == ["yanlis", "dogru"] and quiz.solved
+    assert quiz.feedback == "Açıklama 1" and quiz.attempt_no == 2
+    # Quiz olmayan blok ve aralık dışı şık servise gitmez.
+    run(showcase.ShowcaseState.check_quiz.fn(state, 0, 0))
+    run(showcase.ShowcaseState.check_quiz.fn(state, 1, 5))
+    assert calls == [(3, 10, 1, 0), (3, 10, 1, 1)]
+
+    def limited(*args):
+        """Kimliksiz denetimin hız sınırını taklit eder."""
+        raise courses.HTTPException(429, "Too many requests")
+
+    monkeypatch.setattr(showcase.service, "check_showcase_quiz", limited, raising=False)
+    run(showcase.ShowcaseState.check_quiz.fn(state, 1, 0))
+    assert state.quiz_error_block == 1 and state.quiz_error == showcase.RATE_LIMITED
+    assert state.blocks[1].attempt_no == 2
+
+    # Yeni yükleme geri bildirimi siler; hiçbir şey kalıcı değildir.
+    run(showcase.ShowcaseState.load_page.fn(state))
+    quiz = state.blocks[1]
+    assert quiz.attempt_no == 0 and not any(option.mark for option in quiz.options) and not state.quiz_error
+    page = rendered(showcase.lesson_page())
+    assert "check_quiz" in page and "Kendi kurulumunu yap" in page
+
+
+def test_showcase_toggle_on_owner_course_page(learning, monkeypatch):
+    """Sahip kurs sayfasında vitrine ekler ve çıkarır; girişsizken servis çağrılmaz."""
+    from dokuders.api import showcase
+
+    root, course = course_root(learning)
+    state = asyncio.run(root.get_state(learning.LearningState))
+    state.viewing_course, state.view_status, state._visit = 7, "course", 1
+    calls = []
+    monkeypatch.setattr(learning, "call_service", lambda identity, operation, **kwargs: calls.append(
+        (identity["supplied_owner_key"], operation, kwargs)))
+    monkeypatch.setattr(showcase, "set_course_showcase", object())
+    course._refresh_access()
+    asyncio.run(learning.LearningState.set_showcase.fn(state, True))
+    assert not calls and not state.is_showcase
+
+    course._owner_key = OWNER_KEY
+    course._refresh_access()
+    state.viewing_course, state.view_status, state._visit = 7, "course", 2
+    asyncio.run(learning.LearningState.set_showcase.fn(state, True))
+    assert state.is_showcase and not state.showcase_busy
+    asyncio.run(learning.LearningState.set_showcase.fn(state, False))
+    assert not state.is_showcase
+    assert calls == [(OWNER_KEY, showcase.set_course_showcase, {"course_id": 7, "flag": flag})
+                     for flag in (True, False)]
+    page = rendered(learning.course_page())
+    assert "Vitrine ekle" in page and "Vitrinden çıkar" in page and "Vitrinde" in page
+
+
+def test_showcase_add_needs_confirmation(learning):
+    """"Vitrine ekle" yalnız onay penceresini açar; ekleme çağrısı pencerenin eyleminde, çıkarma onaysız."""
+    button = rendered(learning.showcase_button(learning.LearningState))
+    trigger = button[button.index("AlertDialog.Trigger"):button.index("AlertDialog.Content")]
+    assert "Vitrine ekle" in trigger and "set_showcase" not in trigger
+    add = '["flag"] : true'
+    assert button.count(add) == 1 and button.index("AlertDialog.Action") < button.index(add)
+    assert learning.SHOWCASE_WARNING in button and "kişisel ayrıntı" in button
+    remove = button[:button.index("AlertDialog.Root")]
+    assert "Vitrinden çıkar" in remove and '["flag"] : false' in remove
+
+
+def test_import_without_owner_reads_nothing(courses, monkeypatch):
+    """Sahip girişi yoksa PDF gövdesi hiç okunmaz, metin de servise gitmez."""
+    _, state = course_root(courses)
+    calls = []
+    monkeypatch.setattr(courses, "call_service", lambda *args, **kwargs: calls.append(args))
+
+    async def chunks():
+        """Okunursa testi düşüren yükleme gövdesi."""
+        raise AssertionError("gövde okundu")
+        yield
+
+    asyncio.run(courses.CourseState.import_pdf.fn(state, chunks()))
+    assert state.error == courses.NOT_SIGNED_IN and not state.busy
+    state.error = ""
+    asyncio.run(courses.CourseState.import_text.fn(state, {"background": "Özgeçmiş"}))
+    assert state.error == courses.NOT_SIGNED_IN and not state.busy and not calls
 
 
 def test_deferred_topics_shown_only_when_present(courses, learning):
@@ -927,10 +1004,9 @@ def test_path_stage_views_and_errors(courses):
 
 
 def test_path_page_without_identity_and_bad_id(courses, monkeypatch):
-    """Kimliksiz rota sayfası kilit kartına, sayısal olmayan kimlik boş duruma düşer."""
+    """Girişsiz rota sayfası kilit kartına, sayısal olmayan kimlik boş duruma düşer."""
     from reflex.istate.data import ReflexURL, RouterData
 
-    monkeypatch.delenv("DOKUDERS_LOCAL_OWNER", raising=False)
     paths, root, state = path_root(courses)
     monkeypatch.setattr(paths, "call_service", lambda *args, **kwargs: pytest.fail("servis çağrılmamalı"))
     root.router = RouterData(url=ReflexURL("http://localhost/rota/7"))

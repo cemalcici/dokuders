@@ -406,7 +406,7 @@ def main() -> None:
         with psycopg.connect(config.get_pg_dsn(), autocommit=True) as conn:
             learner_id = get_owner_id(conn)
             for model in models:
-                ctx = LearnerContext(learner_id, "owner", None, model, config.OPENROUTER_API_KEY)
+                ctx = LearnerContext(learner_id, "owner", model, config.OPENROUTER_API_KEY)
                 runs = [run_scenario(conn, ctx, scenario) for scenario in scenarios]
                 result = {"model": model, "runs": runs, "aggregate": aggregate(runs)}
                 results.append(result)

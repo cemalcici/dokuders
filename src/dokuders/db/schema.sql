@@ -55,36 +55,50 @@ ON CONFLICT (slug) DO UPDATE SET
     docs_url = EXCLUDED.docs_url,
     toc_format = EXCLUDED.toc_format;
 
--- Oturum anahtarının yalnız SHA-256 özeti saklanır; veritabanı sızıntısı
--- ziyaretçinin tarayıcı oturumunu taklit etmek için anahtarı açığa çıkarmaz.
+-- Sahip kimliğini ve ona bağlı mevcut kurs, rota ve Store alanlarını koru.
 CREATE TABLE IF NOT EXISTS learners (
     id serial PRIMARY KEY,
-    kind text NOT NULL CHECK (kind IN ('owner', 'visitor')),
-    session_hash text UNIQUE,
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    last_seen_at timestamptz NOT NULL DEFAULT clock_timestamp()
+    kind text NOT NULL CHECK (kind = 'owner'),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
--- Sahip oturumsuz açılabilir, ziyaretçinin oturum özeti zorunludur.
+
+-- F17: Eski ziyaretçilerin Store alanları SQL ilişkisine bağlı değildir.
+-- Öğrenci satırlarını silmeden önce bu iki ad alanını kimlik üzerinden temizle.
 DO $$
 BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'learners'::regclass AND conname = 'learners_session_hash_check'
-          AND convalidated
-          AND pg_get_constraintdef(oid) = $check$CHECK (((kind = 'owner'::text) OR (session_hash IS NOT NULL)))$check$
-    ) THEN
-        ALTER TABLE learners DROP CONSTRAINT IF EXISTS learners_session_hash_check;
-        ALTER TABLE learners ADD CONSTRAINT learners_session_hash_check CHECK (kind = 'owner' OR session_hash IS NOT NULL);
+    IF to_regclass(format('%I.store', current_schema())) IS NOT NULL THEN
+        DELETE FROM store USING learners
+        WHERE learners.kind <> 'owner'
+          AND store.prefix IN ('learner.' || learners.id, 'learner.' || learners.id || '.memories');
     END IF;
 END;
 $$;
+
+-- F17: Bağlı kurslar, rotalar ve olaylar yabancı anahtarlarla birlikte silinir.
+DELETE FROM learners WHERE kind = 'visitor';
+
+-- Eski tür kısıtını yeni kurulumdakiyle eşitle. Yeni şemada bu dal çalışmaz.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'learners' AND column_name = 'session_hash'
+    ) THEN
+        ALTER TABLE learners DROP CONSTRAINT IF EXISTS learners_kind_check;
+        ALTER TABLE learners ADD CONSTRAINT learners_kind_check CHECK (kind = 'owner');
+    END IF;
+END;
+$$;
+ALTER TABLE learners DROP CONSTRAINT IF EXISTS learners_session_hash_check;
+ALTER TABLE learners DROP COLUMN IF EXISTS session_hash;
+ALTER TABLE learners DROP COLUMN IF EXISTS last_seen_at;
+
 CREATE UNIQUE INDEX IF NOT EXISTS learners_owner_idx ON learners ((kind)) WHERE kind = 'owner';
 INSERT INTO learners (kind)
 SELECT 'owner' WHERE NOT EXISTS (SELECT 1 FROM learners WHERE kind = 'owner')
 ON CONFLICT DO NOTHING;
 
 -- Görüşme ve bekleyen öneri checkpoint'te, yalnız onaylı rota bu tabloda kalır.
--- Ziyaretçi başlığı, hedefi ve rota JSON'u SQL'e ulaşmadan şifrelenir.
 CREATE TABLE IF NOT EXISTS learning_paths (
     id serial PRIMARY KEY,
     learner_id int NOT NULL REFERENCES learners(id) ON DELETE CASCADE,
@@ -128,7 +142,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS courses_path_stage_idx ON courses (path_id, pa
 -- Eski müfredatlar için NULL korunur ve kurs ağacında boş liste olarak okunur.
 ALTER TABLE courses ADD COLUMN IF NOT EXISTS deferred_topics jsonb;
 
--- "Verilerimi sil" öğrencinin tamamını siler; kurslar ve alt kayıtlar da silinir.
+-- Eski kursları mevcut sahip kimliğine bağla, kurulu kimlikleri koru.
 DO $$
 BEGIN
     IF NOT EXISTS (
@@ -198,8 +212,7 @@ CREATE TABLE IF NOT EXISTS glossary (
     source_url text,
     created_at timestamptz NOT NULL DEFAULT now()
 );
--- İndeks açık sahip terimlerini tekilleştirir. Ziyaretçi nonce değerleri her
--- yazıda değiştiği için eşdeğer terimleri Curriculum doğrulayıcısı ayıklar.
+-- Aynı İngilizce terimin harf büyüklüğü farkıyla yeniden eklenmesini engelle.
 CREATE UNIQUE INDEX IF NOT EXISTS glossary_course_term_idx ON glossary (course_id, lower(term));
 
 -- Öğrencinin ders durumunu ve zamanlarını saklar. Öğrenme süreci içerik
@@ -278,7 +291,7 @@ BEGIN
 END;
 $$;
 
--- Tek tek olaylar düzenlenmez. "Verilerimi sil" öğrenciyi günlüğüyle birlikte siler.
+-- Önceki sürümdeki olayları mevcut sahip kimliğine bağla.
 DO $$
 BEGIN
     IF NOT EXISTS (

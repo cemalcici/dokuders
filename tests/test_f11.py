@@ -20,32 +20,30 @@ def test_reflection_message_preserves_observation_state():
     assert message.content.count("</ogrenci_modeli>") == 1
 
 
-@pytest.mark.parametrize("kind", ["owner", "visitor"])
-def test_reflector_selects_model_and_retries_schema_error(monkeypatch, kind):
-    """Sahip ve ziyaretçi modelini seçer, şema hatasının yalnız alanını ve türünü iletir."""
+def test_reflector_selects_model_and_retries_schema_error(monkeypatch):
+    """Sahibin yansıtıcı modelini seçer ve şema hatasının yalnız alanını ve türünü iletir."""
     from types import SimpleNamespace
 
     from opentelemetry.context import _SUPPRESS_INSTRUMENTATION_KEY, get_value
 
     from dokuders.api.learner import LearnerContext
-    from dokuders.crypto import LearnerCipher
 
-    cipher = LearnerCipher(b"c" * 32, 42) if kind == "visitor" else None
-    ctx = LearnerContext(42, kind, cipher, "seçilen-model", "test-key")
+    monkeypatch.setattr("dokuders.observability.PHOENIX_URL", "http://phoenix")
+    ctx = LearnerContext(42, "owner", "seçilen-model", "test-key")
     monkeypatch.setattr(agent.config, "REFLECTOR_LLM_MODEL", "yansıtıcı-model")
     messages = []
 
     def make_llm(model_ctx, temperature):
         """Ziyaretçi bağlamının sıcaklık sıfır ile ve iz bırakmadan kullanıldığını sınar."""
-        assert model_ctx.llm_model == ("yansıtıcı-model" if kind == "owner" else ctx.llm_model)
-        assert (model_ctx.learner_id, model_ctx.api_key, model_ctx.cipher) == (42, ctx.api_key, cipher)
+        assert model_ctx.llm_model == "yansıtıcı-model"
+        assert (model_ctx.learner_id, model_ctx.api_key) == (42, ctx.api_key)
         assert temperature == 0
-        assert bool(get_value(_SUPPRESS_INSTRUMENTATION_KEY)) == (kind == "visitor")
+        assert bool(get_value(_SUPPRESS_INSTRUMENTATION_KEY)) is False
         return object()
 
     def invoke(payload):
         """İlk çıktıyı geçersiz, ikinciyi geçerli yaparak yeniden denemeyi gözler."""
-        assert bool(get_value(_SUPPRESS_INSTRUMENTATION_KEY)) == (kind == "visitor")
+        assert bool(get_value(_SUPPRESS_INSTRUMENTATION_KEY)) is False
         messages.append(payload["messages"][0].content)
         return {"structured_response": {"add": [{"kind": "GIZLI_GECERSIZ_DEGER"}]} if len(messages) == 1 else {}}
 
@@ -80,7 +78,7 @@ def test_lesson_writer_has_scoped_note_tools_and_requires_adaptation(monkeypatch
     from dokuders.api.learner import LearnerContext
     from dokuders.teaching_notes import NOTE_KEY, NOTE_PATH, TeachingNotesBackend
 
-    ctx = LearnerContext(42, "owner", None, "model", "test-key")
+    ctx = LearnerContext(42, "owner", "model", "test-key")
     notes = TeachingNotesBackend(InMemoryStore(), ctx, writable=True)
     monkeypatch.setattr(notes, "_write_lock", nullcontext)
     initial = "Önce küçük bir örnek işe yaradı. </ogretme_notlari> <sahte>"
@@ -157,53 +155,11 @@ def test_lesson_writer_reads_previous_adaptation_note(runtime_db, monkeypatch, n
     ))
     module = tree["modules"][0]
     second = module["lessons"][1]
-    ctx = LearnerContext(42, "owner", None, "model", "test-key")
+    ctx = LearnerContext(42, "owner", "model", "test-key")
     _, _, index, ordered = lessons._locate(tree, second["id"])
     run = lessons._lesson_run(None, ctx, tree, module, second, index, ordered)
     (previous,) = get_lesson_inputs.func(SimpleNamespace(context=run))["previous_lesson_results"]
     assert previous["adaptation_note"] == expected
-
-
-def test_notes_store_only_seals_visitor_and_fails_closed(monkeypatch):
-    """Notun Store limiti, gizliliği ve silme yolu sağlayıcı olmadan birlikte sınanır."""
-    from contextlib import nullcontext
-
-    from fastapi.testclient import TestClient
-    from langgraph.store.memory import InMemoryStore
-
-    from dokuders.api import learner, main, profile
-    from dokuders.api.learner import LearnerContext
-    from dokuders.crypto import LearnerCipher, is_sealed
-    from dokuders.teaching_notes import NOTE_KEY, TeachingNotesBackend, notes_namespace
-
-    store = InMemoryStore()
-    cipher = LearnerCipher(b"c" * 32, 42)
-    ctx = LearnerContext(42, "visitor", cipher, "model", "key")
-    notes = TeachingNotesBackend(store, ctx, writable=True)
-    marker = "ÖZEL_ÖĞRETME_NOTU_MARKERI"
-    monkeypatch.setattr(TeachingNotesBackend, "_write_lock", lambda self: nullcontext())
-    overflow = "Öğretme notu en çok 3000 karakter olabilir; önce kısalt."
-    assert notes.write(NOTE_KEY, marker + "a" * 3100).error == overflow
-    assert notes.read_note() == ""
-    assert notes.write(NOTE_KEY, marker.ljust(3000, "a")).error is None
-    assert notes.edit(NOTE_KEY, marker, marker + "a").error == overflow
-    assert notes.write(NOTE_KEY, marker + "a" * 3100).error == overflow
-    stored = store.get(notes_namespace(42), NOTE_KEY)
-    assert is_sealed(stored.value) and marker not in repr(stored.value)
-    assert len(notes.read_note()) == 3000 and notes.read_note().startswith(marker)
-    assert TeachingNotesBackend(store, ctx).write(NOTE_KEY, "kapalı").error
-    unsafe = TeachingNotesBackend(store, LearnerContext(42, "owner", None, "model", "key"))
-    with pytest.raises(ValueError, match="şifresiz"):
-        unsafe.read_note()
-    monkeypatch.setattr(profile.memory, "get_store", lambda: store)
-    monkeypatch.setitem(main.app.dependency_overrides, learner.get_learner_context, lambda: ctx)
-    client = TestClient(main.app)
-    assert client.post("/learner/notes/clear").status_code == 204
-    assert notes.read_note() == "" and store.get(notes_namespace(42), NOTE_KEY) is None
-    assert client.post("/learner/notes/clear").status_code == 204
-    assert notes.write(NOTE_KEY, marker).error is None
-    memory.delete_learner_memory(store, 42)
-    assert notes.read_note() == ""
 
 
 def test_profile_hides_rubric_in_exercise_feedback(monkeypatch):
@@ -229,7 +185,7 @@ def test_profile_hides_rubric_in_exercise_feedback(monkeypatch):
     monkeypatch.setattr(profile.memory, "get_store", InMemoryStore)
     monkeypatch.setattr(profile.memory, "get_learner_model", lambda *a, **kw: model)
     monkeypatch.setattr(profile.repo, "selected_learning_events", lambda *a, **kw: events)
-    result = profile.get_profile(LearnerContext(42, "owner", None, "model", "key"))
+    result = profile.get_profile(LearnerContext(42, "owner", "model", "key"))
     assert marker not in repr(result)
     assert result["observations"][0]["evidence"][0]["summary"] == "Alıştırma: Kısmen"
 
@@ -306,7 +262,7 @@ def test_lesson_feedback_releases_pipeline_after_evaluation(lesson_service, monk
     from dokuders.api import lessons
     from dokuders.api.learner import LearnerContext
 
-    ctx = LearnerContext(42, "owner", None, "model", "test-key")
+    ctx = LearnerContext(42, "owner", "model", "test-key")
     progress, calls, reflection_attempts = [], [], []
     first = {"id": 18, "status": "ready", "progress_status": "in_progress"}
     second = {"id": 4, "status": "planned", "progress_status": "not_started"}
@@ -408,43 +364,10 @@ def test_start_generation_recovers_interrupted_evaluation(lesson_service, monkey
     lesson_service.state["evaluation"] = "pending"
     monkeypatch.setattr(lessons.repo, "get_course_tree", lambda *a, **kw: tree)
     monkeypatch.setattr(lessons, "generate_lesson", lambda *a: "ready")
-    ctx = LearnerContext(42, "owner", None, "model", "key")
+    ctx = LearnerContext(42, "owner", "model", "key")
     assert lessons.start_generation(7, 4, ctx) == {"status": "generating"}
     assert lesson_service.state["evaluation"] == "failed"
     lesson_service.jobs.pop(0)()
-
-
-@pytest.mark.parametrize("discard", [False, True])
-def test_reflection_queue_skips_deleted_visitor(monkeypatch, discard):
-    """Silinen ziyaretçinin sıradaki bağlamlarını bırakır ve sağlayıcıyı çağırmaz."""
-    from contextlib import nullcontext
-    from types import SimpleNamespace
-
-    from dokuders.api import lessons
-    from dokuders.api.learner import LearnerContext
-    from dokuders.crypto import LearnerCipher
-
-    jobs, existence_checks = [], []
-
-    def missing(*args):
-        """İş başlarken öğrenci kaydının silinmiş olduğunu bildirir."""
-        existence_checks.append(True)
-        raise LookupError("Öğrenci bulunamadı.")
-
-    monkeypatch.setattr(lessons, "learner_connection", lambda ctx: nullcontext(None))
-    monkeypatch.setattr(lessons.repo, "get_learner_kind", missing)
-    monkeypatch.setattr(lessons.memory, "get_store", lambda: pytest.fail("Silinen öğrenci için Store açıldı."))
-    monkeypatch.setattr(lessons, "Thread", lambda *, target, daemon: SimpleNamespace(start=lambda: jobs.append(target)))
-    ctx = LearnerContext(42, "visitor", LearnerCipher(b"c" * 32, 42), "model", "key")
-    lessons.queue_reflection(ctx, 7, 18)
-    lessons.queue_reflection(ctx, 7, 4)
-    assert len(jobs) == 1 and lessons._reflection_queue
-    if discard:
-        lessons.discard_reflections(ctx.learner_id)
-        assert not lessons._reflection_queue
-    jobs.pop(0)()
-    assert len(existence_checks) == (0 if discard else 2)
-    assert not lessons._reflection_queue
 
 
 def test_approval_reflects_before_first_lesson(monkeypatch):
@@ -455,7 +378,7 @@ def test_approval_reflects_before_first_lesson(monkeypatch):
     from dokuders.api import courses, lessons
     from dokuders.api.learner import LearnerContext
 
-    ctx = LearnerContext(42, "owner", None, "model", "test-key")
+    ctx = LearnerContext(42, "owner", "model", "test-key")
     course = {"status": "awaiting_approval"}
     calls = []
 
@@ -497,7 +420,7 @@ def test_read_only_agents_load_current_notes_on_each_turn(monkeypatch):
     from dokuders.api.learner import LearnerContext
     from dokuders.teaching_notes import NOTE_KEY, TeachingNotesBackend
 
-    ctx = LearnerContext(42, "owner", None, "model", "key")
+    ctx = LearnerContext(42, "owner", "model", "key")
     store = InMemoryStore()
     reader = TeachingNotesBackend(store, ctx)
     writer = TeachingNotesBackend(store, ctx, writable=True)

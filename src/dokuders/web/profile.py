@@ -95,7 +95,7 @@ def observation_row(item: dict) -> ObservationRow:
 class ProfileState(CourseState):
     """Profil panelinin verisini, düzenlenen gözlemi ve hata durumunu tutar.
 
-    Oturum kimliği (`_identity`) kurs sayfalarıyla aynı çerezden gelir; böylece panel
+    Oturum kimliği (`_identity`) kurs sayfalarıyla aynı sahip girişinden gelir; böylece panel
     yalnız o tarayıcının öğrencisinin modelini görür.
 
     Okuma ve yazmalar arka plan olayıdır ve sırasız dönebilir: temizlemeden önce başlayan
@@ -138,14 +138,6 @@ class ProfileState(CourseState):
         self.teaching_notes = data["teaching_notes"].strip()
         empty = not (self.concepts or self.groups or self.retired or self.teaching_notes)
         self.profile_status = "empty" if empty else "ready"
-
-    def _failed(self, error: Exception) -> str:
-        """Anahtar reddedildiyse profil yerine anahtar formunu açar; hata formda gösterilir."""
-        message = super()._failed(error)
-        if self.access == "expired":
-            self.profile_status = "locked"
-            return ""
-        return message
 
     def _next_request(self) -> int:
         """Yeni bir okuma ya da yazma için sıra numarası alır; `async with self` içinde çağrılır."""

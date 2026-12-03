@@ -1,8 +1,6 @@
 """Yeni kurs sayfasında öğrenciyle görüşür ve müfredat onayını yönetir."""
 
 import asyncio
-import os
-import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -14,7 +12,7 @@ from pydantic import ValidationError
 from dokuders.api import courses as service
 from dokuders.api import paths as path_service
 from dokuders.api.background import MAX_PDF_BYTES, MAX_TEXT_CHARS, validate_pdf, validate_text
-from dokuders.api.learner import resolve_learner, start_visitor_session, verify_owner_key
+from dokuders.api.learner import resolve_learner, verify_owner_key
 from dokuders.config import ALLOWED_LLMS, LLM_PRICES
 from dokuders.learners import BackgroundRole, BackgroundSummary
 from dokuders.lessons.schemas import CoveredTopic, GlossaryEntry, MissingTopic
@@ -23,22 +21,14 @@ from dokuders.web.curriculum import (
     module_card,
 )
 from dokuders.web.ui import (
-    NEW_COURSE_PATH, PATHS_PATH, PROFILE_PATH, SHOWCASE_PATH, alert, busy_line, chip, empty_state, link_button, page_container, page_header,
+    NEW_COURSE_PATH, OWNER_PATH, PATHS_PATH, PROFILE_PATH, SHOWCASE_PATH, alert, busy_line, chip, empty_state, link_button, page_container, page_header,
     section_title, skeleton_lines,
 )
 
 COURSE_PATH = NEW_COURSE_PATH
-# Arka uçtaki `resolve_learner` ile aynı biçim; yanlış anahtar sunucuya gitmeden reddedilir.
-OPENROUTER_KEY = re.compile(r"sk-or-v1-[A-Za-z0-9_-]{1,200}")
-# Erişimi olan durumlar: ziyaretçi anahtarı, doğrulanmış sahip, yerelde kimliksiz sahip.
-ACCESS_OK = ("visitor", "owner", "local")
 AUTO_SOURCE = "auto"
 PDF_UPLOAD = "ozgecmis"
 WORKING = {"designing", "ingesting"}
-# `api/courses.model_errors` OpenRouter'ın 401'ini bu metinle döndürür; anahtar reddi buradan ayırt edilir.
-KEY_REJECTED = "OpenRouter anahtarı geçersiz."
-# Sunucudaki ziyaretçi temizliği 7 gün kullanılmayan veriyi siler; çerez de aynı süre yaşar.
-SESSION_MAX_AGE = 7 * 24 * 60 * 60
 # Kimlik değişince boşaltılan kişisel kurs alanları; model, kaynak listesi ve erişim alanları kalır.
 PERSONAL_FIELDS = (
     "course_id", "claims", "warning", "error", "step_message", "is_design", "poll_failed", "busy", "busy_text",
@@ -48,9 +38,7 @@ PERSONAL_FIELDS = (
 )
 
 
-def session_cookie_path() -> str:
-    """Oturum çerezinin yazıldığı yolu verir; kaldırma aynı yolla yapılmazsa çerez kalır."""
-    return os.getenv("DOKUDERS_FRONTEND_PATH") or "/"
+NOT_SIGNED_IN = "Önce giriş yap."
 
 
 class StaleIdentity(Exception):
@@ -103,25 +91,17 @@ def call_service(identity, operation, *args, **kwargs):
 class CourseState(rx.State):
     """Kursun tarayıcıda gösterilen adımını ve sunucuya özel bağlamını tutar."""
 
-    # Reflex bu çerezi JavaScript ile okur ve yazar, bu yüzden HttpOnly desteklemez.
-    session_token: str = rx.Cookie(
-        name="dokuders_session", path=session_cookie_path(),
-        secure=os.getenv("DOKUDERS_SECURE_COOKIE") == "1", same_site="lax", max_age=SESSION_MAX_AGE,
-    )
-    _openrouter_key: str = ""
     _owner_key: str = ""
     _poll_generation: int = 0
     _pending_answer: str = ""
     # Her kimlik değişiminde artar; eski kimlikle başlamış işlemlerin sonucu state'e yazılmaz.
     _identity_version: int = 0
 
-    # Tarayıcının bildiği tek erişim bilgisi bu etikettir; anahtarların kendisi backend-only kalır.
-    # "" henüz denetlenmedi, "none" kimlik yok, "expired" oturum çerezi var ama anahtar bellekte yok,
-    # "visitor" BYOK anahtarı bellekte, "owner" sahip anahtarı doğrulandı, "local" yerel sahip modu.
+    # Tarayıcının bildiği tek erişim bilgisi bu etikettir; sahip şifresi backend-only `_owner_key`te kalır.
+    # "" henüz denetlenmedi, "none" giriş yok, "owner" sahip şifresi doğrulandı.
     access: str = ""
     access_error: str = ""
     access_notice: str = ""
-    delete_error: str = ""
 
     course_id: int = 0
     model: str = ALLOWED_LLMS[0]
@@ -156,17 +136,19 @@ class CourseState(rx.State):
     glossary: list[GlossaryEntry] = []
 
     def _identity(self):
-        """Servis çağrısı için oturum, anahtar ve modelin anlık değerlerini alır."""
-        return {
-            "session": self.session_token or None, "visitor_key": self._openrouter_key or None,
-            "model": self.model, "supplied_owner_key": self._owner_key or None, "version": self._identity_version,
-        }
+        """Servis çağrısı için sahip şifresinin ve modelin anlık değerlerini alır.
+
+        Kurulumda tek kimlik vardır: sahip. Şifre yoksa `supplied_owner_key` `None` gider ve
+        arka uç isteği reddeder; sayfalar bu yüzden girişsizken servisi hiç çağırmaz.
+        `version` yalnız arayüzün kimlik sürümüdür, `call_service` onu servise göndermez.
+        """
+        return {"supplied_owner_key": self._owner_key or None, "model": self.model, "version": self._identity_version}
 
     @asynccontextmanager
     async def _fresh(self, identity):
         """State kilidini alır; kimlik işlem başladıktan sonra değiştiyse `StaleIdentity` fırlatır.
 
-        Arka plan işlemleri sonucu bu blokta yazar. Çıkış, anahtar değişimi ya da veri silme
+        Arka plan işlemleri sonucu bu blokta yazar. Giriş ve çıkış
         sürüm sayacını artırdığı için eski kimliğin geç dönen sonucu yeni kimliğin ekranına düşmez.
         """
         async with self:
@@ -204,76 +186,37 @@ class CourseState(rx.State):
         path._path_visit = path_visit + 1
 
     def _failed(self, error: Exception) -> str:
-        """Hata metnini döndürür; OpenRouter anahtarı reddettiyse anahtarı bellekten bırakır.
+        """Hata metnini döndürür; alt state'ler kendi görünümleri için bunu genişletir.
 
-        Oturum çerezi ve şifreli veriler kalır; erişim "expired" olur ve sayfalar anahtar
-        formunu reddin nedeniyle gösterir. `async with self` içinde çağrılır.
+        `async with self` içinde çağrılır.
         """
-        message = error_message(error)
-        if message == KEY_REJECTED and isinstance(error, HTTPException) and error.status_code == 401 \
-                and self._openrouter_key:
-            self._openrouter_key = ""
-            self._refresh_access()
-            self.access_error = "OpenRouter anahtarını reddetti. Anahtarı kontrol edip yeniden gir."
-        return message
+        return error_message(error)
 
     def _refresh_access(self):
-        """Bellekteki anahtarlardan ve çerezden erişim etiketini yeniden hesaplar.
+        """Bellekteki sahip şifresinden erişim etiketini yeniden hesaplar.
 
-        Sıra `resolve_learner` ile aynıdır: sahip anahtarı her şeyin önündedir; oturum çerezi
-        varsa kişi ziyaretçidir ve anahtarı bellekte olmalıdır. Reflex state'i süreç belleğinde
-        ve sekmeye bağlı durduğu için yeni sekme ya da sunucu yeniden başlaması anahtarı düşürür;
-        çerez kaldığı için bu durum "expired" olarak ayrılır ve kullanıcıdan anahtar yeniden istenir.
-        Önceki sayfadan kalan erişim hatası ve bildirimi de burada temizlenir.
+        Reflex state'i süreç belleğinde ve sekmeye bağlı durur; yeni sekme ya da sunucunun
+        yeniden başlaması şifreyi düşürür ve kişi yeniden giriş yapar. Şifre hiçbir zaman
+        çereze ya da tarayıcıya yazılmaz. Önceki sayfadan kalan erişim hatası ve bildirimi
+        de burada temizlenir.
 
-        Ziyaretçi anahtarıyla gelen her açılışta çerez aynı değerle yeniden yazılır: Reflex
-        alanı değişmiş sayıp tarayıcıya gönderir, tarayıcı `max_age`'i baştan başlatır.
-        Böylece çerez, sunucunun 7 günlük kullanılmama temizliğiyle aynı pencerede yaşar.
+        Returns:
+            Sahip girişliyse `True`.
         """
-        self.access_error = self.access_notice = self.delete_error = ""
-        if self._owner_key:
-            self.access = "owner"
-        elif self.session_token:
-            self.access = "visitor" if self._openrouter_key else "expired"
-            if self.access == "visitor":
-                self.session_token = self.session_token
-        else:
-            self.access = "local" if os.getenv("DOKUDERS_LOCAL_OWNER") == "1" else "none"
-        return self.access in ACCESS_OK
+        self.access_error = self.access_notice = ""
+        self.access = "owner" if self._owner_key else "none"
+        return self.access == "owner"
 
     @rx.event
     def check_access(self):
         """Yalnız erişim etiketine ihtiyaç duyan sayfalar için açılışta etiketi tazeler."""
         self._refresh_access()
 
-    @rx.event
-    async def save_visitor_key(self, form: dict[str, str]):
-        """BYOK anahtarını yalnız backend-only alana alır, gerekirse oturum çerezini açar.
-
-        Anahtar biçimi sunucuya çağrı yapmadan denetlenir; geçerliliğini ilk model
-        çağrısında OpenRouter söyler. Anahtar formdan alınır, frontend state'ine, çereze
-        veya URL'e hiç yazılmaz. Seçilen model aynı formda gelir. Kimlik değiştiği için
-        önceki kişisel state boşaltılır ve bulunulan sayfa yeni anahtarla yeniden yüklenir.
-        """
-        self.access_error = self.access_notice = ""
-        key = (form.get("openrouter_key") or "").strip()
-        if not OPENROUTER_KEY.fullmatch(key):
-            self.access_error = "Anahtar “sk-or-v1-” ile başlamalı. OpenRouter panelindeki anahtarı kopyala."
-            return
-        if form.get("model") in ALLOWED_LLMS:
-            self.model = form["model"]
-        await self._forget_identity()
-        if not self.session_token:
-            self.session_token = start_visitor_session()
-        self._openrouter_key = key
-        self._refresh_access()
-        return self._page_reload()
-
     def _page_reload(self):
-        """Anahtar girildikten sonra bulunulan sayfanın verisini yeniden yükleyen olayı seçer.
+        """Kimlik değiştikten sonra bulunulan sayfanın verisini yeniden yükleyen olayı seçer.
 
-        Kurs, ders ve profil sayfaları kimlik yokken servis çağırmadan kapı gösterir; anahtar
-        gelince aynı sayfa yeniden yüklenmelidir. Alt state'ler bu modülü içe aktardığı için
+        Kurs, ders ve profil sayfaları girişsizken servis çağırmadan kilit kartı gösterir;
+        çıkışta aynı sayfa yeniden yüklenip kilit kartına döner. Alt state'ler bu modülü içe aktardığı için
         döngüyü önlemek üzere içeride içe aktarılır.
         """
         from dokuders.web.learning import LearningState
@@ -292,24 +235,12 @@ class CourseState(rx.State):
         return CourseState.load(False)
 
     @rx.event
-    async def forget_key(self):
-        """Bellekteki BYOK anahtarını ve ekrandaki kişisel veriyi bırakır.
-
-        Şifreli veriler çerezle birlikte sunucuda yerinde kalır; aynı anahtar yeniden
-        girilince geri yüklenir.
-        """
-        await self._forget_identity()
-        self._openrouter_key = ""
-        self._refresh_access()
-        self.access_notice = "Anahtar bu oturumdan silindi."
-        return self._page_reload()
-
-    @rx.event
     async def owner_login(self, form: dict[str, str]):
-        """Sahip anahtarını sabit zamanlı doğrular, doğruysa yalnız bellekte tutar.
+        """Kurulumun sahip şifresini sabit zamanlı doğrular, doğruysa yalnız bellekte tutar.
 
-        Yanlış anahtarda hangi kısmın tuttuğunu söylemeyen genel bir mesaj gösterilir.
-        Çok sayıda yanlış deneme `verify_owner_key` içinde 429 ile sınırlanır. Başarılı
+        Bu, kurulumun tek giriş yoludur: herkes kendi kurulumunu kendi `OWNER_KEY`'iyle açar.
+        Yanlış şifrede hangi kısmın tuttuğunu söylemeyen genel bir mesaj gösterilir. Çok
+        sayıda yanlış deneme `verify_owner_key` içinde Türkçe 429 ile sınırlanır. Başarılı
         girişte önceki kimliğin kişisel state'i boşaltılır.
         """
         self.access_error = self.access_notice = ""
@@ -320,7 +251,9 @@ class CourseState(rx.State):
             self.access_error = error_message(error)
             return
         if not ok:
-            self.access_error = "Anahtar doğrulanamadı."
+            # HTTP yolundaki gibi başarısız denemeyi yavaşlat; tahmin hızını düşürür, event loop'u bloklamaz.
+            await asyncio.sleep(0.5)
+            self.access_error = "Şifre doğrulanamadı."
             return
         await self._forget_identity()
         self._owner_key = key
@@ -328,45 +261,12 @@ class CourseState(rx.State):
 
     @rx.event
     async def owner_logout(self):
-        """Sahip anahtarını ve sahibin ekrandaki kişisel verisini bellekten bırakır."""
+        """Sahip şifresini ve sahibin ekrandaki kişisel verisini bellekten bırakır."""
         await self._forget_identity()
         self._owner_key = ""
         self._refresh_access()
-        self.access_notice = "Sahip oturumu kapatıldı."
+        self.access_notice = "Çıkış yapıldı."
         return self._page_reload()
-
-    @rx.event(background=True)
-    async def delete_my_data(self):
-        """Ziyaretçinin kurslarını, olaylarını ve profilini siler, anahtarı ve çerezi bırakır.
-
-        Silme servisi kimliği anahtarla çözdüğü için anahtar bellekte olmalıdır. Başarıdan
-        sonra üç kişisel state boşaltılır, çerez aynı `path` ile tarayıcıdan kaldırılır; aynı
-        tarayıcı sonraki girişte yeni bir oturum alır. Servis hata verirse oturum, anahtar
-        ve çerez korunur, hata erişim çubuğunda eylemin yanında gösterilir.
-        """
-        async with self:
-            if self.busy or self.access != "visitor":
-                return None
-            self._clear_alerts()
-            self.access_error = self.access_notice = self.delete_error = ""
-            identity = self._identity()
-            self._set_busy("Verilerin siliniyor…")
-        try:
-            await asyncio.to_thread(call_service, identity, service.delete_learner)
-        except Exception as error:
-            async with self:
-                self.delete_error = self._failed(error)
-                self.busy = False
-                self.busy_text = ""
-            return None
-        async with self:
-            await self._forget_identity()
-            self._openrouter_key = ""
-            self.session_token = ""
-            self._refresh_access()
-            self.access_notice = "Verilerin silindi."
-            return [rx.remove_cookie("dokuders_session", {"path": session_cookie_path()}),
-                    self._page_reload()]
 
     def _set_busy(self, text: str):
         """İşlem başlamadan önce meşgul göstergesini hazırlar."""
@@ -460,7 +360,7 @@ class CourseState(rx.State):
                     if course_id != self.course_id:
                         self._show_step({"status": "loading" if course_id else "form"})
                     self.course_id = course_id
-                    # Erişim yokken kurs çağrısı 401 verirdi; sayfa onun yerine anahtar formunu gösterir.
+                    # Girişsizken kurs çağrısı 401 verirdi; sayfa onun yerine kilit kartını gösterir.
                     if not self._refresh_access() and course_id:
                         return None
                     identity = self._identity()
@@ -663,6 +563,11 @@ class CourseState(rx.State):
     async def import_text(self, form: dict[str, str]):
         """Yapıştırılan özgeçmişi state'e almadan beyan servisine iletir."""
         async with self:
+            if not self._owner_key:
+                # Sahip girişi yoksa gövdeye hiç dokunmadan dön; yükleme okunmaz.
+                self._clear_alerts()
+                self.error = NOT_SIGNED_IN
+                return
             if self.busy:
                 return
             self._clear_alerts()
@@ -682,6 +587,11 @@ class CourseState(rx.State):
     async def import_pdf(self, chunks: rx.UploadChunkIterator):
         """PDF'yi geçici dosya açmadan sınırlar ve yalnız beyan özetini gösterir."""
         async with self:
+            if not self._owner_key:
+                # Sahip girişi yoksa gövdeye hiç dokunmadan dön; yükleme okunmaz.
+                self._clear_alerts()
+                self.error = NOT_SIGNED_IN
+                return
             if self.busy:
                 return
             self._clear_alerts()
@@ -854,184 +764,55 @@ def model_select(field_id: str = "model") -> rx.Component:
     )
 
 
-# rxconfig'teki `redis_token_expiration` ile aynı; Reflex bellek yöneticisi bu sürede state'i bırakır.
-IDLE_MINUTES = 30
-PRIVACY_POINTS = [
-    ("lock", "Kurs içeriğin, cevapların ve profilin tarayıcındaki oturum anahtarıyla şifreli saklanır. "
-             "Sitenin sahibi bunları okuyamaz."),
-    ("key-round", "OpenRouter anahtarın ve tarayıcındaki oturum anahtarı sunucuda yalnız bellekte durur; diske ve "
-                  "loglara yazılmaz, OpenRouter anahtarı çereze de yazılmaz. Sayfa açıkken bellekte kalırlar, "
-                  f"{IDLE_MINUTES} dakika işlem yapmazsan bellekten bırakılırlar."),
-    ("timer", "7 gün kullanmadığın veriler kendiliğinden silinir. İstediğin an “Verilerimi sil” ile hepsini silebilirsin."),
-]
+def access_gate() -> rx.Component:
+    """Girişsiz kişiye 401 yerine kilit kartı gösterir: giriş bağlantısı ve vitrin.
 
-
-def privacy_note() -> rx.Component:
-    """Ziyaretçiye verisinin ve anahtarının nasıl tutulduğunu kısa maddelerle anlatır."""
-    return rx.flex(
-        *[
-            rx.flex(
-                rx.icon(icon, size=15, color="var(--accent-11)", aria_hidden="true", flex_shrink="0",
-                        margin_top="0.2rem"),
-                rx.text(text, size="2", color_scheme="gray"),
-                spacing="2",
-            )
-            for icon, text in PRIVACY_POINTS
-        ],
-        direction="column", spacing="2", padding="0.9rem 1rem", border_radius="var(--radius-3)",
-        background="var(--gray-a2)", border="1px solid var(--gray-a4)", role="note", aria_label="Gizlilik",
-    )
-
-
-def byok_form() -> rx.Component:
-    """OpenRouter anahtarını ve modeli alan form; anahtar alanı kontrolsüzdür, state'e bağlanmaz."""
-    return rx.form(
-        rx.flex(
-            rx.flex(
-                field_label("OpenRouter anahtarın", "openrouter_key"),
-                rx.input(
-                    id="openrouter_key", name="openrouter_key", type="password", auto_complete="off",
-                    spell_check=False, placeholder="sk-or-v1-…", max_length=220, size="3", required=True,
-                    aria_describedby="openrouter-key-hint",
-                ),
-                rx.text(
-                    "Anahtarını ",
-                    rx.link("openrouter.ai/keys", href="https://openrouter.ai/keys", is_external=True,
-                            rel="noopener noreferrer"),
-                    " adresinden oluşturabilirsin; harcama sınırı koyman önerilir.",
-                    id="openrouter-key-hint", size="1", color_scheme="gray",
-                ),
-                direction="column", spacing="2",
-            ),
-            model_select("byok-model"),
-            rx.cond(CourseState.access_error, alert(CourseState.access_error)),
-            rx.button(rx.icon("key-round", size=16), "Anahtarla devam et", type="submit", size="3",
-                      width="fit-content"),
-            direction="column", spacing="4",
-        ),
-        on_submit=CourseState.save_visitor_key,
-        reset_on_submit=True, width="100%",
-    )
-
-
-def byok_card() -> rx.Component:
-    """Kendi kursunu açmak isteyen ziyaretçiye anahtar formunu ve gizlilik notunu gösterir.
-
-    Oturum çerezi varken anahtar bellekte yoksa (yeni sekme, yenileme sonrası state kaybı,
-    sunucu yeniden başlaması) neden yeniden istendiği açıkça söylenir.
+    Kurulumun kişisel sayfaları yalnız sahibe açıktır. Ziyaretçi kurs oluşturamaz;
+    yayımlanan örnek kursları vitrinde salt okunur gezebilir.
     """
     return rx.card(
         rx.flex(
             rx.flex(
-                rx.center(rx.icon("key-round", size=20, aria_hidden="true"), width="2.75rem", height="2.75rem",
+                rx.center(rx.icon("lock-keyhole", size=20, aria_hidden="true"), width="2.75rem", height="2.75rem",
                           border_radius="var(--radius-3)", background="var(--accent-a3)", color="var(--accent-11)",
                           flex_shrink="0"),
                 rx.flex(
-                    rx.heading(rx.cond(CourseState.access == "expired", "Anahtarını yeniden gir",
-                                       "Kendi anahtarınla kurs oluştur"), as_="h2", size="5"),
-                    rx.text(
-                        rx.cond(
-                            CourseState.access == "expired",
-                            "Anahtarın bu oturumun belleğinde artık yok (uzun süre işlem yapılmadı, yeni sekme "
-                            "açıldı, anahtar reddedildi ya da sunucu yeniden başladı). Kurslarına dönmek için "
-                            "anahtarını yeniden gir.",
-                            "Model çağrıları senin OpenRouter hesabından ödenir. Kayıt ya da giriş yok.",
-                        ),
-                        size="2", color_scheme="gray",
-                    ),
+                    rx.heading("Bu sayfa kurulumun sahibine açık", as_="h2", size="5"),
+                    rx.text("Kurslar, rotalar ve profil bu kurulumun sahip şifresiyle korunur. Örnek kursları "
+                            "giriş yapmadan gezebilirsin.", size="2", color_scheme="gray"),
                     direction="column", spacing="1",
                 ),
                 spacing="3", align="start",
             ),
-            byok_form(),
-            privacy_note(),
-            direction="column", spacing="5",
+            rx.flex(
+                link_button("Giriş yap", OWNER_PATH, icon="log-in"),
+                link_button("Örnek kursları gez", SHOWCASE_PATH, icon="library", variant="soft"),
+                spacing="3", wrap="wrap",
+            ),
+            direction="column", spacing="4",
         ),
         size="3", width="100%",
     )
 
 
-def access_gate() -> rx.Component:
-    """Erişimi olmayan kişiye 401 yerine vitrin ve anahtar seçeneklerini sunar."""
-    return rx.flex(
-        rx.card(
-            rx.flex(
-                rx.flex(
-                    rx.icon("library", size=18, color="var(--accent-11)", aria_hidden="true"),
-                    rx.text("Bu sayfa kişisel", weight="bold", size="3"),
-                    spacing="2", align="center",
-                ),
-                rx.text("Kurslar ve profil yalnız onları açan kişiye görünür. Hazır örnek kursu herkes gezebilir.",
-                        size="2", color_scheme="gray"),
-                link_button("Örnek kursu gez", SHOWCASE_PATH, icon="library", variant="soft", width="fit-content"),
-                direction="column", spacing="3",
-            ),
-            size="2",
-        ),
-        byok_card(),
-        direction="column", spacing="4", width="100%",
-    )
-
-
 def access_bar() -> rx.Component:
-    """Ziyaretçi ya da sahip girişliyken durumu ve anahtarı bırakma, veri silme eylemlerini gösterir."""
+    """Sahip girişliyken durumu ve çıkış düğmesini, varsa erişim bildirimini gösterir."""
     state = CourseState
     return rx.fragment(
         rx.cond(state.access_notice, alert(state.access_notice, tone="green", icon="circle-check", role="status")),
-        rx.match(
-            state.access,
-            ("visitor", rx.card(
+        rx.cond(state.access == "owner", rx.card(
+            rx.flex(
                 rx.flex(
-                    rx.flex(
-                        rx.icon("key-round", size=16, color="var(--accent-11)", aria_hidden="true"),
-                        rx.text("Kendi anahtarınla çalışıyorsun", size="2", weight="medium"),
-                        rx.badge("anahtar girildi ••••", radius="full", color_scheme="gray", variant="soft"),
-                        spacing="2", align="center", wrap="wrap",
-                    ),
-                    rx.flex(
-                        rx.button(rx.icon("key-round", size=14), "Anahtarı unut", size="1", variant="soft",
-                                  color_scheme="gray", on_click=state.forget_key, disabled=state.busy),
-                        rx.alert_dialog.root(
-                            rx.alert_dialog.trigger(rx.button(rx.icon("trash-2", size=14), "Verilerimi sil", size="1",
-                                                              variant="soft", color_scheme="red",
-                                                              disabled=state.busy)),
-                            rx.alert_dialog.content(
-                                rx.alert_dialog.title("Bütün verilerin silinsin mi?"),
-                                rx.alert_dialog.description(
-                                    "Kursların, derslerin, cevapların ve profilin kalıcı olarak silinir. Bu geri alınamaz.",
-                                    size="2",
-                                ),
-                                rx.flex(
-                                    rx.alert_dialog.cancel(rx.button("Vazgeç", variant="soft", color_scheme="gray")),
-                                    rx.alert_dialog.action(rx.button("Sil", color_scheme="red",
-                                                                     on_click=state.delete_my_data)),
-                                    spacing="3", justify="end", margin_top="1rem",
-                                ),
-                                max_width="26rem",
-                            ),
-                        ),
-                        spacing="2", wrap="wrap",
-                    ),
-                    rx.cond(state.delete_error, rx.box(alert(state.delete_error), width="100%")),
-                    justify="between", align="center", spacing="3", wrap="wrap",
+                    rx.icon("shield-check", size=16, color="var(--accent-11)", aria_hidden="true"),
+                    rx.text("Sahip olarak girdin", size="2", weight="medium"),
+                    spacing="2", align="center",
                 ),
-                size="1",
-            )),
-            ("owner", rx.card(
-                rx.flex(
-                    rx.flex(
-                        rx.icon("shield-check", size=16, color="var(--accent-11)", aria_hidden="true"),
-                        rx.text("Sahip olarak girdin", size="2", weight="medium"),
-                        spacing="2", align="center",
-                    ),
-                    rx.button(rx.icon("log-out", size=14), "Çıkış", size="1", variant="soft", color_scheme="gray",
-                              on_click=state.owner_logout),
-                    justify="between", align="center", spacing="3", wrap="wrap",
-                ),
-                size="1",
-            )),
-            rx.fragment(),
-        ),
+                rx.button(rx.icon("log-out", size=14), "Çıkış", size="1", variant="soft", color_scheme="gray",
+                          on_click=state.owner_logout),
+                justify="between", align="center", spacing="3", wrap="wrap",
+            ),
+            size="1",
+        )),
     )
 
 
@@ -1336,7 +1117,7 @@ def page() -> rx.Component:
         rx.match(
             CourseState.access,
             ("", rx.card(skeleton_lines(4), size="3")),
-            ("none", "expired", byok_card()),
+            ("none", access_gate()),
             rx.cond(CourseState.course_id, active_course(), start_view()),
         ),
         width="52rem",
@@ -1344,15 +1125,14 @@ def page() -> rx.Component:
 
 
 def owner_page() -> rx.Component:
-    """Sahip anahtarını alan ya da girişliyken çıkış sunan sade sayfa.
+    """Kurulumun giriş sayfası: sahip şifresini alır ya da girişliyken çıkış sunar.
 
-    Anahtar alanı kontrolsüzdür; değer yalnız gönderimde olay yüküyle sunucuya gider
+    Şifre alanı kontrolsüzdür; değer yalnız gönderimde olay yüküyle sunucuya gider
     ve doğrulanırsa backend-only `_owner_key` alanında kalır.
     """
     state = CourseState
     return page_container(
-        page_header("Sahip girişi", "Sitenin sahibi kendi kurslarına ve profiline buradan girer.", "Sahip",
-                    "shield-check"),
+        page_header("Giriş", "Bu kurulumun sahip şifresi", "Giriş", "log-in"),
         access_bar(),
         rx.match(
             state.access,
@@ -1365,12 +1145,8 @@ def owner_page() -> rx.Component:
             rx.card(
                 rx.form(
                     rx.flex(
-                        rx.cond(state.access == "local", alert(
-                            "Yerel sahip modu açık: kimliksiz istekler zaten sahip sayılıyor.", tone="gray", icon="info",
-                            role="status",
-                        )),
-                        field_label("Sahip anahtarı", "owner_key"),
-                        rx.input(id="owner_key", name="owner_key", type="password", auto_complete="off",
+                        field_label("Sahip şifresi", "owner_key"),
+                        rx.input(id="owner_key", name="owner_key", type="password", auto_complete="current-password",
                                  max_length=512, size="3", required=True),
                         rx.cond(state.access_error, alert(state.access_error)),
                         rx.button(rx.icon("log-in", size=16), "Giriş yap", type="submit", size="3",

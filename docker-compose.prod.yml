@@ -1,3 +1,4 @@
+# Bu dosya yazarın kurulumuna göre; kendi kurulumunda DOKUDERS_API_URL ve DOKUDERS_DEPLOY_URL'i kendi alan adınla değiştir (açık kaynak hazırlığında parametreli olacak).
 # Yalnız web, Traefik'in paylaşılan ağına katılır. Servisler host'a port yayımlamaz.
 services:
   postgres:
@@ -43,14 +44,13 @@ services:
       DOKUDERS_BACKEND_PATH: /dokuders/_api
       DOKUDERS_API_URL: https://projects.cemalcici.com
       DOKUDERS_DEPLOY_URL: https://projects.cemalcici.com
-      # Güvenli oturum çerezini etkinleştirir ve API dokümantasyon rotalarını kapatır.
+      # Canlı yayında API dokümantasyon rotalarını kapatır.
       DOKUDERS_SECURE_COOKIE: "1"
-      DOKUDERS_DISABLE_VISITOR_CLEANUP: ${DOKUDERS_DISABLE_VISITOR_CLEANUP:-0}
       # Parola tek yerden gelir; elle yazılan DSN'deki biçim hataları (tırnak, eksik önek) web'i düşürüyordu.
       # POSTGRES_PASSWORD yalnız URL'de güvenli karakterler içermeli (openssl rand -hex 32).
       PG_DSN: postgresql://postgres:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD tanımlanmalı}@postgres:5432/dokuders
       OWNER_KEY: ${OWNER_KEY:?OWNER_KEY tanımlanmalı}
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?OPENROUTER_API_KEY tanımlanmalı}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       MCP_URL: http://mcp:8001/mcp
       # Üretimde Phoenix yok (gw01 belleği dar); izleme kapalı, Phoenix demosu yerel yığında.
       PHOENIX_URL: ""

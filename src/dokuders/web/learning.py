@@ -116,6 +116,9 @@ class LearningState(CourseState):
     # Kurs bir rota aşamasıysa rota sayfası bağlantısı ve "Rota: aşama k/n" etiketi.
     path_link: str = ""
     path_label: str = ""
+    # Kurs vitrinde yayımlı mı; yalnız sahip görür ve "Vitrine ekle / Vitrinden çıkar" ile değiştirir.
+    is_showcase: bool = False
+    showcase_busy: bool = False
     lesson_total: int = 0
     lesson_done: int = 0
     continue_href: str = ""
@@ -142,6 +145,7 @@ class LearningState(CourseState):
         """Kurs başlığını, kapsamı, modülleri ve sözlüğü ekrana hazırlar."""
         self.view_title = data["title"]
         self.goal = data["goal"]
+        self.is_showcase = bool(data.get("is_showcase"))
         path = data.get("path")
         self.path_link = f"{PATHS_PATH}/{path['path_id']}" if path else ""
         self.path_label = f"Rota: aşama {path['stage_index'] + 1}/{path['stage_count']}" if path else ""
@@ -225,14 +229,6 @@ class LearningState(CourseState):
         exercise = [block for block in blocks if block.kind == "exercise"]
         self.exercise_count = len(exercise)
         self.exercise_done = bool(exercise) and all(block.submitted for block in exercise)
-
-    def _failed(self, error: Exception) -> str:
-        """Anahtar reddedildiyse ders yerine anahtar formunu açar; hata formda gösterilir."""
-        message = super()._failed(error)
-        if self.access == "expired":
-            self.view_status = "locked"
-            return ""
-        return message
 
     def _waiting(self) -> bool:
         """Ders yazılırken veya bir alıştırma değerlendirilirken izlemenin sürmesi gerekir."""
@@ -336,7 +332,7 @@ class LearningState(CourseState):
                 return
             course_id, lesson_id = map(int, ids)
             self.viewing_course, self.viewing_lesson = course_id, lesson_id
-            # Kimlik yokken servis 401 verirdi; sayfa onun yerine vitrin ve anahtar seçeneğini gösterir.
+            # Girişsizken servis 401 verirdi; sayfa onun yerine kilit kartını (giriş ve vitrin) gösterir.
             if not self._refresh_access():
                 self.view_status = "locked"
                 return
@@ -356,6 +352,38 @@ class LearningState(CourseState):
                     if self.view_status == "loading":
                         self.view_status = "error"
                     self.view_error = self._failed(error)
+
+    @rx.event(background=True)
+    async def set_showcase(self, flag: bool):
+        """Açık kursu vitrine ekler ya da vitrinden çıkarır (`set_course_showcase`).
+
+        Ekleme yalnız onay penceresinin eyleminden çağrılır; yön açıkça verilir ki eski bir
+        sayfadaki "Vitrinden çıkar" tıklaması onaysız eklemeye dönüşmesin.
+
+        Yalnız sahip girişliyken çalışır; arka uç da sahipliği ayrıca denetler. Vitrin salt
+        okunurdur ve LLM çağırmaz; ziyaretçi yalnız yayımlanan kursları görür. Sonuç yalnız
+        aynı ziyaret ve kimlik hâlâ geçerliyse yazılır; hata kurs sayfasında gösterilir.
+        """
+        async with self:
+            if self.showcase_busy or self.access != "owner" or self.view_status != "course":
+                return
+            self.showcase_busy = True
+            self.view_error = ""
+            visit, course_id, flag = self._visit, self.viewing_course, bool(flag)
+            identity = self._identity()
+        try:
+            await asyncio.to_thread(call_service, identity, service.showcase.set_course_showcase, course_id=course_id, flag=flag)
+        except Exception as error:
+            async with self:
+                if self._visit == visit and identity["version"] == self._identity_version:
+                    self.view_error = self._failed(error)
+        else:
+            async with self:
+                if self._visit == visit and identity["version"] == self._identity_version:
+                    self.is_showcase = flag
+        finally:
+            async with self:
+                self.showcase_busy = False
 
     @rx.event(background=True)
     async def prepare_lesson(self, lesson_id: int):
@@ -551,6 +579,31 @@ def course_module(module: rx.Var[Module], index: rx.Var[int]) -> rx.Component:
     )
 
 
+SHOWCASE_WARNING = ("Kursun başlığı, hedefi, müfredatı ve hazır dersleri herkese açık olur. Dersler senin için "
+                    "uyarlanmış olabilir; kişisel ayrıntı içermediğinden emin ol.")
+
+
+def showcase_button(state) -> rx.Component:
+    """Vitrine ekleme onay penceresinden geçer; vitrinden çıkarma onaysızdır."""
+    busy = {"size": "1", "variant": "soft", "color_scheme": "gray",
+            "loading": state.showcase_busy, "disabled": state.showcase_busy}
+    remove = rx.button(rx.icon("eye-off", size=14), "Vitrinden çıkar", on_click=state.set_showcase(False), **busy)
+    add = rx.alert_dialog.root(
+        rx.alert_dialog.trigger(rx.button(rx.icon("library", size=14), "Vitrine ekle", **busy)),
+        rx.alert_dialog.content(
+            rx.alert_dialog.title("Kurs vitrine eklensin mi?"),
+            rx.alert_dialog.description(SHOWCASE_WARNING, size="2"),
+            rx.flex(
+                rx.alert_dialog.cancel(rx.button("Vazgeç", variant="soft", color_scheme="gray")),
+                rx.alert_dialog.action(rx.button("Vitrine ekle", on_click=state.set_showcase(True))),
+                spacing="3", justify="end", margin_top="1rem",
+            ),
+            max_width="26rem",
+        ),
+    )
+    return rx.cond(state.is_showcase, remove, add)
+
+
 def course_page() -> rx.Component:
     """Kursun hedefini, kapsam özetini, modüllerini ve sözlüğünü açar."""
     state = LearningState
@@ -570,7 +623,11 @@ def course_page() -> rx.Component:
                             rx.badge(rx.icon("route", size=12), state.path_label, radius="full", variant="outline"),
                             href=state.path_link, underline="none",
                         )),
-                        spacing="2", wrap="wrap",
+                        rx.cond(state.is_showcase, rx.badge(rx.icon("library", size=12), "Vitrinde", radius="full",
+                                                            color_scheme="green")),
+                        rx.spacer(),
+                        rx.cond(state.access == "owner", showcase_button(state)),
+                        spacing="2", wrap="wrap", align="center",
                     ),
                     rx.heading(state.view_title, as_="h1", size=rx.breakpoints(initial="7", md="8"),
                                letter_spacing="-0.02em"),
@@ -643,8 +700,19 @@ def explanation_block(block: rx.Var[LessonBlock]) -> rx.Component:
     )
 
 
-def quiz_option(block: rx.Var[LessonBlock], option: rx.Var[Option], index: rx.Var[int]) -> rx.Component:
-    """Quiz şıkkını seçilebilir kart olarak, denenmişse doğru veya yanlış haliyle çizer."""
+def quiz_option(block: rx.Var[LessonBlock], option: rx.Var[Option], index: rx.Var[int], choose=None,
+                busy=None) -> rx.Component:
+    """Quiz şıkkını seçilebilir kart olarak, denenmişse doğru veya yanlış haliyle çizer.
+
+    `choose` şık indeksinden tıklama olayını üretir, `busy` şıkları kilitleyen koşuldur.
+    Verilmezse öğrencinin kendi dersindeki kalıcı deneme (`LearningState.choose`) kullanılır;
+    vitrin kendi kaydetmeyen olayını verir.
+    """
+    if choose is None:
+        def choose(chosen):
+            """Öğrencinin kendi dersinde seçilen şıkkı kalıcı deneme olarak gönderir."""
+            return LearningState.choose(LearningState.viewing_lesson, block.index, chosen)
+    busy = LearningState.working if busy is None else busy
     return rx.button(
         rx.match(
             option.mark,
@@ -656,13 +724,15 @@ def quiz_option(block: rx.Var[LessonBlock], option: rx.Var[Option], index: rx.Va
         rx.match(option.mark, ("dogru", rx.text("Doğru", size="1", weight="bold")),
                  ("yanlis", rx.text("Yanlış", size="1", weight="bold")), rx.fragment()),
         variant="surface", color_scheme="gray", size="3", class_name="dd-option", data_mark=option.mark,
-        disabled=option.disabled | LearningState.working,
-        on_click=LearningState.choose(LearningState.viewing_lesson, block.index, index),
+        disabled=option.disabled | busy, on_click=choose(index),
     )
 
 
-def quiz_block(block: rx.Var[LessonBlock]) -> rx.Component:
-    """Quiz şıklarını, deneme sayısını ve seçilen şıkkın gerekçesini çizer."""
+def quiz_block(block: rx.Var[LessonBlock], choose=None, busy=None) -> rx.Component:
+    """Quiz şıklarını, deneme sayısını ve seçilen şıkkın gerekçesini çizer.
+
+    `choose` ve `busy` olduğu gibi `quiz_option`'a geçer; vitrin aynı görünümü kullanır.
+    """
     return rx.flex(
         rx.flex(
             block_header("circle-help", "Quiz", "violet"),
@@ -671,7 +741,7 @@ def quiz_block(block: rx.Var[LessonBlock]) -> rx.Component:
         ),
         rx.heading(block.question, as_="h3", size="4", line_height="1.4"),
         rx.flex(
-            rx.foreach(block.options, lambda option, index: quiz_option(block, option, index)),
+            rx.foreach(block.options, lambda option, index: quiz_option(block, option, index, choose, busy)),
             direction="column", spacing="2",
         ),
         rx.cond(block.attempt_no > 0, rx.callout.root(

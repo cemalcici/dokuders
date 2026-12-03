@@ -21,6 +21,7 @@ from dokuders.agents.evaluator.agent import assess, exercise_sources
 from dokuders.agents.lesson.agent import LESSON_RECURSION_LIMIT, build_lesson_agent
 from dokuders.agents.lesson.tools import LessonRun, LessonSubmission
 from dokuders.agents.reflector.agent import make_reflector
+from dokuders.api import showcase
 from dokuders.api.courses import (
     _BACKGROUND_JOB_LIMIT, _design_workers, _design_workers_lock, learner_connection, model_errors,
 )
@@ -99,7 +100,7 @@ def _check_generation(tree):
 def _recover_interrupted(conn, ctx, lesson):
     """Üretim bağlantısı kaybolduysa dersin görünümünü güvenli hatayla günceller."""
     if lesson["status"] == "generating" and repo.recover_lesson_generation(
-        conn, ctx.learner_id, lesson["id"], cipher=ctx.cipher, error=_INTERRUPTED,
+        conn, ctx.learner_id, lesson["id"], error=_INTERRUPTED,
     ):
         lesson.update(status="failed", generation_error=_INTERRUPTED)
 
@@ -108,12 +109,11 @@ def _previous_lesson_results(conn, ctx, earlier) -> list[dict]:
     """Önceki derslerin son iki kullanılabilir quiz ve alıştırma sonucunu çıkarır.
 
     Yazar, sonuçları önceki derste uygulanan yöntemle birlikte değerlendirebilir.
-    Ziyaretçinin uyarlama notu, kurs ağacı okunurken mevcut şifreleyiciyle
-    bellekte açılır ve bu özet yalnız ders yazarının girdisine eklenir.
+    Sonuç özeti yalnız ders yazarının girdisine eklenir.
 
     Args:
         conn: Öğrenci bağlantısı.
-        ctx: Öğrenci kimliği ve varsa ziyaretçi şifreleyicisi.
+        ctx: Kimliği doğrulanmış sahibin bağlamı.
         earlier: Yazılacak dersten önceki sıralı modül ve ders çiftleri.
 
     Returns:
@@ -127,10 +127,10 @@ def _previous_lesson_results(conn, ctx, earlier) -> list[dict]:
             continue
         lesson_id = lesson["id"]
         args = (conn, ctx.learner_id, lesson_id)
-        attempts, submitted, _ = repo.get_lesson_activity(*args, cipher=ctx.cipher)
+        attempts, submitted, _ = repo.get_lesson_activity(*args)
         if not attempts and not submitted:
             continue
-        content = repo.get_lesson_content(*args, cipher=ctx.cipher)
+        content = repo.get_lesson_content(*args)
         if content is None:
             continue
         quizzes = []
@@ -149,14 +149,14 @@ def _previous_lesson_results(conn, ctx, earlier) -> list[dict]:
         if submitted:
             # Yanılgı değerlendirme görünümünde yoktur. Kaydedilen geri bildirim olayından alınır.
             events = repo.selected_learning_events(
-                conn, ctx.learner_id, lesson_id=lesson_id, kind="exercise_feedback", cipher=ctx.cipher,
+                conn, ctx.learner_id, lesson_id=lesson_id, kind="exercise_feedback",
             )
             misconceptions = {}
             for event in events:
                 payload = event["payload"]
                 if isinstance(payload, dict) and type(payload.get("block_index")) is int:
                     misconceptions[payload["block_index"]] = payload.get("misconception")
-            for index, item in repo.get_exercise_evaluations(*args, cipher=ctx.cipher).items():
+            for index, item in repo.get_exercise_evaluations(*args).items():
                 if item["evaluation"] == "done":
                     misconception = misconceptions.get(index)
                     block = content.blocks[index] if index < len(content.blocks) else None
@@ -201,7 +201,7 @@ def _lesson_run(conn, ctx, tree, module, lesson, index, lessons):
         page["url"]: page["title"]
         for topic in (tree["scope_report"] or {}).get("covered", []) for page in topic["pages"]
     }
-    model = memory.get_learner_model(conn, memory.get_store(), ctx.learner_id, cipher=ctx.cipher)
+    model = memory.get_learner_model(conn, memory.get_store(), ctx.learner_id)
     return LessonRun(
         inputs={
             "course": {field: tree[field] for field in ("title", "goal", "level")} | {"level_basis": brief["level_basis"]},
@@ -249,20 +249,20 @@ def generate_lesson(ctx: LearnerContext, course_id: int, lesson_id: int) -> str:
         HTTPException: Kurs veya ders bulunamazsa ya da üretime hazır değilse.
     """
     with learner_connection(ctx) as conn:
-        tree = repo.get_course_tree(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+        tree = repo.get_course_tree(conn, ctx.learner_id, course_id)
         module, lesson, index, lessons = _locate(tree, lesson_id)
         _check_generation(tree)
         _recover_interrupted(conn, ctx, lesson)
         if lesson["status"] not in {"planned", "failed"}:
             return lesson["status"]
-        if not repo.claim_lesson_generation(conn, ctx.learner_id, lesson_id, cipher=ctx.cipher):
+        if not repo.claim_lesson_generation(conn, ctx.learner_id, lesson_id):
             return "generating"
 
         counter = _LessonStepCounter()
         try:
             lesson_progress.set_status(lesson_id, "generating", reset=True)
             # Ziyaretçinin plan başlığı ortak ilerleme panosuna girmez.
-            title = f": {lesson['title']}" if ctx.kind == "owner" else ""
+            title = f": {lesson['title']}"
             lesson_progress.add(lesson_id, "writing", f"Ders yazılıyor{title}")
             # Yazar hem özel sonuçları hem notu aynı izleme sınırı içinde okur.
             with traced_for(ctx), model_errors():
@@ -285,13 +285,13 @@ def generate_lesson(ctx: LearnerContext, course_id: int, lesson_id: int) -> str:
                     raise HTTPException(502, "Ders yazarı geçerli bir ders teslim etmedi. Tekrar deneyebilirsin.")
             repo.save_lesson_content(
                 conn, ctx.learner_id, lesson_id, submission.content,
-                adaptation_note=submission.adaptation_note, cipher=ctx.cipher,
+                adaptation_note=submission.adaptation_note,
             )
         except Exception as error:
             logger.warning("Ders üretimi tamamlanamadı (%s adım).", counter.steps)
             message = error.detail if isinstance(error, HTTPException) else "Ders hazırlanamadı. Tekrar deneyebilirsin."
             try:
-                repo.set_lesson_status(conn, ctx.learner_id, lesson_id, "failed", cipher=ctx.cipher, error=message)
+                repo.set_lesson_status(conn, ctx.learner_id, lesson_id, "failed", error=message)
             except LookupError:
                 lesson_progress.discard(lesson_id)
                 return "failed"
@@ -324,29 +324,29 @@ def start_generation(course_id: int, lesson_id: int, ctx: LearnerContext, *, inl
     """
     resume_reflection = None
     with learner_connection(ctx) as conn:
-        tree = repo.get_course_tree(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+        tree = repo.get_course_tree(conn, ctx.learner_id, course_id)
         _, lesson, index, ordered = _locate(tree, lesson_id)
         _check_generation(tree)
         _recover_interrupted(conn, ctx, lesson)
-        if not inline and ctx.kind == "owner" and lesson["status"] == "planned" and index:
+        if not inline and lesson["status"] == "planned" and index:
             previous = ordered[index - 1][1]
             if previous["progress_status"] == "completed" and not previous.get("reflection_finished"):
                 # Son quiz ile değerlendirici yarışırken elle başlatma eski profili kullanmasın.
                 args = (conn, ctx.learner_id, previous["id"])
-                states = repo.get_exercise_evaluations(*args, cipher=ctx.cipher)
+                states = repo.get_exercise_evaluations(*args)
                 if any(item["evaluation"] == "pending" for item in states.values()):
-                    with repo.lesson_transaction(conn, ctx.learner_id, course_id, previous["id"], cipher=ctx.cipher):
+                    with repo.lesson_transaction(conn, ctx.learner_id, course_id, previous["id"]):
                         for block_index, state in states.items():
                             if state["evaluation"] == "pending":
                                 _recover_evaluation(conn, ctx, previous["id"], block_index)
-                        states = repo.get_exercise_evaluations(*args, cipher=ctx.cipher)
+                        states = repo.get_exercise_evaluations(*args)
                 if any(item["evaluation"] == "pending" for item in states.values()):
                     raise HTTPException(409, "Önceki dersin değerlendirmesi sürüyor.")
                 # Değerlendirici arada tamamlandıysa güncel yansıtma işaretini gör.
-                current = repo.get_course_tree(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+                current = repo.get_course_tree(conn, ctx.learner_id, course_id)
                 _, previous, _, _ = _locate(current, previous["id"])
                 if previous.get("reflection_claimed") and not previous.get("reflection_finished"):
-                    content = repo.get_lesson_content(*args, cipher=ctx.cipher)
+                    content = repo.get_lesson_content(*args)
                     if content is not None and _evaluations_finished(content, states):
                         resume_reflection = previous["id"]
     if resume_reflection is not None:
@@ -410,7 +410,7 @@ def queue_reflection(ctx: LearnerContext, course_id: int, lesson_id: int, *, res
     sonraki ders başlatılırken iş yeniden kuyruğa alınabilir.
 
     Args:
-        ctx: İşi başlatan öğrencinin model ve şifreleme bağlamı.
+        ctx: İşi başlatan sahibin model ayarları.
         course_id: Tamamlanan dersin bağlı olduğu kurs.
         lesson_id: Başarıyla değerlendirilmiş tamamlanan ders.
         reserve_budget: İlk tamamlanma veya kurtarma için model bütçesinden yer ayırır.
@@ -469,18 +469,6 @@ def queue_reflection(ctx: LearnerContext, course_id: int, lesson_id: int, *, res
         logger.warning("Profil arka plan işi başlatılamadı.")
 
 
-def discard_reflections(learner_id: int) -> None:
-    """Silinen öğrencinin bekleyen işlerini ve kuyruktaki model bağlamlarını bırakır.
-
-    Çalışmaya başlamış bir iş kendi bağlantısını kapatır. Profil yazısı
-    öğrencinin varlığını yeniden doğruladığı için silinen kayıt geri gelmez.
-    """
-    with _design_workers_lock:
-        pending = _reflection_queue.pop(("reflect", learner_id), None)
-        if pending is not None:
-            pending.clear()
-
-
 def _reflect_and_prepare(ctx: LearnerContext, course_id: int, lesson_id: int) -> None:
     """Profili kaydeder ve sahip için hemen sonraki ders planlıysa onu üretir.
 
@@ -490,18 +478,11 @@ def _reflect_and_prepare(ctx: LearnerContext, course_id: int, lesson_id: int) ->
         lesson_id: Yansıtması tamamlanacak dersin kimliği.
     """
     with learner_connection(ctx) as conn:
-        if ctx.kind == "visitor":
-            try:
-                repo.get_learner_kind(conn, ctx.learner_id)
-            except LookupError:
-                return
-        memory.refresh_learner_model(conn, memory.get_store(), ctx.learner_id, reflect=make_reflector(ctx), cipher=ctx.cipher)
+        memory.refresh_learner_model(conn, memory.get_store(), ctx.learner_id, reflect=make_reflector(ctx))
         if not repo.finish_lesson_reflection(conn, ctx.learner_id, lesson_id):
             return
-        if ctx.kind != "owner":
-            return
         # Hemen sonraki dersin durumu ilerideki dersleri otomatik olarak açmaz.
-        tree = repo.get_course_tree(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+        tree = repo.get_course_tree(conn, ctx.learner_id, course_id)
         _, _, index, lessons = _locate(tree, lesson_id)
         if index + 1 == len(lessons):
             return
@@ -525,7 +506,7 @@ def _claim_if_ready(conn, ctx, lesson_id, content, progress) -> bool:
     """
     if progress != "completed":
         return False
-    states = repo.get_exercise_evaluations(conn, ctx.learner_id, lesson_id, cipher=ctx.cipher)
+    states = repo.get_exercise_evaluations(conn, ctx.learner_id, lesson_id)
     return _evaluations_finished(content, states) and repo.claim_lesson_reflection(conn, ctx.learner_id, lesson_id)
 
 
@@ -539,16 +520,17 @@ def _evaluations_finished(content, states) -> bool:
 def get_course(course_id: int, ctx: CurrentLearner) -> dict:
     """Kurs sayfasına müfredatı, kapsam raporunu ve gerekçeli ertelemeleri verir."""
     with learner_connection(ctx) as conn:
-        tree = repo.get_course_tree(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+        tree = repo.get_course_tree(conn, ctx.learner_id, course_id)
         path_info = None
         if (path_id := tree.get("path_id")) is not None:
-            path = repo.get_learning_paths(conn, ctx.learner_id, path_id, cipher=ctx.cipher)[0]
+            path = repo.get_learning_paths(conn, ctx.learner_id, path_id)[0]
             path_info = {
                 "path_id": path_id, "title": path["title"], "stage_index": tree["path_stage"],
                 "stage_count": len(path["path"]["stages"]),
             }
     return {
         "path": path_info,
+        "is_showcase": tree["is_showcase"],
         "title": tree["title"], "goal": tree["goal"], "scope_report": tree["scope_report"],
         "deferred": tree["deferred"],
         "modules": [
@@ -567,6 +549,18 @@ def get_course(course_id: int, ctx: CurrentLearner) -> dict:
     }
 
 
+class ShowcaseRequest(BaseModel):
+    """Sahibin kursu vitrine ekleme veya çıkarma tercihini taşır."""
+
+    flag: bool = Field(strict=True)
+
+
+@router.post("/{course_id}/showcase")
+def post_course_showcase(course_id: showcase.PublicId, request: ShowcaseRequest, ctx: CurrentLearner) -> dict:
+    """Doğrulanmış sahibin yayın tercihini ortak vitrin servisine iletir."""
+    return showcase.set_course_showcase(ctx, course_id, request.flag)
+
+
 @router.get("/{course_id}/lessons/{lesson_id}")
 def get_lesson(course_id: int, lesson_id: int, ctx: CurrentLearner) -> dict:
     """İlk açılışı kaydeder ve özel dersin öğrenciye açık alanlarını döndürür.
@@ -574,7 +568,7 @@ def get_lesson(course_id: int, lesson_id: int, ctx: CurrentLearner) -> dict:
     Args:
         course_id: Öğrencinin kursu.
         lesson_id: Görüntülenen ders.
-        ctx: Oturuma bağlı öğrenci ve varsa şifreleyicisi.
+        ctx: Kimliği doğrulanmış sahibin bağlamı.
 
     Returns:
         Cevap anahtarı çıkarılmış içerik, denemeler, ilerleme ve uyarlama notu.
@@ -583,7 +577,7 @@ def get_lesson(course_id: int, lesson_id: int, ctx: CurrentLearner) -> dict:
         HTTPException: Ders bulunamazsa veya hazır dersin içeriği yoksa.
     """
     with learner_connection(ctx) as conn:
-        tree = repo.get_course_tree(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+        tree = repo.get_course_tree(conn, ctx.learner_id, course_id)
         module, lesson, index, lessons = _locate(tree, lesson_id)
         _recover_interrupted(conn, ctx, lesson)
         status = lesson["status"]
@@ -591,14 +585,14 @@ def get_lesson(course_id: int, lesson_id: int, ctx: CurrentLearner) -> dict:
         reflect = False
         progress = lesson["progress_status"] or "not_started"
         if status == "ready":
-            with repo.lesson_transaction(conn, ctx.learner_id, course_id, lesson_id, cipher=ctx.cipher):
-                stored = repo.get_lesson_content(conn, ctx.learner_id, lesson_id, cipher=ctx.cipher)
+            with repo.lesson_transaction(conn, ctx.learner_id, course_id, lesson_id):
+                stored = repo.get_lesson_content(conn, ctx.learner_id, lesson_id)
                 if stored is None:
                     raise HTTPException(409, "Ders içeriği bulunamadı.")
                 content = public_view(stored)
-                history, submitted, progress = repo.get_lesson_activity(conn, ctx.learner_id, lesson_id, cipher=ctx.cipher)
+                history, submitted, progress = repo.get_lesson_activity(conn, ctx.learner_id, lesson_id)
                 attempts = {i: history.get(i, []) for i, block in enumerate(stored.blocks) if block.type == "quiz"}
-                evaluations = repo.get_exercise_evaluations(conn, ctx.learner_id, lesson_id, cipher=ctx.cipher)
+                evaluations = repo.get_exercise_evaluations(conn, ctx.learner_id, lesson_id)
                 exercise = {
                     i: evaluations.get(i, {"submitted": False, "evaluation": "none", "verdict": None, "feedback": None})
                     for i, block in enumerate(stored.blocks) if block.type == "exercise"
@@ -612,7 +606,7 @@ def get_lesson(course_id: int, lesson_id: int, ctx: CurrentLearner) -> dict:
                 chat_mode = _chat_mode(stored, submitted)
                 if progress == "not_started":
                     progress = "in_progress"
-                    repo.set_progress(conn, ctx.learner_id, lesson_id, progress, cipher=ctx.cipher)
+                    repo.set_progress(conn, ctx.learner_id, lesson_id, progress)
         else:
             with _design_workers_lock:
                 if ("lesson", lesson_id) in _design_workers:
@@ -645,7 +639,7 @@ def _interaction(ctx, course_id, lesson_id, *, check_completion=False, check_eva
     etkileşim, dersin bitişi ve kurtarmayı sağlayan yansıtma işareti korunur.
 
     Args:
-        ctx: Ders sahibinin kimlik ve şifreleme bağlamı.
+        ctx: Ders sahibinin kimliği.
         course_id: Dersin ait olması gereken kurs.
         lesson_id: İşlem sırasında kilitlenen ders.
         check_completion: Quiz ve gönderim koşulları sağlandıysa ilerlemeyi bitir.
@@ -660,14 +654,14 @@ def _interaction(ctx, course_id, lesson_id, *, check_completion=False, check_eva
     completed, reflect = False, False
     with learner_connection(ctx) as conn:
         try:
-            with repo.lesson_transaction(conn, ctx.learner_id, course_id, lesson_id, cipher=ctx.cipher):
-                content = repo.get_lesson_content(conn, ctx.learner_id, lesson_id, cipher=ctx.cipher)
+            with repo.lesson_transaction(conn, ctx.learner_id, course_id, lesson_id):
+                content = repo.get_lesson_content(conn, ctx.learner_id, lesson_id)
                 if content is None:
                     raise HTTPException(409, "Ders içeriği bulunamadı.")
                 yield conn, content
                 if check_completion or check_evaluation:
                     attempts, submitted, progress = repo.get_lesson_activity(
-                        conn, ctx.learner_id, lesson_id, cipher=ctx.cipher,
+                        conn, ctx.learner_id, lesson_id,
                     )
                     if check_completion and progress != "completed":
                         quizzes = {index for index, block in enumerate(content.blocks) if block.type == "quiz"}
@@ -678,14 +672,14 @@ def _interaction(ctx, course_id, lesson_id, *, check_completion=False, check_eva
                         completed = bool(exercises) and quizzes <= solved and exercises <= submitted
                         if completed:
                             # Arayüz gönderimle dersi bitirir. Yansıtma için sonuçların kaydı da gerekir.
-                            repo.set_progress(conn, ctx.learner_id, lesson_id, "completed", cipher=ctx.cipher)
+                            repo.set_progress(conn, ctx.learner_id, lesson_id, "completed")
                             progress = "completed"
                     reflect = _claim_if_ready(conn, ctx, lesson_id, content, progress)
         except repo.LessonConflict as error:
             raise HTTPException(409, str(error)) from None
         if completed:
             try:
-                memory.refresh_learner_model(conn, memory.get_store(), ctx.learner_id, cipher=ctx.cipher)
+                memory.refresh_learner_model(conn, memory.get_store(), ctx.learner_id)
             except Exception as error:
                 logger.warning("Öğrenci modeli yenilenemedi (%s).", type(error).__name__)
     # Arka plan işinin okuduğu değerlendirme olayı ve tekil işaret artık commit edilmiş durumda.
@@ -703,7 +697,7 @@ def answer_quiz(course_id: int, lesson_id: int, request: QuizRequest, ctx: Curre
         if block.type != "quiz" or request.chosen_option >= len(block.options):
             raise HTTPException(422, "Geçerli bir quiz seçeneği seç.")
         return repo.record_quiz_attempt(
-            conn, ctx.learner_id, lesson_id, request.block_index, request.chosen_option, cipher=ctx.cipher,
+            conn, ctx.learner_id, lesson_id, request.block_index, request.chosen_option,
         )
 
 
@@ -713,10 +707,10 @@ def reveal_code(course_id: int, lesson_id: int, request: PredictionRequest, ctx:
     with _interaction(ctx, course_id, lesson_id) as (conn, content):
         if request.block_index >= len(content.blocks) or not isinstance(content.blocks[request.block_index], CodeBlock):
             raise HTTPException(422, "Geçerli bir kod bloğu seç.")
-        if not repo.has_code_prediction(conn, ctx.learner_id, lesson_id, request.block_index, cipher=ctx.cipher):
+        if not repo.has_code_prediction(conn, ctx.learner_id, lesson_id, request.block_index):
             repo.log_event(
                 conn, ctx.learner_id, "code_prediction", request.model_dump(),
-                course_id=course_id, lesson_id=lesson_id, cipher=ctx.cipher,
+                course_id=course_id, lesson_id=lesson_id,
             )
         return {"explanation": content.blocks[request.block_index].explanation}
 
@@ -730,16 +724,16 @@ def submit_exercise(course_id: int, lesson_id: int, request: ExerciseRequest, ct
     try:
         with _interaction(ctx, course_id, lesson_id, check_completion=True) as (conn, content):
             _exercise_block(content, index)
-            _, submitted, _ = repo.get_lesson_activity(conn, ctx.learner_id, lesson_id, cipher=ctx.cipher)
+            _, submitted, _ = repo.get_lesson_activity(conn, ctx.learner_id, lesson_id)
             if index in submitted:
                 return {"status": "submitted", "note": _EXERCISE_NOTE}
             limit_model_operation(ctx)
             repo.add_exercise_submission(
-                conn, ctx.learner_id, lesson_id, index, request.answer, cipher=ctx.cipher,
+                conn, ctx.learner_id, lesson_id, index, request.answer,
             )
             reserved = _reserve_evaluation(job)
             if not reserved:
-                repo.set_exercise_evaluation(conn, ctx.learner_id, lesson_id, index, "failed", cipher=ctx.cipher)
+                repo.set_exercise_evaluation(conn, ctx.learner_id, lesson_id, index, "failed")
     except BaseException:
         if reserved:
             _release_background_job(job)
@@ -776,13 +770,13 @@ def _recover_evaluation(conn, ctx, lesson_id, block_index) -> bool:
     with _design_workers_lock:
         if _evaluation_job(lesson_id, block_index) in _design_workers:
             return False
-    return repo.set_exercise_evaluation(conn, ctx.learner_id, lesson_id, block_index, "failed", cipher=ctx.cipher)
+    return repo.set_exercise_evaluation(conn, ctx.learner_id, lesson_id, block_index, "failed")
 
 
 def _fail_evaluation(ctx, course_id, lesson_id, block_index):
     """Bekleyen cevabı hata içeriğini saklamadan yeniden denenebilir yapar."""
     with _interaction(ctx, course_id, lesson_id) as (conn, _):
-        repo.set_exercise_evaluation(conn, ctx.learner_id, lesson_id, block_index, "failed", cipher=ctx.cipher)
+        repo.set_exercise_evaluation(conn, ctx.learner_id, lesson_id, block_index, "failed")
 
 
 def _start_evaluation(ctx, course_id, lesson_id, block_index) -> bool:
@@ -802,19 +796,19 @@ def evaluate_exercise(ctx: LearnerContext, course_id: int, lesson_id: int, block
     """Bekleyen cevabı kaynaklarıyla değerlendirir ve terminal durumu commit eder.
 
     Args:
-        ctx: Cevabı gönderen öğrencinin sağlayıcı ve şifreleme bağlamı.
+        ctx: Cevabı gönderen sahibin model ayarları.
         course_id: Alıştırmanın kaynak koleksiyonunu belirleyen kurs.
         lesson_id: Alıştırmanın dersi.
         block_index: Değerlendirilecek alıştırmanın blok indeksi.
     """
     try:
         with learner_connection(ctx) as conn:
-            tree = repo.get_course_tree(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+            tree = repo.get_course_tree(conn, ctx.learner_id, course_id)
             _locate(tree, lesson_id)
-            content = repo.get_lesson_content(conn, ctx.learner_id, lesson_id, cipher=ctx.cipher)
+            content = repo.get_lesson_content(conn, ctx.learner_id, lesson_id)
             exercise = _exercise_block(content, block_index)
             submission = repo.get_pending_exercise_answer(
-                conn, ctx.learner_id, lesson_id, block_index, cipher=ctx.cipher,
+                conn, ctx.learner_id, lesson_id, block_index,
             )
             if submission is None:
                 return
@@ -827,10 +821,10 @@ def evaluate_exercise(ctx: LearnerContext, course_id: int, lesson_id: int, block
             with _interaction(ctx, course_id, lesson_id, check_evaluation=True) as (writer, _):
                 repo.save_exercise_feedback(
                     writer, ctx.learner_id, submission_id, result.verdict, result.feedback,
-                    misconception=result.misconception, cipher=ctx.cipher,
+                    misconception=result.misconception,
                 )
             try:
-                memory.refresh_learner_model(conn, memory.get_store(), ctx.learner_id, cipher=ctx.cipher)
+                memory.refresh_learner_model(conn, memory.get_store(), ctx.learner_id)
             except Exception as error:
                 logger.warning("Öğrenci modeli yenilenemedi (%s).", type(error).__name__)
     except Exception as error:
@@ -847,7 +841,7 @@ def retry_evaluation(ctx: LearnerContext, course_id: int, lesson_id: int, block_
             _exercise_block(content, block_index)
             _recover_evaluation(conn, ctx, lesson_id, block_index)
             if not repo.set_exercise_evaluation(
-                conn, ctx.learner_id, lesson_id, block_index, "pending", cipher=ctx.cipher,
+                conn, ctx.learner_id, lesson_id, block_index, "pending",
             ):
                 raise HTTPException(409, "Yalnız başarısız değerlendirme yeniden denenebilir.")
             limit_model_operation(ctx)
@@ -886,30 +880,30 @@ def chat_send(ctx: LearnerContext, course_id: int, lesson_id: int, message: str)
     if not isinstance(message, str) or not 1 <= len(message) <= 1000 or not message.strip():
         raise HTTPException(422, "Sohbet mesajı 1–1000 karakter olmalı.")
     with learner_connection(ctx) as conn:
-        tree = repo.get_course_tree(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+        tree = repo.get_course_tree(conn, ctx.learner_id, course_id)
         module, lesson, _, _ = _locate(tree, lesson_id)
         # Ders kimlikleri küresel olarak benzersizdir. Bağlantı kapanınca kilit bırakılır.
         if not conn.execute("SELECT pg_try_advisory_lock(%s, %s)", (_CHAT_TURN_LOCK, lesson_id)).fetchone()[0]:
             raise HTTPException(409, "Bu ders için bir sohbet cevabı hazırlanıyor.")
         try:
-            with repo.lesson_transaction(conn, ctx.learner_id, course_id, lesson_id, cipher=ctx.cipher):
-                content = repo.get_lesson_content(conn, ctx.learner_id, lesson_id, cipher=ctx.cipher)
+            with repo.lesson_transaction(conn, ctx.learner_id, course_id, lesson_id):
+                content = repo.get_lesson_content(conn, ctx.learner_id, lesson_id)
                 if content is None:
                     raise HTTPException(409, "Ders içeriği bulunamadı.")
-                _, submitted, _ = repo.get_lesson_activity(conn, ctx.learner_id, lesson_id, cipher=ctx.cipher)
+                _, submitted, _ = repo.get_lesson_activity(conn, ctx.learner_id, lesson_id)
                 mode = _chat_mode(content, submitted)
                 submission = repo.get_exercise_submission(
-                    conn, ctx.learner_id, lesson_id, min(submitted), cipher=ctx.cipher,
+                    conn, ctx.learner_id, lesson_id, min(submitted),
                 ) if mode == "normal" and submitted else None
                 limit_model_operation(ctx)
-                repo.record_chat_question(conn, ctx.learner_id, lesson_id, message, cipher=ctx.cipher)
+                repo.record_chat_question(conn, ctx.learner_id, lesson_id, message)
         except repo.LessonConflict as error:
             raise HTTPException(409, str(error)) from None
 
         checkpointer = memory.checkpointer_for(conn, ctx.learner_id)
         config = _chat_config(tree, lesson_id)
         store = memory.get_store()
-        learner_model = memory.get_learner_model(conn, store, ctx.learner_id, cipher=ctx.cipher)
+        learner_model = memory.get_learner_model(conn, store, ctx.learner_id)
         inputs = lesson_chat_context(
             content, lesson["objective"], tree["glossary"], next(iter(learner_prompt_parts(learner_model)), ""),
         )
@@ -937,13 +931,6 @@ def chat_send(ctx: LearnerContext, course_id: int, lesson_id: int, message: str)
         finally:
             if run.store is not None:
                 run.store._engine.dispose()
-            if ctx.kind == "visitor":
-                try:
-                    with conn.transaction():
-                        repo.get_learner_kind(conn, ctx.learner_id, key_share=True)
-                except LookupError:
-                    memory.delete_learner_threads(checkpointer, [config["configurable"]["thread_id"]])
-                    raise
     turn = last[0]
     return {"answer": turn["content"], "sources": turn["sources"], "mode": turn["mode"]}
 
@@ -951,7 +938,7 @@ def chat_send(ctx: LearnerContext, course_id: int, lesson_id: int, message: str)
 def chat_history(ctx: LearnerContext, course_id: int, lesson_id: int) -> list[dict]:
     """Öğrencinin ders sohbetindeki kullanıcı ve asistan mesajlarını döndürür."""
     with learner_connection(ctx) as conn:
-        tree = repo.get_course_tree(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+        tree = repo.get_course_tree(conn, ctx.learner_id, course_id)
         _locate(tree, lesson_id)
         checkpointer = memory.checkpointer_for(conn, ctx.learner_id)
         checkpoint = checkpointer.get(_chat_config(tree, lesson_id))

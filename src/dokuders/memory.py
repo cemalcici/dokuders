@@ -10,19 +10,16 @@ from typing import TYPE_CHECKING, Annotated, Literal
 from uuid import uuid4
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
-from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.base import BaseStore
 from psycopg import Connection
 from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
-from pydantic import AfterValidator, BaseModel, Field, ValidationError
+from pydantic import AfterValidator, BaseModel, Field
 
 from dokuders.config import get_pg_dsn
-from dokuders.crypto import LearnerCipher, is_sealed, require_cipher
 from dokuders.db.repo import design_thread_id, events_since, get_learner_kind
 from dokuders.learners import BackgroundSummary
-from dokuders.teaching_notes import NOTE_KEY, notes_namespace
 
 if TYPE_CHECKING:
     from langgraph.store.postgres import PostgresStore
@@ -40,8 +37,7 @@ _LEARNER_PROMPT_TAGS = re.compile(
     r"|olaylar|ogretme\s*_\s*notlari)\s*>",
     re.IGNORECASE,
 )
-# İlk çağrılar eşzamanlı olsa bile aynı ziyaretçi deposunu döndür.
-_VISITOR_CHECKPOINTER = InMemorySaver()
+# İlk çağrılar aynı PostgreSQL deposunu paylaşır.
 _OWNER_CHECKPOINTER_LOCK = Lock()
 
 
@@ -164,20 +160,6 @@ def setup_store() -> None:
 
 
 @lru_cache
-def get_visitor_checkpointer() -> InMemorySaver:
-    """Ziyaretçi checkpoint'lerini diske yazmadan süreç belleğinde saklar.
-
-    Aynı depo, yarıda kalan kurs oluşturma çalışmasının sonraki HTTP
-    isteğinde sürmesini sağlar. Sunucu yeniden başlatılırsa ziyaretçinin
-    tamamlanmamış kurs oluşturma çalışması kaybolur. F14'te 7 günlük TTL
-    temizliği, süresi dolan ziyaretçilerin checkpoint'lerini
-    `delete_learner_threads` ile silerek bellek kullanımını sınırlar.
-    """
-    # shortcut: Yeniden başlatmada yarım çalışma kaybolur, deneme sonrası kalıcılığı yeniden değerlendir.
-    return _VISITOR_CHECKPOINTER
-
-
-@lru_cache
 def _get_owner_checkpointer() -> BaseCheckpointSaver:
     """Sahip için mevcut havuzu kullanır ve ilk kullanımda checkpoint tablolarını kurar."""
     from langgraph.checkpoint.postgres import PostgresSaver
@@ -188,96 +170,28 @@ def _get_owner_checkpointer() -> BaseCheckpointSaver:
 
 
 def checkpointer_for(conn: Connection, learner_id: int) -> BaseCheckpointSaver:
-    """Veritabanındaki öğrenci türüne göre bellek içi veya PostgreSQL deposunu döndürür."""
-    kind = get_learner_kind(conn, learner_id)
-    if kind == "visitor":
-        return get_visitor_checkpointer()
-    if kind == "owner":
-        with _OWNER_CHECKPOINTER_LOCK:
-            return _get_owner_checkpointer()
-    raise ValueError("Öğrenci türü geçersiz.")
+    """Sahibin kalıcı checkpoint deposunu ilk bağlantıyı sıralayarak döndürür."""
+    with _OWNER_CHECKPOINTER_LOCK:
+        return _get_owner_checkpointer()
 
 
 def get_learner_model(
-    conn: Connection, store: BaseStore, learner_id: int, *, cipher: LearnerCipher | None = None,
+    conn: Connection, store: BaseStore, learner_id: int,
 ) -> LearnerModel:
-    """Store'daki öğrenci modelini doğrular ve gerekirse bellekte açar.
+    """Sahibin öğrenci modelini doğrular ve ilk kullanımda boş model verir.
 
-    Öğrenci türünü veritabanından okur. Ziyaretçi için boş Store bile
-    anahtarsız okunamaz.
-
-    Args:
-        conn: Açık PostgreSQL bağlantısı.
-        store: Kurslar arası öğrenci modelinin LangGraph Store'u.
-        learner_id: Modelin ait olduğu öğrenci.
-        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
-
-    Returns:
-        Açılan öğrenci modeli veya kayıt yoksa boş model.
-
-    Raises:
-        LookupError: Öğrenci bulunamazsa.
-        ValueError: Tür, şifreleyici veya ziyaretçi modeli geçersizse.
-        DecryptError: Ziyaretçi modeli açılamazsa.
+    Store ad alanı mevcut kurslardan türetilen profilin aynı kimlikle
+    okunmasını sağlar. Şemaya uymayan kayıt doğrulama hatası üretir.
     """
-    # Veriye erişmeden önce tür ve şifreleyici uyumunu denetle.
-    require_cipher(get_learner_kind(conn, learner_id), learner_id, cipher, writing=False)
+    get_learner_kind(conn, learner_id)
     item = store.get(("learner", str(learner_id)), _LEARNER_KEY)
-    if item is None:
-        return LearnerModel()
-
-    # Şifreli zarf, doğrulanmadan boş bir model olarak yorumlanmamalı.
-    if cipher is None and is_sealed(item.value):
-        raise ValueError("Ziyaretçi verisi şifresiz okunamaz.")
-    value = cipher.open_json(item.value, "store.learner_model") if cipher else item.value
-    try:
-        return LearnerModel.model_validate(value)
-    except ValidationError:
-        if cipher:
-            raise ValueError("ziyaretçi içeriği doğrulanamadı") from None
-        raise
+    return LearnerModel() if item is None else LearnerModel.model_validate(item.value)
 
 
-def put_learner_model(
-    conn: Connection, store: BaseStore, learner_id: int, model: LearnerModel, *, cipher: LearnerCipher | None = None,
-) -> None:
-    """Öğrenci modelini kurslar arası tek Store anahtarına yazar.
-
-    Veritabanındaki öğrenci türü, tek Store yazısından önce şifrelemenin
-    gerekip gerekmediğini belirler.
-
-    Args:
-        conn: Açık PostgreSQL bağlantısı.
-        store: Kurslar arası öğrenci modelinin LangGraph Store'u.
-        learner_id: Modelin ait olduğu öğrenci.
-        model: Kaydedilecek öğrenci modeli.
-        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
-
-    Raises:
-        LookupError: Öğrenci bulunamazsa.
-        ValueError: Tür veya şifreleyici uygun değilse.
-    """
-    # Ziyaretçi modelinin yalnız şifreli zarfını Store'a gönder.
-    require_cipher(get_learner_kind(conn, learner_id), learner_id, cipher, writing=True)
-    value = model.model_dump(mode="json")
-    if cipher:
-        value = cipher.seal_json(value, "store.learner_model")
-    store.put(("learner", str(learner_id)), _LEARNER_KEY, value)
-
-
-def tracing_allowed(learner_kind: str) -> bool:
-    """Yalnız sahip için izlemeye izin verir.
-
-    F07 ve sonraki ajan çalıştırmaları Phoenix/OpenTelemetry callback'lerini
-    bağlamadan önce bu denetimi yapmalı. Ziyaretçi prompt'ları Phoenix'e ulaşmamalı.
-    """
-    return learner_kind == "owner"
-
-
-def delete_learner_memory(store: BaseStore, learner_id: int) -> None:
-    """Öğrencinin türetilmiş modelini ve öğretme notunu Store’dan siler."""
-    store.delete(("learner", str(learner_id)), _LEARNER_KEY)
-    store.delete(notes_namespace(learner_id), NOTE_KEY)
+def put_learner_model(conn: Connection, store: BaseStore, learner_id: int, model: LearnerModel) -> None:
+    """Doğrulanmış profili sahibin kurslar arası Store anahtarında saklar."""
+    get_learner_kind(conn, learner_id)
+    store.put(("learner", str(learner_id)), _LEARNER_KEY, model.model_dump(mode="json"))
 
 
 def delete_learner_threads(checkpointer: BaseCheckpointSaver, thread_ids: list[str]) -> None:
@@ -476,7 +390,7 @@ def apply_background_import(model: LearnerModel, event: dict) -> None:
         ))
 
 
-def _apply_learner_events(model: LearnerModel, events: list[dict], *, visitor: bool) -> None:
+def _apply_learner_events(model: LearnerModel, events: list[dict]) -> None:
     """Özgeçmiş beyanlarını ve öğrenci düzeltmelerini olay sırasıyla işler.
 
     Düzeltmeler aynı gruptaki yeni beyanları da hedefleyebildiği için olaylar
@@ -487,10 +401,6 @@ def _apply_learner_events(model: LearnerModel, events: list[dict], *, visitor: b
     Args:
         model: Bu yenilemeye ait değiştirilebilir model kopyası.
         events: Kimlik sırasındaki yeni öğrenme olayları.
-        visitor: Olaylar ziyaretçiye aitse doğru.
-
-    Raises:
-        ValueError: Ziyaretçinin açılmış özgeçmiş beyanı şemaya uymuyorsa.
     """
     observations = {observation.id: observation for observation in model.observations}
     for event in events:
@@ -500,9 +410,7 @@ def _apply_learner_events(model: LearnerModel, events: list[dict], *, visitor: b
             count = len(model.observations)
             try:
                 apply_background_import(model, event)
-            except (KeyError, ValueError, TypeError) as error:
-                if visitor and isinstance(error, ValidationError):
-                    raise ValueError("ziyaretçi içeriği doğrulanamadı") from None
+            except (KeyError, ValueError, TypeError):
                 logger.warning("%s kimlikli özgeçmiş beyanı geçersiz ve atlandı.", event_id)
             observations.update((item.id, item) for item in model.observations[count:])
             continue
@@ -564,14 +472,13 @@ def _known_evidence(conn: Connection, learner_id: int, update: ProfileUpdate, wa
     return {row["id"]: row["kind"] for row in rows}
 
 
-def _refresh_computed(conn, store, learner_id, cipher) -> LearnerModel:
+def _refresh_computed(conn, store, learner_id) -> LearnerModel:
     """Hakimiyeti ve öğrenci düzeltmelerini kısa bir Store yazısıyla günceller.
 
     Args:
         conn: Transaction dışında bulunan öğrenci bağlantısı.
         store: Profilin LangGraph Store'u.
         learner_id: Yenilenecek öğrencinin kimliği.
-        cipher: Ziyaretçi verisini açan şifreleyici.
 
     Returns:
         Commit edilmiş olaylardan hesaplanan güncel model.
@@ -583,8 +490,8 @@ def _refresh_computed(conn, store, learner_id, cipher) -> LearnerModel:
     with conn.transaction():
         # Store yazılarını ve silmeyle yarışı yalnız hesaplama süresince sırala.
         conn.execute("SELECT pg_advisory_xact_lock(%s, %s)", (_LEARNER_REFRESH_LOCK, learner_id))
-        kind = get_learner_kind(conn, learner_id, key_share=True)
-        model = get_learner_model(conn, store, learner_id, cipher=cipher)
+        get_learner_kind(conn, learner_id, key_share=True)
+        model = get_learner_model(conn, store, learner_id)
         # İlk sorgudan sonra eklenen olaylar bir sonraki yenilemede işlenebilir.
         latest = conn.execute(
             "SELECT max(id) AS watermark FROM learning_events WHERE learner_id = %s", (learner_id,),
@@ -594,14 +501,14 @@ def _refresh_computed(conn, store, learner_id, cipher) -> LearnerModel:
         if watermark is None or watermark <= model.last_event_id:
             return model
         while model.last_event_id < watermark:
-            events = events_since(conn, learner_id, model.last_event_id, cipher=cipher)
+            events = events_since(conn, learner_id, model.last_event_id)
             events = [event for event in events if event["id"] <= watermark]
             if not events:
                 break
             model = apply_mastery(model, events)
-            _apply_learner_events(model, events, visitor=kind == "visitor")
+            _apply_learner_events(model, events)
             model.last_event_id = events[-1]["id"]
-        put_learner_model(conn, store, learner_id, model, cipher=cipher)
+        put_learner_model(conn, store, learner_id, model)
         return model
 
 
@@ -611,7 +518,7 @@ def _observation_text_key(text: str) -> str:
     return " ".join(text.casefold().replace("i\u0307", "i").split())
 
 
-def _save_reflection(conn, store, learner_id, cipher, events, update) -> LearnerModel:
+def _save_reflection(conn, store, learner_id, events, update) -> LearnerModel:
     """Öneriyi güncel modele, öğrencinin arada yaptığı düzeltmeleri koruyarak işler.
 
     Kilitli veya emekli gözlemin yeniden eklenmesini önlemek için kod yalnız
@@ -622,7 +529,6 @@ def _save_reflection(conn, store, learner_id, cipher, events, update) -> Learner
         conn: Öğrenciye ait açık bağlantı.
         store: Modeli saklayan LangGraph Store.
         learner_id: Öneri ve kanıtların ait olduğu öğrenci.
-        cipher: Ziyaretçi verisini açan şifreleyici.
         events: Bu yansıtmanın geçtiği sıralı olay aralığı.
         update: Ajan önerisi, iki şema denemesi tükendiyse veya yansıtılabilir olay yoksa None.
 
@@ -637,7 +543,7 @@ def _save_reflection(conn, store, learner_id, cipher, events, update) -> Learner
         # LLM sürerken yapılan düzeltmeler dahil son modeli yeniden oku.
         conn.execute("SELECT pg_advisory_xact_lock(%s, %s)", (_LEARNER_REFRESH_LOCK, learner_id))
         get_learner_kind(conn, learner_id, key_share=True)
-        model = get_learner_model(conn, store, learner_id, cipher=cipher)
+        model = get_learner_model(conn, store, learner_id)
         if update is not None:
             locked = {item.id for item in model.observations if item.locked_by_learner}
             protected_texts = {
@@ -660,14 +566,13 @@ def _save_reflection(conn, store, learner_id, cipher, events, update) -> Learner
             except ValueError:
                 logger.warning("%s–%s kimlik aralığındaki olaylarda yansıtma atlandı.", events[0]["id"], watermark)
         model.last_reflected_event_id = watermark
-        put_learner_model(conn, store, learner_id, model, cipher=cipher)
+        put_learner_model(conn, store, learner_id, model)
         return model
 
 
 def refresh_learner_model(
     conn: Connection, store: BaseStore, learner_id: int,
     reflect: Callable[[LearnerModel, list[dict]], ProfileUpdate] | None = None,
-    *, cipher: LearnerCipher | None = None,
 ) -> LearnerModel:
     """Hesaplanan profili yeniler ve istenirse bağımsız olay konumundan yansıtır.
 
@@ -681,29 +586,28 @@ def refresh_learner_model(
         store: Kurslar arası öğrenci modelinin LangGraph Store'u.
         learner_id: Modeli yenilenecek öğrencinin kimliği.
         reflect: Varsa model ve olaylardan gözlem işlemleri üreten işlev.
-        cipher: Ziyaretçinin istek için türetilmiş şifreleyicisi.
 
     Returns:
         Store'a kaydedilen model veya yeni olay yoksa mevcut model.
 
     Raises:
-        ValueError: Açık transaction varsa, şifreleyici veya içerik geçersizse.
+        ValueError: Açık transaction varsa, içerik geçersizse.
         LookupError: Öğrenci bulunamazsa.
     """
     if conn.info.transaction_status != TransactionStatus.IDLE:
         raise ValueError("Öğrenci modelini commit sonrasında, transaction dışındaki bir bağlantıyla yenileyin.")
     if reflect is None:
-        return _refresh_computed(conn, store, learner_id, cipher)
+        return _refresh_computed(conn, store, learner_id)
 
     # Bağlantı kilidi yalnız başka yansıtıcıları bekletir. LLM çağrısında transaction açık kalmaz.
     with conn.transaction():
         conn.execute("SELECT pg_advisory_lock(%s, %s)", (_REFLECTION_LOCK, learner_id))
     try:
-        model = _refresh_computed(conn, store, learner_id, cipher)
+        model = _refresh_computed(conn, store, learner_id)
         with conn.transaction():
             # shortcut: Uzun birikimde en yeni 500 olay bilinir, daha eski olaylar için toplu yansıtma ekle.
             events = events_since(
-                conn, learner_id, model.last_reflected_event_id, through_id=model.last_event_id, cipher=cipher,
+                conn, learner_id, model.last_reflected_event_id, through_id=model.last_event_id,
             )
         if not events:
             return model
@@ -718,7 +622,7 @@ def refresh_learner_model(
             except ReflectionOutputError:
                 # shortcut: İki geçersiz şema çıktısından sonra aralık geçilir, gerekirse aralık bazlı yeniden oynatma ekle.
                 logger.warning("%s–%s kimlik aralığındaki olaylarda yansıtma atlandı.", events[0]["id"], events[-1]["id"])
-        return _save_reflection(conn, store, learner_id, cipher, events, update)
+        return _save_reflection(conn, store, learner_id, events, update)
     finally:
         try:
             with conn.transaction():

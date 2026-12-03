@@ -16,8 +16,8 @@ config = rx.Config(
     disable_plugins=[rx.plugins.SitemapPlugin],
     # Oturum bağlamı ve arka uca özel değerler diske yazılmaz.
     state_manager_mode=rx.constants.StateManagerMode.MEMORY,
-    # Bellek yöneticisi de bu süreyi kullanır: 30 dk işlem olmayan sekmenin state'i (oturum ve BYOK
-    # anahtarı dahil) bellekten bırakılır. Varsayılan 1 saattir; gizlilik metni bu değere dayanır.
+    # Bellek yöneticisi de bu süreyi kullanır: 30 dk işlem olmayan sekmenin durumunu ve
+    # sunucu belleğindeki sahip anahtarını bırakır.
     redis_token_expiration=30 * 60,
     **({"api_url": api_url} if (api_url := os.getenv("DOKUDERS_API_URL")) else {}),
 )

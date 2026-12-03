@@ -170,7 +170,7 @@ def recorded_answers(conn, ctx: LearnerContext, course_id: int, course: dict, st
         number: item["answer"]
         for number, item in enumerate(state.values.get("grilling_answers", []), start=1)
     }
-    for row in repo.grilling_answers(conn, ctx.learner_id, course_id, course["thread_id"], cipher=ctx.cipher):
+    for row in repo.grilling_answers(conn, ctx.learner_id, course_id, course["thread_id"]):
         item = row["payload"]
         answers.setdefault(item["number"], item["answer"])
     return answers
@@ -188,18 +188,12 @@ def next_step(conn, ctx: LearnerContext, course_id: int, state, answers: dict[in
         return {"status": "resuming", "answer": answers.get(number), "resume_url": f"/courses/{course_id}/resume"}
 
     restart_url = f"/courses/{course_id}/restart"
-    if not state.values and ctx.kind == "visitor":
-        return {
-            "status": "expired", "message": "Görüşme oturumunun süresi doldu. Görüşmeyi yeniden başlatabilirsin.",
-            "restart_url": restart_url,
-        }
-
     brief = finished_brief(state.values.get("messages", []))
     if brief is not None:
         try:
             return start_design(
                 ctx, course_id, reset=True,
-                prepare=lambda: repo.save_course_brief(conn, ctx.learner_id, course_id, brief, cipher=ctx.cipher),
+                prepare=lambda: repo.save_course_brief(conn, ctx.learner_id, course_id, brief),
             )
         except ValueError:
             return {
@@ -217,16 +211,16 @@ def run_course(conn, ctx: LearnerContext, course_id: int, course: dict, graph, r
     thread_id = course["thread_id"]
     try:
         if refresh:
-            memory.refresh_learner_model(conn, memory.get_store(), ctx.learner_id, cipher=ctx.cipher)
+            memory.refresh_learner_model(conn, memory.get_store(), ctx.learner_id)
         state = invoke_grilling(graph, run, ctx, payload)
         with course_lock(conn, ctx):
-            current = repo.get_course_grilling(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+            current = repo.get_course_grilling(conn, ctx.learner_id, course_id)
             answers = recorded_answers(conn, ctx, course_id, current, state)
             return next_step(conn, ctx, course_id, state, answers)
     finally:
         with course_lock(conn, ctx):
             try:
-                repo.get_course_grilling(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+                repo.get_course_grilling(conn, ctx.learner_id, course_id)
             except LookupError:
                 # Silme, model dönmeden önce gerçekleştiyse son checkpoint yazısını da temizle.
                 memory.delete_learner_threads(graph.checkpointer, [thread_id])
@@ -241,11 +235,11 @@ def initial_payload(conn, ctx: LearnerContext, course: dict, course_id: int) -> 
     onaylı rotadan alınır ve önceki atlanmayan aşamanın kursu varsa F15
     ertelemeleri de okunur. Yeniden başlayan görüşme aynı bağlamı alır.
     """
-    model = memory.get_learner_model(conn, memory.get_store(), ctx.learner_id, cipher=ctx.cipher)
-    history = repo.learner_course_history(conn, ctx.learner_id, cipher=ctx.cipher, exclude_course_id=course_id)
+    model = memory.get_learner_model(conn, memory.get_store(), ctx.learner_id)
+    history = repo.learner_course_history(conn, ctx.learner_id, exclude_course_id=course_id)
     message = first_message(model, course["goal"], course["source_slug"], course_history=history)
     if (path_id := course.get("path_id")) is not None:
-        path = repo.get_learning_paths(conn, ctx.learner_id, path_id, cipher=ctx.cipher)[0]["path"]
+        path = repo.get_learning_paths(conn, ctx.learner_id, path_id)[0]["path"]
         index = course["path_stage"]
         stage = path["stages"][index]
         earlier = path["stages"][:index]
@@ -254,7 +248,7 @@ def initial_payload(conn, ctx: LearnerContext, course: dict, course_id: int) -> 
         if previous is not None:
             links = repo.path_course_states(conn, ctx.learner_id, path_id).get(path_id, {})
             if link := links.get(previous):
-                tree = repo.get_course_tree(conn, ctx.learner_id, link["id"], cipher=ctx.cipher)
+                tree = repo.get_course_tree(conn, ctx.learner_id, link["id"])
                 deferred = [item["topic"] for item in tree["deferred"]]
         data = {
             "rota_hedefi": path["goal"], "rota_seviyesi": path["level"],
@@ -311,7 +305,7 @@ def start_course(
                     course_id = repo.create_course(
                         conn, ctx.learner_id, title="Yeni kurs", goal=request.goal, source_slug=request.source_slug,
                         thread_id=course["thread_id"], embedding_model=config.EMBEDDING_MODEL,
-                        llm_model=ctx.llm_model, cipher=ctx.cipher, **link,
+                        llm_model=ctx.llm_model, **link,
                     )
                 except repo.PathUnavailableError:
                     raise HTTPException(409, "Rota artık başlatılabilir durumda değil.") from None
@@ -337,7 +331,7 @@ def start_course(
             try:
                 with course_lock(conn, ctx):
                     memory.delete_learner_threads(graph.checkpointer, [course["thread_id"]])
-                    repo.discard_failed_course_start(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+                    repo.discard_failed_course_start(conn, ctx.learner_id, course_id)
             except Exception as cleanup_error:
                 logger.warning("Başarısız kurs başlangıcı temizlenemedi (%s).", type(cleanup_error).__name__)
             raise
@@ -348,7 +342,7 @@ def course_step(course_id: int, ctx: LearnerContext, *, answer: AnswerRequest | 
     """Güncel adımı okur veya bekleyen işi tek bir çalıştırıcıya verir."""
     with learner_connection(ctx) as conn:
         with course_lock(conn, ctx):
-            course = repo.get_course_grilling(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+            course = repo.get_course_grilling(conn, ctx.learner_id, course_id)
             if course["brief"] is not None:
                 return {"status": "designing"}
             ctx = replace(ctx, llm_model=course["llm_model"] or ctx.llm_model)
@@ -358,7 +352,7 @@ def course_step(course_id: int, ctx: LearnerContext, *, answer: AnswerRequest | 
             answers = recorded_answers(conn, ctx, course_id, course, state)
             step = next_step(conn, ctx, course_id, state, answers, running=course["running"])
             if answer is not None:
-                if answer.number in answers or step["status"] in {"designing", "expired", "error"}:
+                if answer.number in answers or step["status"] in {"designing", "error"}:
                     return step
                 if step["status"] != "question" or step["question"]["number"] != answer.number:
                     raise HTTPException(409, "Bu numarada bekleyen bir soru yok. Güncel görüşme adımını aç.")
@@ -367,7 +361,7 @@ def course_step(course_id: int, ctx: LearnerContext, *, answer: AnswerRequest | 
                 limit_model_operation(ctx)
                 question = step["question"]["question"]
                 repo.record_grilling_answer(
-                    conn, ctx.learner_id, course_id, question, answer.answer, cipher=ctx.cipher,
+                    conn, ctx.learner_id, course_id, question, answer.answer,
                     number=answer.number, thread_id=course["thread_id"],
                 )
                 payload = Command(resume=answer.answer)
@@ -408,7 +402,7 @@ def restart_grilling(course_id: int, ctx: LearnerContext):
     """Aynı kursun tamamlanmamış görüşmesini yeni bir checkpoint thread'inde başlatır."""
     with learner_connection(ctx) as conn:
         with course_lock(conn, ctx):
-            course = repo.get_course_grilling(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+            course = repo.get_course_grilling(conn, ctx.learner_id, course_id)
             if course["status"] != "grilling" or course["brief"] is not None:
                 raise HTTPException(409, "Yalnız tamamlanmamış kurs görüşmeleri yeniden başlatılabilir.")
             if course["running"]:
@@ -466,14 +460,14 @@ def run_design(ctx: LearnerContext, course_id: int, decision: dict | None, inges
             with learner_connection(ctx) as conn:
                 # İsteğin brief, karar veya yeniden başlatma yazısını commit etmesini bekle.
                 with course_lock(conn, ctx):
-                    course = repo.get_course_grilling(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+                    course = repo.get_course_grilling(conn, ctx.learner_id, course_id)
                 if not ingest_only:
                     graph, run = design_graph(conn, ctx, course_id, course)
                     checkpointer = graph.checkpointer
                     thread_id = run["configurable"]["thread_id"]
                     if decision is None or "brief" not in graph.get_state(run).values:
                         brief = CourseBrief.model_validate(course["brief"])
-                        model = memory.get_learner_model(conn, memory.get_store(), ctx.learner_id, cipher=ctx.cipher)
+                        model = memory.get_learner_model(conn, memory.get_store(), ctx.learner_id)
                         inputs = {
                             "brief": brief.model_dump(mode="json"),
                             "source": {"slug": course["source_slug"], "docs_url": course["docs_url"]},
@@ -500,7 +494,7 @@ def run_design(ctx: LearnerContext, course_id: int, decision: dict | None, inges
                     if state.values.get("proposal_count", 0) > MAX_PROPOSALS:
                         design_progress.set_status(course_id, "limit")
                         return
-                    course = repo.get_course_grilling(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+                    course = repo.get_course_grilling(conn, ctx.learner_id, course_id)
                     if course["status"] != "active":
                         design_progress.set_status(course_id, "error")
                         return
@@ -510,7 +504,7 @@ def run_design(ctx: LearnerContext, course_id: int, decision: dict | None, inges
                 design_progress.set_status(course_id, "ingesting")
                 try:
                     memory.refresh_learner_model(
-                        conn, memory.get_store(), ctx.learner_id, reflect=make_reflector(ctx), cipher=ctx.cipher,
+                        conn, memory.get_store(), ctx.learner_id, reflect=make_reflector(ctx),
                     )
                 except Exception as error:
                     # Sağlayıcı hatasında olay konumu ilerlemez, sonraki yansıtma aynı olayları yeniden işler;
@@ -521,7 +515,7 @@ def run_design(ctx: LearnerContext, course_id: int, decision: dict | None, inges
                     try:
                         from dokuders.api.lessons import generate_lesson
 
-                        tree = repo.get_course_tree(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+                        tree = repo.get_course_tree(conn, ctx.learner_id, course_id)
                         if tree["modules"] and tree["modules"][0]["lessons"]:
                             first = tree["modules"][0]["lessons"][0]
                             design_progress.add(course_id, "lesson", "İlk ders yazılıyor…")
@@ -537,7 +531,7 @@ def run_design(ctx: LearnerContext, course_id: int, decision: dict | None, inges
             # Çalışan thread'de kalan bağlam burada bırakılır.
             try:
                 with learner_connection(ctx) as conn, course_lock(conn, ctx):
-                    repo.get_course_grilling(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+                    repo.get_course_grilling(conn, ctx.learner_id, course_id)
             except HTTPException as error:
                 if error.status_code == 404:
                     if checkpointer is not None:
@@ -593,7 +587,7 @@ def design_status(conn, ctx: LearnerContext, course_id: int, course: dict) -> di
     if status == "ingesting":
         return {"status": "ingesting", "progress": progress}
     if status == "done" or course["status"] in {"active", "completed"}:
-        tree = repo.get_course_tree(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+        tree = repo.get_course_tree(conn, ctx.learner_id, course_id)
         if all(module["ingested_at"] is not None for module in tree["modules"]):
             return {"status": "ready", "course_tree": tree}
         if status == "designing":
@@ -654,7 +648,7 @@ def course_design(course_id: int, ctx: CurrentLearner):
 def get_design(course_id: int, ctx: LearnerContext):
     """Öğrencinin sahip olduğu kursun tasarım adımını döndürür."""
     with traced_for(ctx), learner_connection(ctx) as conn, course_lock(conn, ctx):
-        course = repo.get_course_grilling(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+        course = repo.get_course_grilling(conn, ctx.learner_id, course_id)
         return design_status(conn, ctx, course_id, course)
 
 
@@ -667,7 +661,7 @@ def course_design_decision(course_id: int, request: DecisionRequest, ctx: Curren
 def decide(course_id: int, request: DecisionRequest, ctx: LearnerContext):
     """Güncel önerinin kararını olay olarak yazar ve grafiği arka planda sürdürür."""
     with traced_for(ctx), learner_connection(ctx) as conn, course_lock(conn, ctx):
-        course = repo.get_course_grilling(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+        course = repo.get_course_grilling(conn, ctx.learner_id, course_id)
         step = design_status(conn, ctx, course_id, course)
         if step["status"] in {"designing", "ingesting", "ready"}:
             return step
@@ -679,7 +673,7 @@ def decide(course_id: int, request: DecisionRequest, ctx: LearnerContext):
             """Kapasite ayrıldıktan sonra kararı olay günlüğüne yazar."""
             repo.log_event(
                 conn, ctx.learner_id, "curriculum_decision", {"decision": request.decision, "message": message},
-                course_id=course_id, cipher=ctx.cipher,
+                course_id=course_id,
             )
 
         decision = {"type": request.decision}
@@ -697,7 +691,7 @@ def course_design_restart(course_id: int, ctx: CurrentLearner):
 def restart_design(course_id: int, ctx: LearnerContext):
     """Onay öncesinde yeni thread açar veya eksik belge yüklemesini yeniden dener."""
     with traced_for(ctx), learner_connection(ctx) as conn, course_lock(conn, ctx):
-        course = repo.get_course_grilling(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+        course = repo.get_course_grilling(conn, ctx.learner_id, course_id)
         status, _ = design_progress.snapshot(course_id)
         if course["brief"] is None:
             raise HTTPException(409, "Kurs özeti tamamlanmalı.")
@@ -724,7 +718,7 @@ def import_background(ctx: LearnerContext, raw: str | bytes) -> BackgroundSummar
     özet çıkarımına gider, repository'ye yalnız doğrulanmış şema ulaşır.
 
     Args:
-        ctx: Sahiplik, şifreleme ve LLM bağlamı.
+        ctx: Sahibin kimliği ve model ayarları.
         raw: Geçici PDF baytları veya yapıştırılmış metin.
 
     Returns:
@@ -736,8 +730,8 @@ def import_background(ctx: LearnerContext, raw: str | bytes) -> BackgroundSummar
         summary = BackgroundSummary.model_validate(summarize_background(ctx, raw))
     with learner_connection(ctx) as conn:
         # Yalnız yapılandırılmış özeti ve ondan türetilen modeli kalıcılaştır.
-        repo.record_background_import(conn, ctx.learner_id, summary, cipher=ctx.cipher)
-        memory.refresh_learner_model(conn, memory.get_store(), ctx.learner_id, cipher=ctx.cipher)
+        repo.record_background_import(conn, ctx.learner_id, summary)
+        memory.refresh_learner_model(conn, memory.get_store(), ctx.learner_id)
     return summary
 
 
@@ -746,29 +740,3 @@ async def learner_background(request: Request, ctx: CurrentLearner) -> Backgroun
     """JSON veya PDF özgeçmişini alır ve senkron çıkarımı thread pool'da çalıştırır."""
     raw = await read_background(request)
     return await run_in_threadpool(import_background, ctx, raw)
-
-
-@router.delete("/learner", status_code=204)
-def delete_learner(ctx: CurrentLearner) -> None:
-    """Ziyaretçinin SQL verisini, profilini ve bellek içi checkpoint'lerini siler.
-
-    Devam eden model çağrısı son yazısından sonra silinen thread'i yeniden temizler.
-
-    Args:
-        ctx: Silinecek ziyaretçinin bağlamı.
-
-    Raises:
-        HTTPException: İsteği yapan kişi site sahibiyse.
-    """
-    if ctx.kind != "visitor":
-        raise HTTPException(403, "Bu işlem yalnız ziyaretçiler için kullanılabilir.")
-    from dokuders.api.lessons import discard_reflections
-
-    with learner_connection(ctx) as conn, course_lock(conn, ctx):
-        # DB kimliği silinmeden önce doğru yardımcı depoları hazırla.
-        store = memory.get_store()
-        checkpointer = memory.checkpointer_for(conn, ctx.learner_id)
-        thread_ids = repo.delete_learner(conn, ctx.learner_id)
-        memory.delete_learner_threads(checkpointer, thread_ids)
-        memory.delete_learner_memory(store, ctx.learner_id)
-    discard_reflections(ctx.learner_id)

@@ -9,10 +9,9 @@ from langgraph.store.memory import InMemoryStore
 from pydantic import ValidationError
 
 from dokuders import memory
-from dokuders.crypto import DecryptError, LearnerCipher, is_sealed
 from dokuders.memory import (
     LearnerModel, Observation, ProfileUpdate, apply_mastery, apply_profile_update,
-    context_for_prompt, delete_learner_threads, get_learner_model, put_learner_model, tracing_allowed,
+    context_for_prompt, delete_learner_threads, get_learner_model, put_learner_model,
 )
 
 
@@ -235,13 +234,6 @@ def test_prompt_keeps_untrusted_values_inside_delimiters(observation_data):
     ]
 
 
-def test_visitor_checkpointer_is_shared():
-    """Ziyaretçi isteklerinin aynı bellek içi checkpoint deposunu kullandığını doğrular."""
-    saver = memory.get_visitor_checkpointer()
-    assert isinstance(saver, InMemorySaver)
-    assert memory.get_visitor_checkpointer() is saver
-
-
 def test_delete_learner_threads():
     """Verilen kursların checkpoint kayıtlarını siler ve diğer kursu korur."""
     saver = InMemorySaver()
@@ -269,51 +261,3 @@ def test_background_claim_is_not_mastery():
         "concepts": ["SQL"], "is_correct": True, "attempt_no": 1,
     }}
     assert apply_mastery(model, [claim]).concepts == model.concepts
-
-
-def test_visitor_store_seals_model_and_requires_matching_cipher(observation_data, monkeypatch):
-    """Ziyaretçi modelini Store'da şifreler ve hatalı çağrıları reddeder."""
-    conn = object()
-    kinds = {1: "visitor", 2: "visitor", 3: "owner"}
-    lookup = Mock(side_effect=lambda connection, learner_id: kinds[learner_id])
-    monkeypatch.setattr(memory, "get_learner_kind", lookup)
-    store = InMemoryStore()
-    marker = "GIZLI_ISARET_42"
-    observation_data["text"] = marker
-    model = apply_profile_update(LearnerModel(), ProfileUpdate(add=[observation_data]), {1, 2})
-    cipher = LearnerCipher(bytes(32), 1)
-
-    # Boş Store dahi ziyaretçinin anahtarsız okunmasına izin vermemeli.
-    with pytest.raises(ValueError, match="şifresiz okunamaz"):
-        get_learner_model(conn, store, 1)
-    with pytest.raises(ValueError, match="şifresiz yazılamaz"):
-        put_learner_model(conn, store, 1, model)
-    with pytest.raises(ValueError):
-        put_learner_model(conn, store, 3, model, cipher=LearnerCipher(bytes(32), 3))
-    with pytest.raises(ValueError):
-        put_learner_model(conn, store, 2, model, cipher=cipher)
-
-    # Saklanan zarf yalnız anahtarla açılmalı.
-    put_learner_model(conn, store, 1, model, cipher=cipher)
-    raw = store.get(("learner", "1"), "model").value
-    assert is_sealed(raw) and marker not in repr(raw)
-    assert get_learner_model(conn, store, 1, cipher=cipher) == model
-    with pytest.raises(DecryptError):
-        get_learner_model(conn, store, 1, cipher=LearnerCipher(b"x" * 32, 1))
-    lookup.assert_any_call(conn, 1)
-    assert tracing_allowed("owner") and not tracing_allowed("visitor") and not tracing_allowed("unknown")
-
-
-def test_invalid_sealed_learner_model_hides_content(monkeypatch):
-    """Şifreli öğrenci modeli şemaya uymadığında hata içeriği gizler."""
-    conn = object()
-    monkeypatch.setattr(memory, "get_learner_kind", Mock(return_value="visitor"))
-    store = InMemoryStore()
-    cipher = LearnerCipher(bytes(32), 1)
-    marker = "GIZLI_ISARET_42"
-    store.put(("learner", "1"), "model", cipher.seal_json({"observations": marker}, "store.learner_model"))
-    with pytest.raises(ValueError) as error:
-        get_learner_model(conn, store, 1, cipher=cipher)
-    assert str(error.value) == "ziyaretçi içeriği doğrulanamadı"
-    assert marker not in str(error.value)
-    assert error.value.__suppress_context__

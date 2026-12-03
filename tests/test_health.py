@@ -8,7 +8,7 @@ from dokuders.api.main import app
 
 
 @pytest.mark.parametrize("error_type", [psycopg.OperationalError, psycopg.ProgrammingError])
-def test_health_returns_503_on_database_error(monkeypatch, caplog, error_type):
+def test_health_returns_503_on_database_error(monkeypatch, caplog, error_type, owner_key):
     """Veritabanı hatasında başlangıç uyarısının kayda geçtiğini ve healthcheck'in 503 verdiğini doğrular.
 
     F02 lifespan'ı şema hatasında API'yi ayakta tutar. F01 readiness kontrolü
@@ -18,6 +18,7 @@ def test_health_returns_503_on_database_error(monkeypatch, caplog, error_type):
         monkeypatch: DSN ve PostgreSQL bağlantısı için yerel test değerlerini kurar.
         caplog: Başlangıç uyarılarını yakalar.
         error_type: Bağlantıda üretilecek psycopg hata sınıfı.
+        owner_key: API başlangıcında kullanılan test parolası.
     """
     def unavailable(*args, **kwargs):
         """Başlangıç ve healthcheck için seçilen PostgreSQL hatasını üretir."""

@@ -102,7 +102,7 @@ def path_row(item: dict) -> PathRow:
 class PathState(CourseState):
     """Açık rotanın görüşme, öneri ve aşama durumunu tutar.
 
-    Kimlik (`_identity`) kurs sayfalarıyla aynı çerezden gelir. Alanlar kişiseldir;
+    Kimlik (`_identity`) kurs sayfalarıyla aynı sahip girişinden gelir. Alanlar kişiseldir;
     `CourseState._forget_identity` bu state'i sıfırlar ve `_path_visit` sayacını ileri
     alır, böylece eski kimlikle başlamış izleme ya da yükleme sonucunu atar.
     """
@@ -163,18 +163,14 @@ class PathState(CourseState):
             self.stages = stage_views(step["stages"] if step.get("path") else body["stages"])
 
     def _failed(self, error: Exception) -> str:
-        """Bulunamayan rotayı ayrı görünüme alır; anahtar reddinde anahtar formunu açar.
+        """Bulunamayan rotayı ayrı görünüme alır, diğer hataların metnini döndürür.
 
         Servis sahipliği denetlenmemiş rotayı 404 ile, repo doğrudan `LookupError` ile bildirir.
         """
         if isinstance(error, LookupError) or (isinstance(error, HTTPException) and error.status_code == 404):
             self.path_view = "missing"
             return ""
-        message = super()._failed(error)
-        if self.access == "expired":
-            self.path_view = "locked"
-            return ""
-        return message
+        return super()._failed(error)
 
     async def _run(self, visit: int, identity, operation, **kwargs):
         """Servisi çağırır, sonucu yalnız aynı ziyaret ve kimlik hâlâ geçerliyse yazar.
@@ -400,7 +396,7 @@ class PathState(CourseState):
             async with self:
                 if identity["version"] == self._identity_version and visit == self._path_visit:
                     self.path_error = self._failed(error)
-                    self.rows_status = "locked" if self.access == "expired" else "error"
+                    self.rows_status = "error"
 
 
 def state_badge(state) -> rx.Component:

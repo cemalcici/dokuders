@@ -13,7 +13,6 @@ from test_f10 import lesson_service
 from dokuders.api import learner, lessons, main, showcase
 from dokuders.api.courses import CourseRequest, start_course
 from dokuders.api.main import create_api
-from dokuders.crypto import derive_keys
 
 
 @pytest.fixture
@@ -26,18 +25,9 @@ def limiter(monkeypatch):
     return clock
 
 
-def test_visitor_session_uses_crypto_token():
-    """Üretilen oturumları şifreleme katmanı kabul eder ve tekrar kullanılmazlar."""
-    first = learner.start_visitor_session()
-    second = learner.start_visitor_session()
-    assert first != second
-    assert len(derive_keys(first)[1]) == 32
-
-
 def test_owner_key_failures_are_limited(monkeypatch, limiter):
     """Yanlış anahtarlar bütçeyi doldurur, gerçek sahip yine doğrulanabilir."""
     monkeypatch.setenv("OWNER_KEY", "sahip-anahtarı")
-    monkeypatch.delenv("DOKUDERS_LOCAL_OWNER", raising=False)
     app = create_api()
     client = TestClient(app)
     for _ in range(20):
@@ -49,23 +39,11 @@ def test_owner_key_failures_are_limited(monkeypatch, limiter):
     assert not learner.verify_owner_key("yanlis")
 
 
-def test_llm_budget_is_per_visitor_and_global(limiter):
-    """Bir ziyaretçi diğerinin payını tüketemez, toplam bütçe de uygulanır."""
-    for learner_id in range(1, 7):
-        ctx = learner.LearnerContext(learner_id, "visitor", None, "", "")
-        for _ in range(20):
-            learner.limit_model_operation(ctx)
-        with pytest.raises(HTTPException, match="429"):
-            start_course(CourseRequest(goal="Kurs aç"), ctx)
-    with pytest.raises(HTTPException, match="429"):
-        learner.limit_model_operation(learner.LearnerContext(7, "visitor", None, "", ""))
-
-
 def test_ask_uses_one_model_budget_slot(monkeypatch, limiter):
     """Sahip bütçesinde tek hak kala /ask isteğini kabul eder ve o hakkı tüketir."""
-    ctx = learner.LearnerContext(1, "owner", None, "model", "test-key")
+    ctx = learner.LearnerContext(1, "owner", "model", "test-key")
     app = create_api()
-    app.dependency_overrides[learner.owner_only] = lambda: ctx
+    app.dependency_overrides[learner.get_learner_context] = lambda: ctx
     monkeypatch.setattr(main, "answer", lambda question, k: {"answer": question})
     client = TestClient(app)
     for _ in range(119):
@@ -97,7 +75,7 @@ def test_exhausted_reflection_budget_preserves_quiz_and_allows_recovery(
     lesson["progress_status"] = "in_progress"
     lesson_service.state.update(submitted=True, evaluation="done")
     attempts = {}
-    ctx = learner.LearnerContext(1, "owner", None, "model", "test-key")
+    ctx = learner.LearnerContext(1, "owner", "model", "test-key")
 
     @contextmanager
     def transaction(*args, **kwargs):
@@ -153,12 +131,13 @@ def test_exhausted_reflection_budget_preserves_quiz_and_allows_recovery(
 
 
 def test_showcase_reuses_only_public_snapshots_until_ttl(monkeypatch):
-    """API ve Reflex aynı açık veriyi kullanır, dersin kursu doğrulanır ve süre sonunda yenilenir."""
+    """Açık görünüm süre sonunda yenilenir ve yayın kaldırılınca hemen silinir."""
     from test_f09 import lesson_data
     from dokuders.lessons.schemas import LessonContent, public_view
 
     now = [0]
     connections = []
+    published = {7}
     content = public_view(LessonContent.model_validate(lesson_data()))
 
     def connect(*args, **kwargs):
@@ -168,15 +147,24 @@ def test_showcase_reuses_only_public_snapshots_until_ttl(monkeypatch):
 
     def get_lesson(conn, lesson_id, *, course_id):
         """Başka kurs altındaki ders isteğini reddeder ve yalnız açık içeriği döndürür."""
-        if (course_id, lesson_id) != (7, 18):
+        if (course_id, lesson_id) != (7, 18) or course_id not in published:
             raise LookupError
         return content
 
+    def set_showcase(conn, learner_id, course_id, flag):
+        """Başarıyla kaydedilen yayın değişikliğini sonraki vitrin okumalarına yansıtır."""
+        assert learner_id == 1 and course_id == 7
+        if flag:
+            published.add(course_id)
+        else:
+            published.remove(course_id)
+
+    monkeypatch.setattr(showcase.repo, "set_showcase", set_showcase)
     monkeypatch.setattr(showcase, "_public_cache", {})
     monkeypatch.setattr(showcase, "monotonic", lambda: now[0])
     monkeypatch.setattr(showcase, "get_pg_dsn", lambda: "")
     monkeypatch.setattr(showcase.psycopg, "connect", connect)
-    monkeypatch.setattr(showcase.repo, "list_showcase_courses", lambda conn, course_id=None: [{"id": 7}])
+    monkeypatch.setattr(showcase.repo, "list_showcase_courses", lambda conn, course_id=None: [{"id": 7}] if 7 in published else [])
     monkeypatch.setattr(showcase.repo, "get_showcase_lesson", get_lesson)
     client = TestClient(create_api())
     paths = ("/showcase", "/showcase/7", "/showcase/7/lessons/18")
@@ -195,6 +183,11 @@ def test_showcase_reuses_only_public_snapshots_until_ttl(monkeypatch):
     for path in paths:
         assert client.get(path).status_code == 200
     assert len(connections) == 7
+
+    ctx = learner.LearnerContext(1, "owner", "model", "")
+    assert showcase.set_course_showcase(ctx, 7, False) == {"is_showcase": False}
+    assert client.get(paths[0]).json() == []
+    assert client.get(paths[1]).status_code == client.get(paths[2]).status_code == 404
 
 
 @pytest.mark.parametrize("prefix", ["", "/dokuders/_api"])

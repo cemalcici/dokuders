@@ -7,7 +7,6 @@ from langsmith import tracing_context
 
 from dokuders.api.learner import LearnerContext
 from dokuders.config import PHOENIX_URL
-from dokuders.memory import tracing_allowed
 
 try:
     from openinference.instrumentation.langchain import LangChainInstrumentor
@@ -88,8 +87,8 @@ def private_call():
 
 @contextmanager
 def traced_for(ctx: LearnerContext):
-    """Sahip çağrılarını izlemeye açık bırakır, ziyaretçi çağrılarını gizler."""
-    if tracing_allowed(ctx.kind):
+    """Phoenix yapılandırılmışsa sahip çağrısının iz üretmesine izin verir."""
+    if PHOENIX_URL:
         yield
     else:
         with private_call():

@@ -41,7 +41,7 @@ LLM_CANDIDATES = [
 ]
 # Ölçümde bütün kalite kontrollerini geçenler. Haiku seviye dayanağını (özgeçmiş yokken
 # "beyan") yanlış yazdı, Gemini kapsam sorusunu atladı; ikisi seçilemez. İlk eleman varsayılan:
-# Cemal'in kararıyla (2026-12-03) maliyet için Luna; Sonnet daha hızlı ama yaklaşık 8-10 kat pahalı.
+# Maliyeti düşük tutmak için Luna seçildi. Sonnet daha hızlı, ancak yaklaşık 8-10 kat pahalı.
 ALLOWED_LLMS = [
     "openai/gpt-5.6-luna",
     "anthropic/claude-sonnet-5.5",
@@ -61,7 +61,6 @@ LLM_PRICES = {
 MCP_URL = os.getenv("MCP_URL", "http://mcp:8001/mcp")
 PHOENIX_URL = os.getenv("PHOENIX_URL", "http://phoenix:6006")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
-VISITOR_TTL_DAYS = 7
 
 
 def get_pg_dsn() -> str:

@@ -19,7 +19,6 @@ from pydantic import ValidationError
 from dokuders.agents.course import design, tools
 from dokuders.agents.course.progress import ProgressBoard
 from dokuders.api import courses, learner, main
-from dokuders.crypto import LearnerCipher
 from dokuders.lessons.schemas import Curriculum, DeferredTopic, ScopeReport
 from dokuders.memory import LearnerModel, strip_prompt_tags
 from dokuders.rag import lazy
@@ -190,8 +189,8 @@ def test_design_and_course_api_return_deferred(monkeypatch, legacy):
         interrupts=[SimpleNamespace(value={"action_requests": [{"name": "propose_curriculum"}]})],
     )
     tree = {"title": "Test kursu", "goal": "Test yaz", "scope_report": REPORT, "modules": [], "glossary": [],
-            "deferred": deferred}
-    ctx = learner.LearnerContext(42, "owner", None, "offline", "test")
+            "deferred": deferred, "is_showcase": False}
+    ctx = learner.LearnerContext(42, "owner", "offline", "test")
     conn = SimpleNamespace(transaction=nullcontext, execute=lambda *args: None)
     monkeypatch.setenv("PG_DSN", "offline")
     monkeypatch.setattr(courses.psycopg, "connect", lambda *a, **kw: nullcontext(conn))
@@ -380,9 +379,9 @@ def test_design_interrupt_reject_and_cap(design_script):
     )
 
 
-@pytest.mark.parametrize(("kind", "empty_scope"), [("owner", False), ("visitor", False), ("visitor", True)])
-def test_design_api_background_approve_and_retry(monkeypatch, design_script, kind, empty_scope):
-    """API öneri numarasıyla karar alır, ziyaretçi thread'ini gizler ve yüklemeyi bekletmez."""
+@pytest.mark.parametrize("empty_scope", [False, True])
+def test_design_api_background_approve_and_retry(monkeypatch, design_script, empty_scope):
+    """API öneri numarasıyla karar alır ve anahtarı checkpoint'e koymadan yüklemeyi sürdürür."""
     from openinference.instrumentation.langchain import LangChainInstrumentor
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -398,8 +397,7 @@ def test_design_api_background_approve_and_retry(monkeypatch, design_script, kin
     captured = []
     model = ScriptedDesign(messages=iter(()), custom_script=[*design_script, *revision(2)], custom_seen=[])
     key = "PRIVATE_API_KEY"
-    cipher = LearnerCipher(b"c" * 32, 42) if kind == "visitor" else None
-    ctx = learner.LearnerContext(42, kind, cipher, "offline", key)
+    ctx = learner.LearnerContext(42, "owner", "offline", key)
     saved = {
         "thread_id": "api-thread", "brief": BRIEF, "status": "grilling", "design_attempt": 0,
         "source_slug": SOURCE["slug"], "docs_url": SOURCE["docs_url"], "llm_model": "offline",
@@ -476,6 +474,7 @@ def test_design_api_background_approve_and_retry(monkeypatch, design_script, kin
     monkeypatch.setattr(courses.repo, "log_event", lambda *a, **kw: captured.append((a[-2], a[-1])))
     monkeypatch.setattr(courses, "ingest_course_pages", ingest)
     monkeypatch.setitem(main.app.dependency_overrides, learner.get_learner_context, lambda: ctx)
+    monkeypatch.setattr("dokuders.observability.PHOENIX_URL", "http://phoenix")
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
@@ -547,25 +546,19 @@ def test_design_api_background_approve_and_retry(monkeypatch, design_script, kin
         )
         assert "GİZLİ_GERİBİLDİRİM".encode() in checkpoint_bytes
         assert b"LearnerContext" not in checkpoint_bytes and key.encode() not in checkpoint_bytes
-        if kind == "visitor":
-            assert repr(cipher).encode() not in checkpoint_bytes
-            assert b"LearnerCipher" not in checkpoint_bytes
-            assert len(exporter.get_finished_spans()) == 0
-        else:
-            assert len(exporter.get_finished_spans()) > 0
+        assert exporter.get_finished_spans()
     finally:
         ingestion_release.set()
         for worker in workers:
             worker.join(5)
         instrumentor.uninstrument()
 
-
 def test_design_worker_cap_and_duplicate_start(monkeypatch):
     """Aynı kurs ikinci iş açamaz ve tasarım ile yükleme dört yeri paylaşır."""
     board = ProgressBoard()
     release = Event()
     workers = []
-    ctx = learner.LearnerContext(42, "owner", None, "offline", "offline")
+    ctx = learner.LearnerContext(42, "owner", "offline", "offline")
     real_thread = courses.Thread
 
     def capture_worker(*args, **kwargs):
@@ -650,10 +643,10 @@ def test_lazy_ingestion_skips_present_and_continues_after_failure(monkeypatch, c
             raise ValueError("GİZLİ_HATA")
         return "# New Page\n\nLearn to run the test."
 
-    def fake_embeddings(**kwargs):
-        """Öğrenci anahtarını ve gerçek embedding metnini kaydeden sahte istemci verir."""
-        billed.append((kwargs["model"], kwargs["api_key"]))
-        return SimpleNamespace(embed_documents=lambda text: billed.append(text) or [[0.1]])
+    def vectorstore(model, collection):
+        """Sahibin kursuna bağlı koleksiyonun embedding istemcisini verir."""
+        assert model == collection == "saved-model"
+        return SimpleNamespace(embeddings=SimpleNamespace(embed_documents=lambda text: billed.append(text) or [[0.1]]))
 
     def database_execute(sql, params):
         """Sayfa kilidinin alındığını ve URL sorgusunun sonucunu döndürür."""
@@ -667,25 +660,19 @@ def test_lazy_ingestion_skips_present_and_continues_after_failure(monkeypatch, c
     monkeypatch.setattr(lazy.repo, "get_course_tree", lambda *a, **kw: tree)
     monkeypatch.setattr(lazy.repo, "mark_module_ingested", lambda *a: writes.append(a[-1]))
     monkeypatch.setattr(lazy, "fetch_page_via_mcp", fetch)
-    monkeypatch.setattr(store, "OpenAIEmbeddings", fake_embeddings)
-    def unexpected_vectorstore(**kwargs):
-        """Ziyaretçi yüklemesi PGVector kurarsa sınamayı durdurur."""
-        pytest.fail("Visitor ingestion should only build an embeddings client.")
-
-    monkeypatch.setattr(store, "PGVector", unexpected_vectorstore)
-    ctx = learner.LearnerContext(42, "visitor", None, "offline", "visitor-key")
+    monkeypatch.setattr(lazy, "get_vectorstore", vectorstore)
+    ctx = learner.LearnerContext(42, "owner", "offline", "server-key")
 
     assert lazy.ingest_course_pages(ctx, 5, lambda stage, text: progress.append(text)) is False
     assert reads == [failed["url"], new["url"], extra["url"]]
     assert writes == [1, 3]
-    assert billed == [("saved-model", "visitor-key"), *([["New Page\n\n# New Page\n\nLearn to run the test."]] * 2)]
+    assert billed == [["New Page\n\n# New Page\n\nLearn to run the test."]] * 2
     assert progress == [
         "Sayfa yükleniyor (2/4): Failure", "Sayfa yükleniyor (3/4): New Page",
         "Sayfa yükleniyor (4/4): Extra Page",
     ]
     assert "Belge sayfası yüklenemedi" in caplog.text
     assert failed["url"] not in caplog.text and "GİZLİ_HATA" not in caplog.text
-    assert store.get_embeddings(api_key="visitor-key") is not store.get_embeddings(api_key="visitor-key")
 
 
 def test_lazy_ingestion_skips_page_after_lock_timeout(monkeypatch, caplog):

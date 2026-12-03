@@ -100,7 +100,7 @@ def reflection_message(model: memory.LearnerModel, events: list[dict]) -> HumanM
 
 
 def make_reflector(ctx: LearnerContext) -> Callable[[memory.LearnerModel, list[dict]], memory.ProfileUpdate]:
-    """Öğrencinin modeli ve şifreleme bağlamına uygun yansıtma kancasını kurar.
+    """Sahibin model ayarlarıyla yansıtma kancasını kurar.
 
     Args:
         ctx: Öğrencinin kimliğini, modelini ve sağlayıcı anahtarını taşıyan bağlam.
@@ -108,12 +108,11 @@ def make_reflector(ctx: LearnerContext) -> Callable[[memory.LearnerModel, list[d
     Returns:
         Geçersiz yapısal çıktıyı bir kez yeniden isteyip sonucu doğrulayan işlev.
     """
-    model_ctx = replace(ctx, llm_model=config.REFLECTOR_LLM_MODEL) if ctx.kind == "owner" else ctx
+    model_ctx = replace(ctx, llm_model=config.REFLECTOR_LLM_MODEL)
 
     def reflect(model: memory.LearnerModel, events: list[dict]) -> memory.ProfileUpdate:
         """Yalnız geçerli yapısal öneriyi döndürür, ikinci şema hatasını çağırana bırakır."""
         message = reflection_message(model, events)
-        # Oluşturma ve çağrı aynı gizlilik kapsamındadır, BYOK ile sahip anahtarı karışmaz.
         with traced_for(ctx):
             graph = create_agent(
                 model=make_llm(model_ctx, temperature=0), tools=[],

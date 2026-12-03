@@ -6,21 +6,18 @@ Sayfayı MCP üzerinden çeker ve yükleme ile yanıtlama işini RAG katmanına 
 import logging
 import os
 from contextlib import asynccontextmanager
-from typing import Annotated
 
-import anyio
 import psycopg
-from fastapi import APIRouter, Depends, FastAPI, HTTPException
+from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from dokuders.api.courses import model_errors, router
-from dokuders.api.learner import LearnerContext, limit_model_operation, owner_only
+from dokuders.api.learner import CurrentLearner, limit_model_operation
 from dokuders.api.lessons import router as lessons_router
 from dokuders.api.paths import router as paths_router
 from dokuders.api.profile import router as profile_router
-from dokuders.api.retention import visitor_retention_loop
 from dokuders.api.showcase import router as showcase_router
 from dokuders.api.uploads import PublicRequests
 from dokuders.config import EMBEDDING_MODEL, get_pg_dsn
@@ -38,8 +35,8 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     """Başlangıçta event loop'u bekletmeden veritabanı şemasını uygular.
 
-    API başlarken veritabanı şemasını ve öğrenci profili Store'unu hazırlar.
-    Ziyaretçi temizliğini lifespan'a bağlar, kapanışta yeni taramaları durdurur.
+    Sahip anahtarının uzunluğunu ve karakter çeşitliliğini yan etkilerden
+    önce denetler. Ardından veritabanı şemasını ve profil Store'unu hazırlar.
     Hazırlık hatasında uyarı kaydeder ve API'yi başlatır. Böylece healthcheck
     veritabanının durumunu bildirebilir.
 
@@ -48,7 +45,15 @@ async def lifespan(app: FastAPI):
 
     Yields:
         Şema denemesi tamamlandığında uygulamanın çalışacağı bağlam.
+
+    Raises:
+        RuntimeError: Sahip anahtarı eksikse veya asgari koşulları karşılamıyorsa.
     """
+    owner_key = os.getenv("OWNER_KEY", "")
+    if len(owner_key) < 32 or len(set(owner_key)) < 12:
+        raise RuntimeError("OWNER_KEY en az 32 karakter ve 12 farklı karakter içermeli. `openssl rand -hex 32` ile üret.")
+    if not os.getenv("OPENROUTER_API_KEY"):
+        logger.warning("OPENROUTER_API_KEY tanımlı değil. Model işlemleri kullanılamaz.")
     setup_private_runtime_logs()
     await run_in_threadpool(setup_tracing)
     # Senkron PostgreSQL işlemi event loop'u bekletmesin.
@@ -69,19 +74,10 @@ async def lifespan(app: FastAPI):
             await run_in_threadpool(ensure_fts)
         except Exception as error:
             logger.warning("Could not prepare full-text search (%s)", type(error).__name__)
-    if os.getenv("DOKUDERS_DISABLE_VISITOR_CLEANUP") == "1":
-        yield
-        return
-    async with anyio.create_task_group() as tasks:
-        tasks.start_soon(visitor_retention_loop)
-        try:
-            yield
-        finally:
-            tasks.cancel_scope.cancel()
+    yield
 
 
 routes = APIRouter()
-Owner = Annotated[LearnerContext, Depends(owner_only)]
 
 
 class IngestRequest(BaseModel):
@@ -99,7 +95,7 @@ class AskRequest(BaseModel):
 
 
 @routes.post("/ingest")
-async def ingest_page(request: IngestRequest, ctx: Owner):
+async def ingest_page(request: IngestRequest, ctx: CurrentLearner):
     """Sayfayı MCP üzerinden çekip aramada kullanılmak üzere RAG dizinine ekler.
 
     F03, sayfa erişimini MCP'ye bırakır ve senkron embedding ile veritabanı
@@ -133,7 +129,7 @@ async def ingest_page(request: IngestRequest, ctx: Owner):
 
 
 @routes.post("/ask")
-def ask(request: AskRequest, ctx: Owner):
+def ask(request: AskRequest, ctx: CurrentLearner):
     """Yüklenen dokümanlara dayanan yanıtı kaynaklarıyla birlikte döndürür."""
     limit_model_operation(ctx)
     with traced_for(ctx), model_errors():

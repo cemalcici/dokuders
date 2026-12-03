@@ -124,13 +124,13 @@ def header() -> rx.Component:
 
 
 def footer() -> rx.Component:
-    """Sayfa altında kısa ürün notu ve göze batmayan sahip girişi bağlantısı."""
+    """Sayfa altında kısa ürün notu ve giriş bağlantısı."""
     return rx.box(
         rx.flex(
             rx.text("dokuders · Resmî dokümandan kişisel kurs", size="1", color_scheme="gray"),
             rx.flex(
                 rx.text("İçerik Türkçe, teknik terimler İngilizce", size="1", color_scheme="gray"),
-                rx.link("Sahip girişi", href=OWNER_PATH, size="1", color_scheme="gray"),
+                rx.link("Giriş", href=OWNER_PATH, size="1", color_scheme="gray"),
                 spacing="4", align="center", wrap="wrap",
             ),
             justify="between", spacing="2", wrap="wrap", class_name="dd-wrap", padding_y="1.5rem",
@@ -253,8 +253,16 @@ def _md_image(value, **props) -> rx.Component:
 
 
 def _md_link(value, **props) -> rx.Component:
-    """Bağlantıyı yeni sekmede, yönlendiren sayfa bilgisi ve güven sinyali vermeden açar."""
-    return rx.link(value, is_external=True, rel="noopener noreferrer nofollow")
+    """Yalnız http(s) bağlantısını yeni sekmede, yönlendiren bilgisi ve güven sinyali vermeden açar.
+
+    react-markdown `javascript:` adresini zaten boşaltır; mailto/xmpp gibi öbür şemalar ve
+    göreli adresler de burada bağlantı olmaz, metin düz yazı olarak kalır.
+    """
+    web = rx.Var(_js_expr="/^https?:\\/\\//i.test(props.href || '')", _var_type=bool)
+    href = rx.Var(_js_expr="props.href", _var_type=str)
+    # Dış span markdown özelliklerini alır; bağlantıya yalnız denetlenen adres geçer.
+    link = rx.link(value, is_external=True, rel="noopener noreferrer nofollow", custom_attrs={"href": href})
+    return rx.text(rx.cond(web, link, value), as_="span")
 
 
 SAFE_MARKDOWN_MAP = {"img": _md_image, "a": _md_link}

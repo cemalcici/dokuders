@@ -2,7 +2,6 @@
 
 from asyncio import to_thread
 from contextlib import contextmanager
-from copy import copy
 from xml.sax.saxutils import escape
 
 import psycopg
@@ -11,7 +10,6 @@ from deepagents.backends.protocol import DeleteResult, EditResult, FileUploadRes
 from deepagents.middleware.memory import MemoryMiddleware
 
 from dokuders.config import get_pg_dsn
-from dokuders.crypto import is_sealed, require_cipher
 from dokuders.db.repo import get_learner_kind
 
 _ROUTE = "/memories/"
@@ -20,7 +18,6 @@ NOTE_PATH = _ROUTE.rstrip("/") + NOTE_KEY
 _NOTE_LIMIT = 3_000
 _NOTE_TOO_LONG = "Öğretme notu en çok 3000 karakter olabilir; önce kısalt."
 _NOTE_LOCK = 0x444F4B13
-_LOCATION = "store.teaching_notes"
 
 
 def notes_namespace(learner_id: int) -> tuple[str, ...]:
@@ -29,54 +26,39 @@ def notes_namespace(learner_id: int) -> tuple[str, ...]:
 
 
 class TeachingNotesBackend(StoreBackend):
-    """Tek not dosyasını ve ziyaretçi şifrelemesini StoreBackend'e uygular."""
+    """Tek öğretme notuyla sınırlı öğrenci Store alanını yönetir."""
 
     def __init__(self, store, ctx, *, writable=False):
-        """Öğrenci kapsamını sabitler ve eksik ziyaretçi anahtarını erkenden reddeder."""
-        require_cipher(ctx.kind, ctx.learner_id, ctx.cipher, writing=False)
+        """Store kapsamını sahibin kimliğine bağlar ve yazma iznini kaydeder."""
         super().__init__(store=store, namespace=self._note_namespace)
         self.learner_id = ctx.learner_id
-        self.cipher = ctx.cipher
         self.writable = writable
 
     def _note_namespace(self, runtime):
         """Ajanın istekle değiştiremeyeceği Store ad alanını verir."""
         return notes_namespace(self.learner_id)
 
-    def _convert_store_item_to_file_data(self, store_item):
-        """Store zarfını üst backend'e vermeden önce yalnız bellekte açar."""
-        value = store_item.value
-        if self.cipher:
-            value = self.cipher.open_json(value, _LOCATION)
-        elif is_sealed(value):
-            raise ValueError("Ziyaretçi öğretme notu şifresiz okunamaz.")
-        opened = copy(store_item)
-        opened.value = value
-        return super()._convert_store_item_to_file_data(opened)
-
     def _convert_file_data_to_store_value(self, file_data):
-        """Notu sınırlandırır ve ziyaretçi için Store'a yalnız şifreli zarf gönderir."""
+        """Store yazısından önce notun boyutunu sınırlar ve NUL baytlarını atar."""
         value = super()._convert_file_data_to_store_value(file_data)
         # Yazma ve düzenleme sınırı önceden denetler. Store dönüşümü son güvenlik ağıdır.
         value["content"] = value["content"].replace("\0", "")[:_NOTE_LIMIT]
-        return self.cipher.seal_json(value, _LOCATION) if self.cipher else value
+        return value
 
     @contextmanager
     def _write_lock(self):
-        """Öğrenci silinirken veya başka ders notu düzenlerken yazıyı sıraya alır.
+        """Aynı notu değiştiren eşzamanlı yazıları sıraya alır.
 
         Yields:
-            Öğrencinin varlığı ve şifreleyicisi doğrulanmış kısa yazı kapsamı.
+            Öğrencinin varlığı doğrulanmış kısa yazı kapsamı.
 
         Raises:
             LookupError: Öğrenci arada silindiyse.
-            ValueError: Veritabanındaki öğrenci türü şifreleyiciyle uyuşmuyorsa.
         """
         with psycopg.connect(get_pg_dsn()) as conn:
             # Öğrenci satırını yazı sonuna dek koru. Store ayrı bağlantı kullanır.
             conn.execute("SELECT pg_advisory_xact_lock(%s, %s)", (_NOTE_LOCK, self.learner_id))
-            kind = get_learner_kind(conn, self.learner_id, key_share=True)
-            require_cipher(kind, self.learner_id, self.cipher, writing=True)
+            get_learner_kind(conn, self.learner_id, key_share=True)
             yield
 
     def read_note(self) -> str:
@@ -116,7 +98,7 @@ class TeachingNotesBackend(StoreBackend):
             return super().edit(file_path, old_string, new_string, replace_all)
 
     async def awrite(self, file_path, content):
-        """Asenkron yazıya aynı yol, kilit ve şifreleme kurallarını uygular."""
+        """Asenkron yazıya aynı yol ve kilit kurallarını uygular."""
         return await to_thread(self.write, file_path, content)
 
     async def aedit(self, file_path, old_string, new_string, replace_all=False):

@@ -2,10 +2,9 @@
 
 import hmac
 import os
-import re
 from dataclasses import dataclass, field
 from threading import Lock
-from time import monotonic
+from time import monotonic, sleep
 from typing import Annotated, Literal
 
 import psycopg
@@ -15,11 +14,10 @@ from openrouter import OpenRouter
 from openrouter.utils.logger import NoOpLogger
 
 from dokuders import config
-from dokuders.crypto import LearnerCipher, derive_keys, new_session_token
 from dokuders.db import repo
 
 # shortcut: Sayaçlar tek süreçte ortaktır, birden çok worker açılırsa ortak depoya taşı.
-_limits: dict[tuple[str, int | None], int] = {}
+_limits: dict[str, int] = {}
 _limit_minute = -1
 _limit_lock = Lock()
 
@@ -29,53 +27,32 @@ class LearnerContext:
     """Öğrencinin kimliğini ve bu isteğe özel LLM ayarlarını taşır."""
 
     learner_id: int
-    kind: Literal["owner", "visitor"]
-    cipher: LearnerCipher | None
+    kind: Literal["owner"]
     llm_model: str
     api_key: str = field(repr=False)
 
 
-def _take_budget(operation: str, global_limit: int, learner_id: int | None = None, learner_limit: int = 0) -> None:
-    """Bir dakikalık pencereye işlem hakkı ayırır, IP veya anahtar tutmaz.
+def _take_budget(operation: str, global_limit: int) -> None:
+    """Dakikalık süreç bütçesinden işlem hakkı ayırır, IP veya anahtar tutmaz.
 
-    Global sınır, yeni oturum açarak kişisel sınırın aşılmasını da sınırlar.
-    Pencere değişince sayaçlar bırakılır, kilit eşzamanlı ayırmaları sıralar.
+    Dakika değiştiğinde sayaçlar sıfırlanır. Kilit, eşzamanlı isteklerin
+    aynı işlem hakkını birden çok kez kullanmasını engeller.
     """
     global _limit_minute
-    total = (operation, None)
-    personal = (operation, learner_id)
     with _limit_lock:
         minute = int(monotonic() // 60)
         if minute != _limit_minute:
             _limit_minute = minute
             _limits.clear()
-        if _limits.get(total, 0) >= global_limit or (
-            learner_id is not None and _limits.get(personal, 0) >= learner_limit
-        ):
+        count = _limits.get(operation, 0)
+        if count >= global_limit:
             raise HTTPException(429, "Çok fazla istek. Biraz sonra tekrar dene.")
-        _limits[total] = _limits.get(total, 0) + 1
-        if learner_id is not None:
-            _limits[personal] = _limits.get(personal, 0) + 1
+        _limits[operation] = count + 1
 
 
 def limit_model_operation(ctx: LearnerContext) -> None:
-    """Model kullanan bir servis işlemini sınırlar, alt çağrıları aynı işe sayar.
-
-    Aynı ziyaretçi kimliği aynı oturumdan gelir. Sahip bütçesi bağımsızdır,
-    böylece ziyaretçi trafiği sahibin model işlemlerini durduramaz.
-    """
-    if ctx.kind == "visitor":
-        _take_budget("visitor_model", 120, ctx.learner_id, 20)
-    else:
-        _take_budget("owner_model", 120)
-
-
-def start_visitor_session() -> str:
-    """Tarayıcı çerezine verilecek 256 bit rastgele oturum anahtarını üretir.
-
-    Kalıcı ziyaretçi kaydı, geçerli BYOK bilgisiyle kimlik çözülünce açılır.
-    """
-    return new_session_token()
+    """Sahibin bir model işlemi için bütçe ayırır, alt çağrıları aynı işe sayar."""
+    _take_budget("owner_model", 120)
 
 
 def verify_owner_key(key: str) -> bool:
@@ -92,81 +69,45 @@ def verify_owner_key(key: str) -> bool:
 
 
 def get_learner_context(request: Request) -> LearnerContext:
-    """Başlıklardan öğrenciyi doğrular ve kullanılacak modeli seçer.
+    """HTTP isteğindeki tek kimlik başlığını ortak sahip doğrulamasına iletir.
 
-    Kimlik ve model seçimini bağlantı açmadan doğrulamak, reddedilecek
-    isteklerin ziyaretçi oluşturmasını ve sahip anahtarını kullanmasını önler.
-
-    Args:
-        request: Kimlik ve model seçimi başlıklarını taşıyan istek.
-
-    Returns:
-        İstek boyunca kullanılacak öğrenci bağlamı.
-
-    Raises:
-        HTTPException: Kimlik, sağlayıcı anahtarı veya model seçimi geçersizse.
+    ASGI başlık baytlarını Latin-1 olarak sunar. UTF-8 anahtarı geri açarız.
+    Bozuk bayt dizisi başarısız deneme sayılır. FastAPI bu senkron bağımlılığı
+    iş parçacığında çalıştırır, böylece doğrulama gecikmesi event loop'u bekletmez.
     """
-    keys = request.headers
-    supplied_owner_key = keys.get("X-Owner-Key")
-    # ASGI başlıkları Latin-1 ile sunar; istemcinin UTF-8 baytlarını geri aç.
-    try:
-        supplied_owner_key = supplied_owner_key.encode("latin-1").decode("utf-8") if supplied_owner_key is not None else None
-    except UnicodeError:
-        supplied_owner_key = ""
-    return resolve_learner(
-        session=keys.get("X-Dokuders-Session"), visitor_key=keys.get("X-OpenRouter-Key"),
-        model=keys.get("X-LLM-Model"), supplied_owner_key=supplied_owner_key,
-    )
-
-
-def resolve_learner(
-    *, session: str | None = None, visitor_key: str | None = None,
-    model: str | None = None, supplied_owner_key: str | None = None,
-) -> LearnerContext:
-    """HTTP ve arayüz kimlik bilgilerini aynı öğrenci bağlamına çözer."""
-    owner = supplied_owner_key is not None and verify_owner_key(supplied_owner_key)
-    owner = owner or (supplied_owner_key is None and session is None and os.getenv("DOKUDERS_LOCAL_OWNER") == "1")
-    if owner:
-        kind = "owner"
-        api_key = config.OPENROUTER_API_KEY
-        default_model = config.COURSE_LLM_MODEL
-    elif session is not None:
-        kind = "visitor"
-        api_key = visitor_key
-        default_model = config.ALLOWED_LLMS[0]
-        if not api_key:
-            raise HTTPException(401, "Ziyaretçiler bir OpenRouter anahtarı göndermeli.")
-        if not re.fullmatch(r"sk-or-v1-[A-Za-z0-9_-]+", api_key):
-            raise HTTPException(401, "OpenRouter anahtarının biçimi geçersiz.")
+    key = request.headers.get("X-Owner-Key")
+    if key is not None:
         try:
-            _, enc_key = derive_keys(session)
-        except ValueError:
-            raise HTTPException(401, "Oturum anahtarı geçersiz.") from None
-    else:
-        raise HTTPException(401, "Sahip anahtarı veya ziyaretçi oturumu gerekli.")
+            key = key.encode("latin-1").decode("utf-8")
+        except UnicodeError:
+            key = ""
+    return resolve_learner(supplied_owner_key=key)
 
-    # Açık model seçimini yalnız izinli adaylarla sınırla.
+
+def resolve_learner(*, supplied_owner_key: str | None, model: str | None = None) -> LearnerContext:
+    """HTTP ve arayüz için yalnız doğrulanmış sahibin bağlamını oluşturur.
+
+    Anahtarı ve arayüzden gelebilen model seçimini DB bağlantısı açmadan
+    denetler. Sunulan anahtar yanlışsa 401 ve 429 yanıtlarından önce aynı
+    süreyi bekler. Geçerli anahtar, başarısız deneme bütçesi dolsa da çalışır.
+    Async çağıranlar bu senkron işlevi iş parçacığına taşımalıdır.
+    """
+    try:
+        if supplied_owner_key is None or not verify_owner_key(supplied_owner_key):
+            raise HTTPException(401, "Sahip anahtarı gerekli veya geçersiz.")
+    except HTTPException:
+        if supplied_owner_key is not None:
+            sleep(0.5)
+        raise
     if model is not None and model not in config.ALLOWED_LLMS:
         raise HTTPException(400, "Bu LLM modeli seçilemez.")
-
-    model = default_model if model is None else model
-
-    # Kalıcı kimliği al ve ziyaretçinin şifreleyicisini yalnız bellekte kur.
     with psycopg.connect(config.get_pg_dsn()) as conn:
-        if kind == "owner":
-            return LearnerContext(repo.get_owner_id(conn), kind, None, model, api_key or "")
-        learner_id = repo.get_or_create_visitor(conn, session, before_create=lambda: _take_budget("visitor_create", 30))
-        return LearnerContext(learner_id, kind, LearnerCipher(enc_key, learner_id), model, api_key)
+        return LearnerContext(
+            repo.get_owner_id(conn), "owner", model or config.COURSE_LLM_MODEL, config.OPENROUTER_API_KEY or "",
+        )
 
 
 CurrentLearner = Annotated[LearnerContext, Depends(get_learner_context)]
-
-
-def owner_only(ctx: CurrentLearner) -> LearnerContext:
-    """Sahip anahtarı kullanan işlemleri ziyaretçilere kapatır."""
-    if ctx.kind != "owner":
-        raise HTTPException(403, "Bu işlem yalnızca sahibe açık.")
-    return ctx
 
 
 def make_llm(ctx: LearnerContext, temperature: float = 0):

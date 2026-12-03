@@ -89,7 +89,7 @@ def path_step(conn, ctx: LearnerContext, row: dict) -> dict:
         if approved := (values or {}).get("approved_path"):
             # Grafik kararı kaydettikten sonra SQL yazısı yarıda kaldıysa aynı onayı tamamla.
             repo.save_path_state(
-                conn, ctx.learner_id, path_id, "active", path=LearningPath.model_validate(approved), cipher=ctx.cipher,
+                conn, ctx.learner_id, path_id, "active", path=LearningPath.model_validate(approved),
             )
     if approved is not None:
         links = repo.path_course_states(conn, ctx.learner_id, path_id).get(path_id, {})
@@ -103,16 +103,13 @@ def path_step(conn, ctx: LearnerContext, row: dict) -> dict:
         return step | {"status": "proposal", "proposal": proposal}
 
     message = "Rota görüşmesi tamamlanamadı. Hedefinle yeni bir rota açabilirsin."
-    # shortcut: Kayıp ziyaretçi görüşmesi POST /paths ile yeniden açılır, aynı rota kimliğiyle kurtarma gerekirse ayrı uç ekle.
-    if values is None and ctx.kind == "visitor" and phase is None:
-        message = "Sunucu yeniden başladı, rota görüşmesi kayboldu; aynı hedefle yeni rota başlat."
-    elif values and failed and (action := values.get("last_action")):
+    if values and failed and (action := values.get("last_action")):
         step["retry"] = action
         message = "Son rota adımı tamamlanamadı. Aynı isteği tekrar gönderebilirsin."
     elif values and values.get("proposal_count", 0) >= MAX_PROPOSALS:
         message = PATH_PROPOSAL_LIMIT
     if row["status"] != "error":
-        repo.save_path_state(conn, ctx.learner_id, path_id, "error", cipher=ctx.cipher)
+        repo.save_path_state(conn, ctx.learner_id, path_id, "error")
     return step | {"status": "error", "message": message}
 
 
@@ -128,15 +125,15 @@ def run_path(ctx: LearnerContext, path_id: int, resume: Command | None, *, retry
         try:
             with learner_connection(ctx) as conn:
                 with course_lock(conn, ctx):
-                    row = repo.get_learning_paths(conn, ctx.learner_id, path_id, cipher=ctx.cipher)[0]
+                    row = repo.get_learning_paths(conn, ctx.learner_id, path_id)[0]
                     thread_id = row["thread_id"]
                     saver = memory.checkpointer_for(conn, ctx.learner_id)
                 run = path_config(thread_id)
                 try:
                     graph = build_path_agent(make_llm(ctx), saver)
                     if resume is None and not retry:
-                        model = memory.get_learner_model(conn, memory.get_store(), ctx.learner_id, cipher=ctx.cipher)
-                        history = repo.learner_course_history(conn, ctx.learner_id, cipher=ctx.cipher)
+                        model = memory.get_learner_model(conn, memory.get_store(), ctx.learner_id)
+                        history = repo.learner_course_history(conn, ctx.learner_id)
                         message = first_path_message(model, row["goal"], course_history=history)
                         payload = {"messages": [("human", message)]}
                     else:
@@ -154,7 +151,7 @@ def run_path(ctx: LearnerContext, path_id: int, resume: Command | None, *, retry
                     if approved is not None:
                         status = "active"
                         approved = LearningPath.model_validate(approved)
-                    repo.save_path_state(conn, ctx.learner_id, path_id, status, path=approved, cipher=ctx.cipher)
+                    repo.save_path_state(conn, ctx.learner_id, path_id, status, path=approved)
                     path_progress.set_status(path_id, status)
         except HTTPException as error:
             if error.status_code == 404:
@@ -201,14 +198,14 @@ def start_path(ctx: LearnerContext, goal: str) -> dict:
     """Yeni rota satırını açar ve ilk görüşmeyi arka plana alır."""
     goal = GoalRequest(goal=goal).goal
     with traced_for(ctx), learner_connection(ctx) as conn, course_lock(conn, ctx):
-        path_id = repo.create_learning_path(conn, ctx.learner_id, goal, str(uuid4()), cipher=ctx.cipher)
+        path_id = repo.create_learning_path(conn, ctx.learner_id, goal, str(uuid4()))
         return launch_path(ctx, path_id)
 
 
 def get_path(ctx: LearnerContext, path_id: int) -> dict:
     """Öğrencinin rotasını, güncel kesintisini ve aşama ilerlemesini okur."""
     with traced_for(ctx), learner_connection(ctx) as conn, course_lock(conn, ctx):
-        row = repo.get_learning_paths(conn, ctx.learner_id, path_id, cipher=ctx.cipher)[0]
+        row = repo.get_learning_paths(conn, ctx.learner_id, path_id)[0]
         return path_step(conn, ctx, row)
 
 
@@ -220,7 +217,7 @@ def answer_path(ctx: LearnerContext, path_id: int, answer: str, number: int) -> 
     """
     request = AnswerRequest(answer=answer, number=number)
     with traced_for(ctx), learner_connection(ctx) as conn, course_lock(conn, ctx):
-        row = repo.get_learning_paths(conn, ctx.learner_id, path_id, cipher=ctx.cipher)[0]
+        row = repo.get_learning_paths(conn, ctx.learner_id, path_id)[0]
         step = path_step(conn, ctx, row)
         if step.get("running"):
             return step
@@ -236,7 +233,7 @@ def decide_path(ctx: LearnerContext, path_id: int, decision: str, message: str |
     """Güncel öneriyi onaylar veya öğrencinin düzeltmesiyle bir sonraki öneriyi başlatır."""
     request = DecisionRequest(decision=decision, message=message, proposal_number=proposal_number)
     with traced_for(ctx), learner_connection(ctx) as conn, course_lock(conn, ctx):
-        row = repo.get_learning_paths(conn, ctx.learner_id, path_id, cipher=ctx.cipher)[0]
+        row = repo.get_learning_paths(conn, ctx.learner_id, path_id)[0]
         step = path_step(conn, ctx, row)
         if step.get("running") or (step["status"] in {"active", "done"} and request.decision == "approve"):
             return step
@@ -254,7 +251,7 @@ def decide_path(ctx: LearnerContext, path_id: int, decision: str, message: str |
 def list_paths(ctx: LearnerContext) -> list[dict]:
     """Rota başlıklarını ve yalnız gerçekten biten aşamaların sayısını listeler."""
     with traced_for(ctx), learner_connection(ctx) as conn:
-        rows = repo.get_learning_paths(conn, ctx.learner_id, cipher=ctx.cipher)
+        rows = repo.get_learning_paths(conn, ctx.learner_id)
         links = repo.path_course_states(conn, ctx.learner_id)
         result = []
         for row in rows:
@@ -275,7 +272,7 @@ def start_stage(ctx: LearnerContext, path_id: int, index: int) -> dict:
     uyarısını belirler. Tekilleştirme kurs oluşturma kilidinde yapılır.
     """
     with traced_for(ctx), learner_connection(ctx) as conn:
-        row = repo.get_learning_paths(conn, ctx.learner_id, path_id, cipher=ctx.cipher)[0]
+        row = repo.get_learning_paths(conn, ctx.learner_id, path_id)[0]
         if row["path"] is None:
             raise HTTPException(409, "Önce öğrenme rotasını onayla.")
         stages = row["path"]["stages"]

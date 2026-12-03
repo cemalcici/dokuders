@@ -155,7 +155,7 @@ def lesson_service(runtime_db, monkeypatch):
         state["evaluation"] = evaluation
         return True
 
-    def save(conn, learner_id, submission_id, verdict, feedback, *, misconception, cipher):
+    def save(conn, learner_id, submission_id, verdict, feedback, *, misconception):
         """Geri bildirimden oluşturulan olayı öğrenci modeli hesabına gönderir."""
         assert state["evaluation"] == "pending" and submission_id == 88
         state.update(evaluation="done", verdict=verdict, feedback=feedback)
@@ -184,8 +184,7 @@ def lesson_service(runtime_db, monkeypatch):
     return SimpleNamespace(state=state, jobs=jobs, events=events, refreshes=refreshes, connection=connection)
 
 
-@pytest.mark.parametrize("kind", ["owner", "visitor"])
-def test_chat_context_shows_only_closed_exercise_submission(lesson_service, monkeypatch, kind):
+def test_chat_context_shows_only_closed_exercise_submission(lesson_service, monkeypatch):
     """Gönderim ve değerlendirme durumunu gerçek sohbet aracıyla okur."""
     from contextlib import nullcontext
 
@@ -196,7 +195,6 @@ def test_chat_context_shows_only_closed_exercise_submission(lesson_service, monk
     from dokuders.agents.chat import agent
     from dokuders.api import lessons
     from dokuders.api.learner import LearnerContext
-    from dokuders.crypto import LearnerCipher, is_sealed
 
     contexts = []
 
@@ -219,12 +217,11 @@ def test_chat_context_shows_only_closed_exercise_submission(lesson_service, monk
             AIMessage(content="Alıştırmayı konuşalım."),
         )
     ]))
-    cipher = LearnerCipher(b"c" * 32, 42) if kind == "visitor" else None
-    ctx = LearnerContext(42, kind, cipher, "model", "key")
+    ctx = LearnerContext(42, "owner", "model", "key")
     answer = "Öğrencinin cevabı."
     comment = "Test verisini yeniden kullan."
     row = {
-        "answer": cipher.seal_text(answer, "exercise_submissions.answer") if cipher else answer,
+        "answer": answer,
         "evaluation": "pending", "verdict": None, "feedback": None,
     }
     stored_answer = row["answer"]
@@ -237,15 +234,12 @@ def test_chat_context_shows_only_closed_exercise_submission(lesson_service, monk
     monkeypatch.setattr(lesson_service.connection, "cursor", lambda **kw: nullcontext(
         SimpleNamespace(execute=read_submission),
     ), raising=False)
-    monkeypatch.setattr(lessons.repo, "_owned_lesson", lambda *a, **kw: {"learner_kind": kind})
-    monkeypatch.setattr(lessons.repo, "get_learner_kind", lambda *a, **kw: kind)
-    monkeypatch.setattr(lessons.memory, "get_learner_kind", lambda *a, **kw: kind)
+    monkeypatch.setattr(lessons.repo, "_owned_lesson", lambda *a, **kw: {})
+    monkeypatch.setattr(lessons.repo, "get_learner_kind", lambda *a, **kw: "owner")
+    monkeypatch.setattr(lessons.memory, "get_learner_kind", lambda *a, **kw: "owner")
     saver = InMemorySaver()
-    if cipher:
-        monkeypatch.setattr(lessons.memory, "get_visitor_checkpointer", lambda: saver)
-        monkeypatch.setattr(lessons.memory, "_get_owner_checkpointer", lambda: pytest.fail("Ziyaretçi diske yazılamaz."))
-    else:
-        monkeypatch.setattr(lessons.memory, "_get_owner_checkpointer", lambda: saver)
+    monkeypatch.setattr(lessons.memory, "checkpointer_for", lambda *a: saver)
+
     monkeypatch.setattr(lessons, "make_llm", lambda ctx: model)
     monkeypatch.setattr(lessons.repo, "record_chat_question", lambda *a, **kw: None)
     monkeypatch.setattr(agent, "load_skill_prompt", lambda path: path.parent.name)
@@ -263,16 +257,14 @@ def test_chat_context_shows_only_closed_exercise_submission(lesson_service, monk
 
     row.update(
         evaluation="done", verdict="partial",
-        feedback=cipher.seal_text(comment, "exercise_submissions.feedback") if cipher else comment,
+        feedback=comment,
     )
     assert lessons.chat_send(ctx, 7, 18, "Geri bildirim nedir?")["mode"] == "normal"
     assert contexts[-1]["exercise_submission"] == {
         "answer": answer, "evaluation": "done", "verdict": "partial", "feedback": comment,
     }
     assert {"rubric", "met", "missing", "misconception"}.isdisjoint(contexts[-1])
-    assert row["answer"] == stored_answer and is_sealed(stored_answer) == (kind == "visitor")
-    if cipher:
-        assert answer not in repr(row)
+    assert row["answer"] == stored_answer
 
 
 def test_evaluation_status_retry_and_mastery(lesson_service, monkeypatch):
@@ -281,7 +273,7 @@ def test_evaluation_status_retry_and_mastery(lesson_service, monkeypatch):
 
     from dokuders.api import learner, lessons, main
 
-    ctx = learner.LearnerContext(42, "owner", None, "model", "key")
+    ctx = learner.LearnerContext(42, "owner", "model", "key")
     monkeypatch.setitem(main.app.dependency_overrides, learner.get_learner_context, lambda: ctx)
     monkeypatch.setattr(lessons, "make_llm", lambda ctx: None)
 
@@ -327,9 +319,8 @@ def test_evaluation_status_retry_and_mastery(lesson_service, monkeypatch):
     assert (concept.attempts, concept.credit) == (1, 0.5)
 
 
-@pytest.mark.parametrize("kind", ["visitor", "owner"])
-def test_chat_uses_server_mode_sources_history_and_trace_policy(lesson_service, monkeypatch, kind):
-    """Gerçek grafik ipucunu tur bazında ekler, kaynakları saklar ve ziyaretçi izini kapatır."""
+def test_chat_uses_server_mode_sources_history_and_trace_policy(lesson_service, monkeypatch):
+    """Gerçek grafik ipucunu tur bazında ekler, kaynakları saklar ve sahip izleri üretir."""
     from fastapi.testclient import TestClient
     from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
     from langchain_core.messages import AIMessage, SystemMessage
@@ -341,7 +332,6 @@ def test_chat_uses_server_mode_sources_history_and_trace_policy(lesson_service, 
 
     from dokuders.agents.chat import agent
     from dokuders.api import learner, lessons, main
-    from dokuders.crypto import LearnerCipher
 
     observed = []
 
@@ -366,8 +356,7 @@ def test_chat_uses_server_mode_sources_history_and_trace_policy(lesson_service, 
         AIMessage(content="Hazırlık bölümüne bak (Fixture)."),
         AIMessage(content="Bu dokümanda bunu göremiyorum."),
     ]))
-    cipher = LearnerCipher(b"c" * 32, 42) if kind == "visitor" else None
-    ctx = learner.LearnerContext(42, kind, cipher, "client-model", "key")
+    ctx = learner.LearnerContext(42, "owner", "client-model", "key")
     monkeypatch.setitem(main.app.dependency_overrides, learner.get_learner_context, lambda: ctx)
     monkeypatch.setattr(lessons, "make_llm", lambda ctx: model)
     monkeypatch.setattr(agent, "load_skill_prompt", lambda path: path.parent.name)
@@ -375,20 +364,21 @@ def test_chat_uses_server_mode_sources_history_and_trace_policy(lesson_service, 
         SimpleNamespace(**source, text="Kanıt", distance=0.30),
         SimpleNamespace(**(source | {"heading": "Uzak"}), text="Uzak metin", distance=0.301),
     ])
-    monkeypatch.setattr(lessons.repo, "get_learner_kind", lambda *a, **kw: kind)
+    monkeypatch.setattr(lessons.repo, "get_learner_kind", lambda *a, **kw: "owner")
     questions = []
     monkeypatch.setattr(lessons.repo, "get_exercise_submission", lambda *a, **kw: {
         key: value for key, value in lesson_service.state.items() if key != "submitted"
     })
 
-    def record(conn, learner_id, lesson_id, question, *, cipher):
-        """Her turun öğrenciye ve şifreleyiciye bağlı aynı repo yolunu kullandığını doğrular."""
-        assert (learner_id, lesson_id, cipher) == (ctx.learner_id, 18, ctx.cipher)
+    def record(conn, learner_id, lesson_id, question):
+        """Her turun öğrenciye bağlı aynı repo yolunu kullandığını doğrular."""
+        assert (learner_id, lesson_id) == (ctx.learner_id, 18)
         questions.append(question)
 
     monkeypatch.setattr(lessons.repo, "record_chat_question", record)
     saver = InMemorySaver()
     monkeypatch.setattr(lessons.memory, "checkpointer_for", lambda *a: saver)
+    monkeypatch.setattr("dokuders.observability.PHOENIX_URL", "http://phoenix")
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
@@ -417,7 +407,7 @@ def test_chat_uses_server_mode_sources_history_and_trace_policy(lesson_service, 
     tool_message = next(message for message in observed[1] if message.type == "tool")
     assert [item["relevant"] for item in json.loads(tool_message.content)] == [True, False]
     assert questions == ["Cevabı ver.", "Başka kaynak var mı?"]
-    assert bool(exporter.get_finished_spans()) == (kind == "owner")
+    assert exporter.get_finished_spans()
     assert client.get(f"{path}/chat").json() == [
         {"role": "user", "content": questions[0], "sources": [], "mode": "ipucu"},
         {"role": "assistant", "content": "Hazırlık bölümüne bak (Fixture).", "sources": [source], "mode": "ipucu"},
@@ -434,7 +424,7 @@ def test_busy_chat_rejects_before_recording_question(lesson_service, monkeypatch
 
     from dokuders.api import learner, lessons, main
 
-    ctx = learner.LearnerContext(42, "owner", None, "model", "key")
+    ctx = learner.LearnerContext(42, "owner", "model", "key")
     monkeypatch.setitem(main.app.dependency_overrides, learner.get_learner_context, lambda: ctx)
     monkeypatch.setattr(lessons.repo, "record_chat_question", lambda *a, **kw: pytest.fail("Olay yazıldı."))
     lesson_service.connection.execute = lambda *a: SimpleNamespace(fetchone=lambda: (False,))
@@ -443,41 +433,6 @@ def test_busy_chat_rejects_before_recording_question(lesson_service, monkeypatch
     for message in ("", "   ", "x" * 1001):
         assert client.post(path, json={"message": message}).status_code == 422
     assert client.post(path, json={"message": "x" * 1000}).status_code == 409
-
-
-def test_visitor_events_are_sealed_at_database_boundary(monkeypatch):
-    """Gerçek repo yazısının sohbet sorusunu ve yanılgıyı SQL'e şifreli yolladığını doğrular."""
-    from contextlib import nullcontext
-    from dokuders.crypto import LearnerCipher, is_sealed
-    from dokuders.db import repo
-
-    cipher = LearnerCipher(b"c" * 32, 42)
-    lesson = {"course_id": 7}
-    stored_content = cipher.seal_json(lesson_data(), "lessons.content")
-    marker = "ZİYARETÇİ_GİZLİ_İŞARET"
-    payloads = {}
-
-    def execute(sql, args):
-        """SQL parametrelerini yakalar ve sonraki repo sorgusuna gereken satırı verir."""
-        if "INSERT INTO learning_events" in sql:
-            payloads[args[1]] = args[2].obj
-            return SimpleNamespace(fetchone=lambda: {"id": len(payloads)})
-        assert "UPDATE exercise_submissions" in sql and marker not in args[1]
-        return SimpleNamespace(fetchone=lambda: {
-            "lesson_id": 18, "block_index": 3, "course_id": 7, "content": stored_content,
-        })
-
-    cursor = SimpleNamespace(execute=execute)
-    conn = SimpleNamespace(cursor=lambda **kwargs: nullcontext(cursor))
-    monkeypatch.setattr(repo, "_event_transaction", lambda *a: nullcontext())
-    monkeypatch.setattr(repo, "_owned_lesson", lambda *a, **kw: lesson)
-    monkeypatch.setattr(repo, "_touch_submission_course", lambda *a: None)
-    repo.record_chat_question(conn, 42, 18, marker, cipher=cipher)
-    repo.save_exercise_feedback(conn, 42, 88, "partial", marker, misconception=marker, cipher=cipher)
-    assert set(payloads) == {"chat_question", "exercise_feedback"}
-    assert all(is_sealed(payload) and marker not in repr(payload) for payload in payloads.values())
-    assert cipher.open_json(payloads["chat_question"], "learning_events.payload") == {"question": marker}
-    assert cipher.open_json(payloads["exercise_feedback"], "learning_events.payload")["misconception"] == marker
 
 
 def test_chat_recovers_after_failed_tool_call(lesson_service, monkeypatch):
@@ -515,7 +470,7 @@ def test_chat_recovers_after_failed_tool_call(lesson_service, monkeypatch):
         ]),
         AIMessage(content="Yeni cevap."),
     ]))
-    ctx = LearnerContext(42, "owner", None, "model", "key")
+    ctx = LearnerContext(42, "owner", "model", "key")
     saver = InMemorySaver()
     monkeypatch.setattr(lessons.memory, "checkpointer_for", lambda *a: saver)
     monkeypatch.setattr(lessons, "make_llm", lambda ctx: model)
@@ -536,7 +491,7 @@ def test_full_background_pool_keeps_exercise_retryable(lesson_service):
     from dokuders.api import lessons
     from dokuders.api.learner import LearnerContext
 
-    ctx = LearnerContext(42, "owner", None, "model", "key")
+    ctx = LearnerContext(42, "owner", "model", "key")
     lessons._design_workers.update(range(4))
     lessons.submit_exercise(7, 18, lessons.ExerciseRequest(block_index=3, answer="İlk cevap"), ctx)
     assert lesson_service.state["answer"] == "İlk cevap"

@@ -56,7 +56,7 @@ class DesignState(CourseAgentState):
     """Alt ajanlardan dönen taslakları ve gözlemleri checkpoint'te taşır."""
 
     # Deepagents 0.7.43, task'a özel olmayan kanalları kopyalar ve değişenleri Command ile geri yazar.
-    # Böylece taslaklar HITL arasında da kalır ve ziyaretçi için mevcut bellek deposunu kullanır.
+    # Böylece taslaklar sahip onayı beklerken de aynı kalıcı thread üzerinde kalır.
     toc_entries: Annotated[list[dict], merge_sightings]
     outline_headings_by_url: Annotated[dict[str, list[str]], merge_outlines]
     brief: NotRequired[dict]
@@ -219,9 +219,9 @@ def propose_curriculum(runtime: ToolRuntime) -> str | ToolMessage:
     course_id = run["course_id"]
     with psycopg.connect(get_pg_dsn()) as conn:
         args = (conn, ctx.learner_id, course_id)
-        repo.save_curriculum(*args, Curriculum.model_validate(state["curriculum"]), cipher=ctx.cipher)
-        repo.save_scope_report(*args, ScopeReport.model_validate(state["scope_report"]), cipher=ctx.cipher)
-        repo.approve_course(*args, cipher=ctx.cipher)
+        repo.save_curriculum(*args, Curriculum.model_validate(state["curriculum"]))
+        repo.save_scope_report(*args, ScopeReport.model_validate(state["scope_report"]))
+        repo.approve_course(*args)
     return ToolMessage(name="propose_curriculum", tool_call_id=runtime.tool_call_id, content="ok", artifact=True)
 
 

@@ -5,7 +5,6 @@ import logging
 from collections.abc import Callable
 from functools import partial
 from time import monotonic, sleep
-from uuid import uuid4
 
 import psycopg
 
@@ -14,7 +13,7 @@ from dokuders.api.learner import LearnerContext
 from dokuders.db import repo
 from dokuders.lessons.schemas import ScopeReport
 from dokuders.rag.ingest import fetch_page_via_mcp, ingest_markdown
-from dokuders.rag.store import get_embeddings, get_vectorstore
+from dokuders.rag.store import get_vectorstore
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +21,7 @@ logger = logging.getLogger(__name__)
 def ingest_course_pages(ctx: LearnerContext, course_id: int, progress: Callable[[str, str], None]) -> bool:
     """Modülleri sırayla yükler ve tüm sayfaları hazır olan modülleri damgalar."""
     with psycopg.connect(config.get_pg_dsn(), autocommit=True) as conn:
-        tree = repo.get_course_tree(conn, ctx.learner_id, course_id, cipher=ctx.cipher)
+        tree = repo.get_course_tree(conn, ctx.learner_id, course_id)
         if tree["status"] not in {"active", "completed"}:
             raise ValueError("Yalnız onaylanan kursun sayfaları yüklenebilir.")
         report = ScopeReport.model_validate(tree["scope_report"])
@@ -31,16 +30,7 @@ def ingest_course_pages(ctx: LearnerContext, course_id: int, progress: Callable[
         model = tree["embedding_model"]
         pending = [module for module in tree["modules"] if module["ingested_at"] is None]
         pages = dict.fromkeys(url for module in pending for url in module["page_urls"])
-        embeddings = None
-        if pages:
-            if ctx.kind == "visitor":
-                embeddings = get_embeddings(model, api_key=ctx.api_key)
-                conn.execute(
-                    "INSERT INTO langchain_pg_collection (uuid, name) VALUES (%s, %s) ON CONFLICT (name) DO NOTHING",
-                    (uuid4(), model),
-                )
-            else:
-                embeddings = get_vectorstore(model, model).embeddings
+        embeddings = get_vectorstore(model, model).embeddings if pages else None
         ingest = partial(
             ingest_markdown, source=source, model=model,
             heading_prefix=config.HEADING_PREFIX, embeddings=embeddings,
@@ -63,7 +53,7 @@ def ingest_course_pages(ctx: LearnerContext, course_id: int, progress: Callable[
 def _ingest_page(conn, model: str, url: str, ingest, progress, title: str, position: int, total: int) -> bool:
     """Paylaşılan collection'da sayfayı denetler ve yoksa içeriğini yükler."""
     try:
-        # İki ziyaretçi aynı sayfayı seçerse yalnız ilki sağlayıcıya ödeme yapar.
+        # İki iş aynı sayfayı seçerse yalnız ilki sağlayıcıya ödeme yapar.
         # Yükleyicinin yazma kilidinden farklı anahtar kullan, ayrı bağlantısı beklemesin.
         key = f"lazy:{model}:{url}"
         deadline = monotonic() + 30

@@ -180,7 +180,7 @@ def runtime_db(monkeypatch):
     }
     tree = {
         "title": "Testler", "goal": "Test yaz", "level": "orta", "brief": {"level_basis": "asked"},
-        "embedding_model": "üretim-embedding", "llm_model": "kayıtlı-model", "status": "active",
+        "embedding_model": "üretim-embedding", "llm_model": "kayıtlı-model", "status": "active", "is_showcase": False,
         "scope_report": {"covered": [{"pages": [SOURCE | {"title": "Test verisi"}]}]},
         "modules": [
             {"id": 2, "position": 1, "title": "Test verisi", "summary": "Kurulum", "page_urls": [URL],
@@ -198,13 +198,13 @@ def runtime_db(monkeypatch):
         transitions.append("generating")
         return True
 
-    def save(conn, learner_id, lesson_id, content, *, adaptation_note, cipher):
+    def save(conn, learner_id, lesson_id, content, *, adaptation_note):
         """Başarılı ajan çalışmasından doğrulanmış şemayı bekler."""
         assert lesson["status"] == "generating" and isinstance(content, LessonContent)
         lesson["status"] = "ready"
         transitions.append("ready")
 
-    def fail(conn, learner_id, lesson_id, status, *, cipher, error):
+    def fail(conn, learner_id, lesson_id, status, *, error):
         """Başarısız çalışmadan yalnız ekrana uygun hata metnini alır."""
         assert lesson["status"] == "generating"
         lesson.update(status=status, generation_error=error)
@@ -222,9 +222,8 @@ def runtime_db(monkeypatch):
     return lesson, tree, transitions
 
 
-@pytest.mark.parametrize("kind", ["owner", "visitor"])
-def test_generation_and_trace_privacy(runtime_db, monkeypatch, kind):
-    """Gerçek grafik sahibin izlerini üretir ve ziyaretçinin izlerini bastırır."""
+def test_generation_and_owner_tracing(runtime_db, monkeypatch):
+    """Gerçek ders grafiği Phoenix etkinse sahibin izlerini üretir."""
     from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
     from langchain_core.messages import AIMessage
     from openinference.instrumentation.langchain import LangChainInstrumentor
@@ -234,7 +233,6 @@ def test_generation_and_trace_privacy(runtime_db, monkeypatch, kind):
     from dokuders.agents.lesson import agent, tools
     from dokuders.api import lessons
     from dokuders.api.learner import LearnerContext
-    from dokuders.crypto import LearnerCipher
 
     class Model(GenericFakeChatModel):
         """Ders ajanına kaynak araması ve teslim çağrısı verir."""
@@ -249,8 +247,8 @@ def test_generation_and_trace_privacy(runtime_db, monkeypatch, kind):
 
     lesson, _, transitions = runtime_db
     lesson["title"] = "ÖZEL_BAŞLIK"
-    cipher = LearnerCipher(b"c" * 32, 42) if kind == "visitor" else None
-    ctx = LearnerContext(42, kind, cipher, "istek-modeli", "anahtar")
+    monkeypatch.setattr("dokuders.observability.PHOENIX_URL", "http://phoenix")
+    ctx = LearnerContext(42, "owner", "istek-modeli", "anahtar")
     model = Model(messages=iter([
         call("get_lesson_inputs"), call("search_docs", query="fixture"), call("submit_lesson", content=lesson_data()),
     ]))
@@ -282,10 +280,7 @@ def test_generation_and_trace_privacy(runtime_db, monkeypatch, kind):
         spans = exporter.get_finished_spans()
         entries = lessons.lesson_progress.snapshot(18)[1]
         assert [entry["stage"] for entry in entries] == ["writing", "search", "ready"]
-        if kind == "visitor":
-            assert not spans and "ÖZEL_BAŞLIK" not in str(entries)
-        else:
-            assert spans and "ÖZEL_BAŞLIK" in str(entries)
+        assert spans and "ÖZEL_BAŞLIK" in str(entries)
     finally:
         instrumentor.uninstrument()
         provider.shutdown()
@@ -317,7 +312,7 @@ def test_generation_fails_without_exposing_details(runtime_db, monkeypatch, capl
 
     monkeypatch.setattr(lessons, "make_llm", lambda ctx: None)
     monkeypatch.setattr(lessons, "build_lesson_agent", lambda model, notes=None: SimpleNamespace(invoke=invoke))
-    ctx = LearnerContext(42, "owner", None, "model", "key")
+    ctx = LearnerContext(42, "owner", "model", "key")
     assert lessons.generate_lesson(ctx, 7, 18) == "failed"
     assert transitions == ["generating", "failed"]
     assert lesson["generation_error"] and "ÖZEL_MODEL_METNİ" not in lesson["generation_error"]
@@ -334,7 +329,7 @@ def test_generation_background_guard_and_cap(runtime_db, monkeypatch):
 
     jobs = []
     monkeypatch.setattr(lessons, "Thread", lambda *, target, daemon: SimpleNamespace(start=lambda: jobs.append(target)))
-    ctx = LearnerContext(42, "owner", None, "model", "key")
+    ctx = LearnerContext(42, "owner", "model", "key")
     assert lessons.start_generation(7, 18, ctx) == {"status": "generating"}
     assert lessons.start_generation(7, 18, ctx) == {"status": "generating"}
     assert len(jobs) == 1
@@ -360,7 +355,7 @@ def test_first_lesson_runs_after_ingestion_in_same_worker(runtime_db, monkeypatc
     _, tree, _ = runtime_db
     tree["modules"].append({"lessons": [{"id": 1, "position": 1}], "position": 2})
     calls = []
-    ctx = LearnerContext(42, "owner", None, "model", "key")
+    ctx = LearnerContext(42, "owner", "model", "key")
     monkeypatch.setattr(courses, "learner_connection", lambda ctx: nullcontext(None))
     monkeypatch.setattr(courses, "course_lock", lambda *a: nullcontext())
     monkeypatch.setattr(courses.repo, "get_course_grilling", lambda *a, **kw: {"status": "active"})
@@ -391,7 +386,7 @@ def test_first_lesson_failure_keeps_design_ready(runtime_db, monkeypatch, progre
     from dokuders.api.learner import LearnerContext
 
     _, tree, transitions = runtime_db
-    ctx = LearnerContext(42, "owner", None, "model", "key")
+    ctx = LearnerContext(42, "owner", "model", "key")
     course = {"status": "active"}
     progress = []
     monkeypatch.setattr(courses, "learner_connection", lambda ctx: nullcontext(None))
@@ -442,7 +437,7 @@ def test_lesson_routes_and_completion(runtime_db, monkeypatch):
     lesson["status"] = "ready"
     content = LessonContent.model_validate(lesson_data())
     attempts, submitted, progress_writes, refreshed, events = {}, set(), [], [], []
-    ctx = learner.LearnerContext(42, "owner", None, "model", "key")
+    ctx = learner.LearnerContext(42, "owner", "model", "key")
     monkeypatch.setitem(main.app.dependency_overrides, learner.get_learner_context, lambda: ctx)
     monkeypatch.setattr(lessons.repo, "lesson_transaction", lambda *a, **kw: nullcontext())
     monkeypatch.setattr(lessons.repo, "get_lesson_content", lambda *a, **kw: content)
@@ -507,16 +502,16 @@ def test_lesson_routes_and_completion(runtime_db, monkeypatch):
     assert progress_writes == ["in_progress", "completed"]
 
 
-def test_reflex_load_keeps_answers_out_of_state(monkeypatch):
+def test_reflex_load_keeps_answers_out_of_state(monkeypatch, owner_key):
     """Sahte servisten ders yükleyen Reflex state'ini serileştirip gizli alanları arar."""
     import asyncio
     from reflex.istate.data import ReflexURL, RouterData
     from reflex.state import State
     from dokuders.web import learning
 
-    monkeypatch.setenv("DOKUDERS_LOCAL_OWNER", "1")
     root = State(_reflex_internal_init=True)
     root.router = RouterData(url=ReflexURL("http://localhost/dokuders/kurs/7/ders/18"))
+    asyncio.run(root.get_state(learning.CourseState))._owner_key = owner_key
     content = LessonContent.model_validate(lesson_data())
     payload = {
         "status": "ready", "title": "Fixture", "module_title": "Test verisi", "objective": "Veri hazırla",
@@ -564,16 +559,14 @@ def test_lesson_skill_frontmatter(skill):
     assert metadata["name"] == skill
 
 
-def test_code_prediction_payload_is_sealed_at_insert(runtime_db, monkeypatch):
-    """Ziyaretçi tahminini olay INSERT parametrelerinde açık metin olarak bulamaz."""
+def test_code_prediction_records_only_first_attempt_per_block(runtime_db, monkeypatch):
+    """Her kod bloğunun yalnız ilk tahminini öğrenme olayına yazar."""
     from contextlib import nullcontext
     from dokuders.api import lessons
     from dokuders.api.learner import LearnerContext
-    from dokuders.crypto import LearnerCipher, is_sealed
 
     marker = "GİZLİ_TAHMİN"
-    cipher = LearnerCipher(b"c" * 32, 42)
-    ctx = LearnerContext(42, "visitor", cipher, "model", "key")
+    ctx = LearnerContext(42, "owner", "model", "key")
     stored = []
 
     def execute(sql, args):
@@ -601,12 +594,11 @@ def test_code_prediction_payload_is_sealed_at_insert(runtime_db, monkeypatch):
     assert len(stored) == 1
     learner_id, kind, payload, course_id, lesson_id = stored[0]
     assert (learner_id, kind, course_id, lesson_id) == (42, "code_prediction", 7, 18)
-    assert is_sealed(payload.obj) and marker not in str(payload.obj)
-    assert cipher.open_json(payload.obj, "learning_events.payload") == request.model_dump()
+    assert payload.obj == request.model_dump()
     other = request.model_copy(update={"block_index": 4})
     assert lessons.reveal_code(7, 18, other, ctx) == {"explanation": "Sonuç saklanır."}
     assert len(stored) == 2
-    assert cipher.open_json(stored[1][2].obj, "learning_events.payload") == other.model_dump()
+    assert stored[1][2].obj == other.model_dump()
 
 
 def test_interrupted_generation_can_be_retried(runtime_db, monkeypatch):
@@ -616,9 +608,9 @@ def test_interrupted_generation_can_be_retried(runtime_db, monkeypatch):
 
     lesson, _, _ = runtime_db
     lesson["status"] = "generating"
-    ctx = LearnerContext(42, "owner", None, "model", "key")
+    ctx = LearnerContext(42, "owner", "model", "key")
 
-    def recover(conn, learner_id, lesson_id, *, cipher, error):
+    def recover(conn, learner_id, lesson_id, *, error):
         """Üretim kilidinin kaybolduğunu veritabanı yerine bildirir."""
         assert (learner_id, lesson_id) == (42, 18)
         lesson.update(status="failed", generation_error=error)

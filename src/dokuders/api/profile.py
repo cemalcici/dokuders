@@ -69,7 +69,7 @@ def get_profile(ctx: CurrentLearner) -> dict:
     """Öğrencinin modelini, seçili kanıt özetlerini ve öğretme notunu okur.
 
     Args:
-        ctx: Oturuma bağlı öğrenci ve varsa şifreleyicisi.
+        ctx: Kimliği doğrulanmış sahibin bağlamı.
 
     Returns:
         Hakimiyet, kanıtlı gözlemler ve öğretme notu.
@@ -80,9 +80,9 @@ def get_profile(ctx: CurrentLearner) -> dict:
     with learner_connection(ctx) as conn:
         # Yalnız bu modelin atıf yaptığı ve aynı öğrenciye ait günlük satırlarını aç.
         store = memory.get_store()
-        model = memory.get_learner_model(conn, store, ctx.learner_id, cipher=ctx.cipher)
+        model = memory.get_learner_model(conn, store, ctx.learner_id)
         ids = sorted({event_id for item in model.observations for event_id in item.evidence})
-        events = repo.selected_learning_events(conn, ctx.learner_id, event_ids=ids, cipher=ctx.cipher) if ids else []
+        events = repo.selected_learning_events(conn, ctx.learner_id, event_ids=ids) if ids else []
         notes = TeachingNotesBackend(store, ctx).read_note()
     evidence = {
         event["id"]: {
@@ -127,11 +127,11 @@ def correct_observation(ctx: LearnerContext, observation_id: str, action: Litera
     with learner_connection(ctx) as conn:
         # Yalnız kendi Store modelindeki gözlemler için olay yazmaya izin ver.
         store = memory.get_store()
-        model = memory.get_learner_model(conn, store, ctx.learner_id, cipher=ctx.cipher)
+        model = memory.get_learner_model(conn, store, ctx.learner_id)
         if not any(item.id == observation_id for item in model.observations):
             raise HTTPException(404, "Gözlem bulunamadı.")
-        repo.log_event(conn, ctx.learner_id, "learner_correction", payload, cipher=ctx.cipher)
-        memory.refresh_learner_model(conn, store, ctx.learner_id, cipher=ctx.cipher)
+        repo.log_event(conn, ctx.learner_id, "learner_correction", payload)
+        memory.refresh_learner_model(conn, store, ctx.learner_id)
     return get_profile(ctx)
 
 
@@ -145,7 +145,7 @@ def clear_teaching_notes(ctx: LearnerContext) -> None:
     """Oturumdaki öğrencinin öğretme notunu, dosya yoksa da başarılı olacak şekilde siler.
 
     Args:
-        ctx: Öğrencinin kimliği ve ziyaretçi notu için gerekli şifreleme bağlamı.
+        ctx: Öğrencinin kimliği.
 
     Raises:
         HTTPException: Öğrenci işlemden önce silindiyse.

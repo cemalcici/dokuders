@@ -4,7 +4,7 @@ services:
   postgres:
     image: pgvector/pgvector:pg17
     environment:
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: dokuders
     ports:
       - "127.0.0.1:5432:5432"
@@ -38,7 +38,7 @@ services:
         DOKUDERS_SECURE_COOKIE: ${DOKUDERS_SECURE_COOKIE:-0}
     env_file:
       - path: .env
-        # .env yoksa Compose servisi yine de başlatabilir.
+        # Ortam değişkenleri doğrudan shell üzerinden de verilebilir.
         required: false
     environment:
       DOKUDERS_FRONTEND_PATH: ${DOKUDERS_FRONTEND_PATH:-}
@@ -46,10 +46,11 @@ services:
       DOKUDERS_API_URL: ${DOKUDERS_API_URL:-http://localhost:3000}
       DOKUDERS_DEPLOY_URL: ${DOKUDERS_DEPLOY_URL:-}
       DOKUDERS_SECURE_COOKIE: ${DOKUDERS_SECURE_COOKIE:-0}
-      DOKUDERS_LOCAL_OWNER: ${DOKUDERS_LOCAL_OWNER:-0}
-      PG_DSN: ${PG_DSN:-postgresql://postgres:postgres@postgres:5432/dokuders}
+      OWNER_KEY: ${OWNER_KEY:?OWNER_KEY tanımlanmalı}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      PG_DSN: ${PG_DSN:-postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/dokuders}
       MCP_URL: ${MCP_URL:-http://mcp:8001/mcp}
-      PHOENIX_URL: ${PHOENIX_URL:-http://phoenix:6006}
+      PHOENIX_URL: ${PHOENIX_URL-http://phoenix:6006}
     volumes:
       - ./evals:/app/evals
     ports:

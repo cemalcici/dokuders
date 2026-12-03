@@ -8,7 +8,6 @@ from starlette.requests import Request
 
 from dokuders.api import learner
 from dokuders.agents.course import tools
-from dokuders.crypto import LearnerCipher, new_session_token
 
 
 def request_with(**headers):
@@ -17,22 +16,6 @@ def request_with(**headers):
         (name.lower().replace("_", "-").encode(), value.encode())
         for name, value in headers.items()
     ]})
-
-
-def test_learner_access(monkeypatch):
-    """Kimlik ve model hatalarını veritabanına ulaşmadan reddeder."""
-    monkeypatch.setenv("OWNER_KEY", "sahip-anahtarı")
-    monkeypatch.delenv("DOKUDERS_LOCAL_OWNER", raising=False)
-    for headers, status in (
-        ({"X_Dokuders_Session": new_session_token()}, 401),
-        ({"X_Dokuders_Session": new_session_token(), "X_OpenRouter_Key": "geçersiz"}, 401),
-        ({"X_Dokuders_Session": "geçersiz", "X_OpenRouter_Key": "sk-or-v1-test"}, 401),
-        ({"X_Owner_Key": "yanlış"}, 401),
-        ({"X_LLM_Model": "bilinmeyen", "X_Owner_Key": "sahip-anahtarı"}, 400),
-    ):
-        with pytest.raises(HTTPException) as error:
-            learner.get_learner_context(request_with(**headers))
-        assert error.value.status_code == status
 
 
 @pytest.mark.parametrize("options,suggested,count", [(["A"], 0, 0), (["A", "B"], 2, 0), (["A", "B"], 0, 8)])
@@ -45,39 +28,6 @@ def test_ask_rejects_invalid_question(monkeypatch, options, suggested, count):
     monkeypatch.setattr(tools, "interrupt", unexpected)
     runtime = SimpleNamespace(state={"question_count": count}, config={}, tool_call_id="soru")
     assert isinstance(tools.ask_learner.func("Neden?", options, suggested, "Amaç", "intent", runtime), str)
-
-
-def test_owner_and_visitor_contexts(monkeypatch):
-    """Sahip ve ziyaretçi anahtarlarının doğru LLM bağlamına gittiğini doğrular."""
-    from contextlib import nullcontext
-
-    from dokuders import config
-
-    monkeypatch.setenv("PG_DSN", "test")
-    monkeypatch.setenv("OWNER_KEY", "sahip-anahtarı")
-    monkeypatch.delenv("DOKUDERS_LOCAL_OWNER", raising=False)
-    monkeypatch.setattr(config, "OPENROUTER_API_KEY", "server-secret")
-    monkeypatch.setattr(learner.psycopg, "connect", lambda *args, **kwargs: nullcontext(None))
-    monkeypatch.setattr(learner.repo, "get_owner_id", lambda conn: 1)
-    monkeypatch.setattr(learner.repo, "get_or_create_visitor", lambda conn, token, **kwargs: 2)
-
-    # Doğru sahip anahtarı ve yerel bayrak aynı sahip kimliğini verir.
-    owner = learner.get_learner_context(request_with(X_Owner_Key="sahip-anahtarı"))
-    assert (owner.learner_id, owner.kind, owner.cipher, owner.llm_model) == (1, "owner", None, config.COURSE_LLM_MODEL)
-    assert owner.api_key == "server-secret" and "server-secret" not in repr(owner)
-    monkeypatch.setenv("DOKUDERS_LOCAL_OWNER", "true")
-    with pytest.raises(HTTPException) as error:
-        learner.get_learner_context(request_with())
-    assert error.value.status_code == 401
-    monkeypatch.setenv("DOKUDERS_LOCAL_OWNER", "1")
-    assert learner.get_learner_context(request_with()) == owner
-
-    # Yerel sahip varsayımı ziyaretçi oturumunu geçersiz kılmaz.
-    token = new_session_token()
-    visitor = learner.get_learner_context(request_with(X_Dokuders_Session=token, X_OpenRouter_Key="sk-or-v1-test"))
-    assert (visitor.learner_id, visitor.kind, visitor.llm_model) == (2, "visitor", config.ALLOWED_LLMS[0])
-    assert visitor.cipher.learner_id == 2 and visitor.api_key == "sk-or-v1-test"
-    assert "sk-or-v1-test" not in repr(visitor)
 
 
 @pytest.fixture
@@ -136,7 +86,6 @@ def test_course_api_interrupt_chain(monkeypatch, tmp_path, brief_data):
     from langchain_core.outputs import ChatGeneration, ChatResult
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.store.memory import InMemoryStore
-    from opentelemetry.context import _SUPPRESS_INSTRUMENTATION_KEY, get_value
 
     from dokuders.agents.course import agent
     from dokuders.api import courses, main
@@ -172,7 +121,7 @@ def test_course_api_interrupt_chain(monkeypatch, tmp_path, brief_data):
     monkeypatch.setattr(agent, "COURSE_AGENT_DIR", tmp_path)
     monkeypatch.setattr(agent, "SYSTEM_PROMPT", "Bir kurs için gerekli araçları kullan.")
     items = brief_data["scope_include"]
-    ctx = learner.LearnerContext(1, "owner", None, "test-model", "secret")
+    ctx = learner.LearnerContext(1, "owner", "test-model", "secret")
     question = {"question": "Seviyen nedir?", "options": ["Orta", "İleri"], "suggested": 0, "why": "Seviyeyi bilmeliyim.", "stage": "intent"}
 
     async def fake_toc(name, **kwargs):
@@ -231,7 +180,7 @@ def test_course_api_interrupt_chain(monkeypatch, tmp_path, brief_data):
         assert saved["thread_id"] == thread_id
         saved.update(running=running, thread_id=restart_thread or thread_id)
 
-    def record(conn, learner_id, course_id, question, answer, *, cipher, number, thread_id):
+    def record(conn, learner_id, course_id, question, answer, *, number, thread_id):
         """Bir soru numarasının aynı thread'de bir kez kaydedildiğini denetler."""
         assert all(item["payload"]["number"] != number for item in events.get(thread_id, []))
         events.setdefault(thread_id, []).append({"payload": {"number": number, "answer": answer}})
@@ -356,22 +305,20 @@ def test_course_api_interrupt_chain(monkeypatch, tmp_path, brief_data):
     assert client.get("/courses/3/grilling").json() == {k: v for k, v in error.items() if k != "course_id"}
     assert len(seen_by_model) == 2
 
-    # Ziyaretçi checkpoint kaybını ayrı durum olarak görür ve aynı kursu yeniden açar.
-    ctx = learner.LearnerContext(2, "visitor", LearnerCipher(b"c" * 32, 2), "test-model", "secret")
+    # Kalıcı görüşme kaydı eksikse aynı kurs temiz bir thread ile yeniden başlar.
     old_thread = saved["thread_id"]
     saver.delete_thread(old_thread)
-    expired = client.get("/courses/3/grilling").json()
-    assert expired["status"] == "expired" and expired["restart_url"] == "/courses/3/restart"
+    failure = client.get("/courses/3/grilling").json()
+    assert failure["status"] == "error" and failure["restart_url"] == "/courses/3/restart"
 
-    async def private_outline(url):
-        """Ziyaretçinin sayfa isteğinde izleme bağlamının kapalı kaldığını doğrular."""
+    async def fetch_outline(url):
+        """Yeniden başlayan görüşmeye kaynak başlığını verir."""
         assert url == items[0]["url"]
-        assert get_value(_SUPPRESS_INSTRUMENTATION_KEY)
         return "## Birim testleri"
 
-    monkeypatch.setattr(tools, "fetch_page_via_mcp", private_outline)
+    monkeypatch.setattr(tools, "fetch_page_via_mcp", fetch_outline)
     llm = ScriptedModel(messages=iter([script[1], outline, script[0]]))
-    restarted = client.post(expired["restart_url"]).json()
+    restarted = client.post(failure["restart_url"]).json()
     assert restarted["course_id"] == 3 and restarted["question"]["number"] == 1
     assert saved["thread_id"] != old_thread and saved["status"] == "grilling"
     assert "Birim testleri" in seen_by_model[-1][-1].content
@@ -385,8 +332,8 @@ def test_course_api_interrupt_chain(monkeypatch, tmp_path, brief_data):
     assert saver.get_tuple({"configurable": {"thread_id": saved["thread_id"]}}) is None
 
 
-def test_tracing_suppression():
-    """Aynı sahte modelin sahip çağrısı için span üretip ziyaretçiyi gizlediğini doğrular."""
+def test_tracing_suppression(monkeypatch):
+    """Phoenix ayarına göre sahip izlerini ve ham özgeçmişin gizliliğini doğrular."""
     from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
     from langchain_core.messages import AIMessage
 
@@ -405,15 +352,16 @@ def test_tracing_suppression():
     instrumentor = instrumentor_module.LangChainInstrumentor()
     instrumentor.instrument(tracer_provider=provider)
     try:
-        for kind, expected in (("owner", True), ("visitor", False)):
+        for url, expected in (("http://phoenix", True), ("", False)):
+            monkeypatch.setattr("dokuders.observability.PHOENIX_URL", url)
             exporter.clear()
             llm = GenericFakeChatModel(messages=iter([AIMessage(content="Yanıt")]))
-            with traced_for(learner.LearnerContext(1, kind, None, "test", "secret")):
+            with traced_for(learner.LearnerContext(1, "owner", "test", "secret")):
                 llm.invoke("Özel soru")
             assert bool(exporter.get_finished_spans()) is expected
         exporter.clear()
         llm = GenericFakeChatModel(messages=iter([AIMessage(content="Beyan")]))
-        with traced_for(learner.LearnerContext(1, "owner", None, "test", "secret")), private_call():
+        with traced_for(learner.LearnerContext(1, "owner", "test", "secret")), private_call():
             llm.invoke("Ham özgeçmiş")
         assert not exporter.get_finished_spans()
     finally:
@@ -679,7 +627,7 @@ def test_background_multipart_extracts_pdf_without_disk(monkeypatch):
         assert background.extract_pdf(data) == "dbt analytics"
         return summary
 
-    ctx = learner.LearnerContext(1, "owner", None, "test", "secret")
+    ctx = learner.LearnerContext(1, "owner", "test", "secret")
     monkeypatch.setitem(main.app.dependency_overrides, learner.get_learner_context, lambda: ctx)
     monkeypatch.setattr(courses, "import_background", import_pdf)
     client = TestClient(main.app)
@@ -714,6 +662,6 @@ def test_openrouter_debug_logger_is_quiet(monkeypatch):
     from dokuders.config import ALLOWED_LLMS
 
     monkeypatch.setenv("OPENROUTER_DEBUG", "1")
-    llm = learner.make_llm(learner.LearnerContext(1, "visitor", None, ALLOWED_LLMS[0], "test-key"))
+    llm = learner.make_llm(learner.LearnerContext(1, "owner", ALLOWED_LLMS[0], "test-key"))
     assert isinstance(llm.client.sdk_configuration.debug_logger, NoOpLogger)
     assert "test-key" not in repr(llm)
