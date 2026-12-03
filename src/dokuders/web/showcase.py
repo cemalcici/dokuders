@@ -35,6 +35,7 @@ from dokuders.web.ui import (
     SHOWCASE_PATH,
     alert,
     empty_state,
+    inline_code,
     link_button,
     page_container,
     page_header,
@@ -231,11 +232,11 @@ def example_option(option: rx.Var[Option]) -> rx.Component:
         rx.flex(
             rx.icon(rx.cond(correct, "circle-check", "circle"), size=18, aria_hidden="true", flex_shrink="0",
                     color=rx.cond(correct, "var(--green-11)", "var(--gray-a9)")),
-            rx.text(option.text, size="3", flex="1", weight=rx.cond(correct, "medium", "regular")),
+            rx.text(inline_code(option.text), size="3", flex="1", weight=rx.cond(correct, "medium", "regular")),
             rx.cond(correct, rx.badge("Doğru cevap", color_scheme="green", radius="full")),
             spacing="2", align="center",
         ),
-        rx.cond(option.explanation != "", rx.text(option.explanation, size="2", color_scheme="gray",
+        rx.cond(option.explanation != "", rx.text(inline_code(option.explanation), size="2", color_scheme="gray",
                                                    padding_left="1.75rem")),
         direction="column", spacing="1", padding="0.6rem 0.8rem", border_radius="var(--radius-3)",
         border=rx.cond(correct, "1px solid var(--green-a7)", "1px solid var(--gray-a5)"),
@@ -247,7 +248,7 @@ def quiz_preview(block: rx.Var[LessonBlock]) -> rx.Component:
     """Quizi çözümlü örnek olarak gösterir; vitrinde şıklar tıklanmaz (karar 44)."""
     return rx.flex(
         block_header("circle-help", "Quiz", "violet"),
-        rx.heading(block.question, as_="h3", size="4", line_height="1.4"),
+        rx.heading(inline_code(block.question), as_="h3", size="4", line_height="1.4"),
         rx.flex(rx.foreach(block.options, example_option), direction="column", spacing="2"),
         rx.text("Örnek soru: doğru cevap ve açıklamalar açık gösterilir.", size="1", color_scheme="gray"),
         direction="column", spacing="3",
@@ -269,7 +270,7 @@ def code_preview(block: rx.Var[LessonBlock]) -> rx.Component:
             rx.code_block(block.code, language=block.language),
             class_name="dd-code",
         ),
-        rx.text(block.predict_prompt, weight="medium"),
+        rx.text(inline_code(block.predict_prompt), weight="medium"),
         try_note("Tahminini yazıp açıklamayı görmek için:"),
         direction="column", spacing="3",
     )
@@ -504,7 +505,7 @@ def lesson_page() -> rx.Component:
                 rx.flex(
                     rx.cond(state.summary != "", rx.callout.root(
                         rx.callout.icon(rx.icon("list", size=16)),
-                        rx.callout.text(state.summary),
+                        rx.callout.text(inline_code(state.summary)),
                         variant="soft", color_scheme="gray",
                     )),
                     rx.foreach(state.blocks, showcase_block),

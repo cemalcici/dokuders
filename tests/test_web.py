@@ -351,6 +351,17 @@ def test_safe_markdown_links_only_http():
     assert "RadixThemesLink" not in plain and "href" not in plain
 
 
+def test_inline_code_renders_only_backticks():
+    """Düz metnin yalnız ters tırnaklı parçası kod olur; markdown ve ham HTML çalışmaz."""
+    import reflex as rx
+
+    from dokuders.web.ui import inline_code
+
+    output = str(rx.heading(inline_code(rx.Var(_js_expr="text", _var_type=str))))
+    assert "text.split(/`([^`]+)`/)" in output and "RadixThemesCode" in output
+    assert "ReactMarkdown" not in output and "dangerouslySetInnerHTML" not in output
+
+
 def test_load_poll_error_keeps_lesson(learning, monkeypatch):
     """Ders gösterildikten sonra gelen yenileme hatası dersi silmez, yalnız uyarı gösterir."""
     from reflex.istate.data import ReflexURL, RouterData

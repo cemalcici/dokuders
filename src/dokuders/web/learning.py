@@ -25,6 +25,7 @@ from dokuders.web.ui import (
     busy_line,
     chip,
     empty_state,
+    inline_code,
     link_button,
     page_container,
     safe_markdown,
@@ -737,7 +738,7 @@ def quiz_option(block: rx.Var[LessonBlock], option: rx.Var[Option], index: rx.Va
             ("yanlis", rx.icon("circle-x", size=18, aria_hidden="true", flex_shrink="0")),
             rx.icon("circle", size=18, aria_hidden="true", flex_shrink="0"),
         ),
-        rx.text(option.text, as_="span", flex="1", size="3"),
+        rx.text(inline_code(option.text), as_="span", flex="1", size="3"),
         rx.match(option.mark, ("dogru", rx.text("Doğru", size="1", weight="bold")),
                  ("yanlis", rx.text("Yanlış", size="1", weight="bold")), rx.fragment()),
         variant="surface", color_scheme="gray", size="3", class_name="dd-option", data_mark=option.mark,
@@ -756,7 +757,7 @@ def quiz_block(block: rx.Var[LessonBlock], choose=None, busy=None) -> rx.Compone
             rx.cond(block.attempt_no > 0, rx.badge("Deneme ", block.attempt_no, radius="full", color_scheme="gray")),
             justify="between", align="center",
         ),
-        rx.heading(block.question, as_="h3", size="4", line_height="1.4"),
+        rx.heading(inline_code(block.question), as_="h3", size="4", line_height="1.4"),
         rx.flex(
             rx.foreach(block.options, lambda option, index: quiz_option(block, option, index, choose, busy)),
             direction="column", spacing="2",
@@ -765,7 +766,7 @@ def quiz_block(block: rx.Var[LessonBlock], choose=None, busy=None) -> rx.Compone
             rx.callout.icon(rx.icon(rx.cond(block.solved, "party-popper", "lightbulb"), size=16)),
             rx.flex(
                 rx.text(rx.cond(block.solved, "Doğru", "Yanlış"), weight="bold", role="status"),
-                rx.cond(block.feedback != "", rx.text(block.feedback, size="2")),
+                rx.cond(block.feedback != "", rx.text(inline_code(block.feedback), size="2")),
                 direction="column", spacing="1",
             ),
             color_scheme=rx.cond(block.solved, "green", "amber"), variant="surface",
@@ -796,7 +797,7 @@ def code_block(block: rx.Var[LessonBlock]) -> rx.Component:
             ),
             class_name="dd-code",
         ),
-        rx.text(block.predict_prompt, weight="medium"),
+        rx.text(inline_code(block.predict_prompt), weight="medium"),
         rx.cond(
             block.revealed != "",
             rx.callout.root(
@@ -1098,12 +1099,12 @@ def lesson_body() -> rx.Component:
             rx.cond(state.objective != "", rx.flex(
                 rx.icon("target", size=16, color="var(--accent-11)", aria_hidden="true", flex_shrink="0",
                         margin_top="0.25rem"),
-                rx.text(state.objective, size="3", color_scheme="gray"),
+                rx.text(inline_code(state.objective), size="3", color_scheme="gray"),
                 spacing="2",
             )),
             rx.cond(state.summary != "", rx.callout.root(
                 rx.callout.icon(rx.icon("list", size=16)),
-                rx.callout.text(state.summary),
+                rx.callout.text(inline_code(state.summary)),
                 variant="soft", color_scheme="gray",
             )),
             rx.cond(state.adaptation_note != "", adaptation_box()),

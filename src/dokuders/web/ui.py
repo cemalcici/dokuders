@@ -341,6 +341,18 @@ def _md_link(value, **props) -> rx.Component:
 SAFE_MARKDOWN_MAP = {"img": _md_image, "a": _md_link}
 
 
+def inline_code(text: rx.Var[str]) -> rx.Component:
+    """Düz metnin ters tırnaklı parçalarını kod olarak, kalanını olduğu gibi çizer.
+
+    Blok öğe ve bağlantı üretmez; düğme ve başlık içinde kullanılabilir.
+    """
+    # Yakalama grubu yüzünden tek sıradaki parçalar kodun kendisidir.
+    parts = rx.Var(_js_expr=f"{text}.split(/`([^`]+)`/)", _var_type=list[str], _var_data=text._get_all_var_data())
+    return rx.foreach(parts, lambda part, index: rx.cond(
+        index % 2 == 1, rx.code(part, color="inherit", overflow_wrap="anywhere"), part,
+    ))
+
+
 def safe_markdown(text) -> rx.Component:
     """Model ve öğrenci metnini ham HTML ve uzak görsel yüklemeden markdown olarak çizer."""
     # Ham HTML kapalı: <img>, <iframe>, <form> metin olarak kalır; görseller isteğe dönüşmez.

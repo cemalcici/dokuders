@@ -1281,7 +1281,7 @@ def course_row_card(row: rx.Var[CourseRow]) -> rx.Component:
             ),
             size="2", class_name="dd-lift",
         ),
-        href=row.href, underline="none", color="inherit",
+        href=row.href, aria_label=row.title, underline="none", color="inherit",
     )
 
 
