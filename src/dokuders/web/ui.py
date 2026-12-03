@@ -316,7 +316,7 @@ def decision_bar(title: str, text: str, button: rx.Component) -> rx.Component:
             direction="column", spacing="1", flex="1", min_width="10rem",
         ),
         button,
-        justify="between", align="center", spacing="4",
+        justify="between", align="center", spacing="4", wrap="wrap",
         position="sticky", bottom="0.75rem", z_index="5", padding="0.75rem 1rem",
         background="var(--color-panel-solid)", border="1px solid var(--accent-8)",
         border_radius="var(--radius-4)", box_shadow="var(--shadow-3)",
