@@ -67,7 +67,7 @@ def preview_card() -> rx.Component:
             preview_lesson("SparkSession fixture", "Tamamlandı", "green"),
             preview_lesson("DataFrame karşılaştırma", "Tamamlandı", "green"),
             rx.text("Modül 2 · Dönüşümleri test etmek", size="1", weight="bold", color_scheme="gray"),
-            preview_lesson("Saf fonksiyonlara ayırmak", "Hazır", "teal"),
+            preview_lesson("Saf fonksiyonlara ayırmak", "Hazır", "indigo"),
             preview_lesson("Kenar durumları", "Planlandı", "gray"),
             rx.callout.root(
                 rx.callout.icon(rx.icon("file-x", size=14)),

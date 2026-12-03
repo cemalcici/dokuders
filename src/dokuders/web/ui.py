@@ -20,6 +20,11 @@ HEADER_HEIGHT = "3.75rem"
 # Radix tema değişkenleriyle çalışır; açık ve koyu modda aynı kurallar geçerlidir.
 # Dockerfile assets/ kopyalamadığı için stil dosyası yerine <head> içine yazılır.
 GLOBAL_CSS = """
+/* Kobalt vurgu, beyaz yazıyla 5,5:1. Kendi color_scheme'i olan öğe de aynı mavi kalsın diye köke yazılmaz. */
+[data-accent-color="indigo"] { --accent-9: oklch(52% 0.19 258); --accent-10: oklch(47% 0.19 259);
+  --accent-contrast: oklch(98.6% 0.005 250); --accent-indicator: var(--accent-9); --accent-track: var(--accent-9); }
+.radix-themes.radix-themes { --color-background: oklch(98.6% 0.005 250); }
+.dark .radix-themes.radix-themes { --color-background: oklch(16% 0.012 258); }
 /* Alt boşluk, klavyeyle gelinen alanın sabit onay çubuğunun altında kalmasını önler. */
 html { scroll-behavior: smooth; scroll-padding-bottom: 7rem; }
 /* :where özgüllüğü sıfırlar; bileşenin verdiği max_width bu varsayılanı ezer. */

@@ -423,7 +423,7 @@ def state_badge(state) -> rx.Component:
     return rx.match(
         state,
         ("done", rx.badge(rx.icon("check", size=12), "Tamamlandı", color_scheme="green", radius="full")),
-        ("in_progress", rx.badge(rx.icon("loader", size=12), "Sürüyor", color_scheme="blue", radius="full")),
+        ("in_progress", rx.badge(rx.icon("loader", size=12), "Sürüyor", color_scheme="indigo", radius="full")),
         ("skipped", rx.badge("Atlandı", color_scheme="gray", radius="full")),
         ("not_started", rx.badge("Başlamadı", color_scheme="gray", variant="outline", radius="full")),
         rx.fragment(),
@@ -678,7 +678,7 @@ def path_row_card(row: rx.Var[PathRow]) -> rx.Component:
                 rx.text(row.title, weight="medium", size="3", flex="1", min_width="0"),
                 rx.cond(row.progress != "", rx.text(row.progress, size="1", color_scheme="gray")),
                 rx.badge(row.label, radius="full",
-                         color_scheme=rx.match(row.status, ("done", "green"), ("error", "red"), ("active", "blue"),
+                         color_scheme=rx.match(row.status, ("done", "green"), ("error", "red"), ("active", "indigo"),
                                                "gray")),
                 spacing="3", align="center", wrap="wrap",
             ),

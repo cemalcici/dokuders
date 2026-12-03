@@ -291,7 +291,7 @@ def concept_row(concept: rx.Var[ConceptRow]) -> rx.Component:
             ),
             rx.progress(
                 value=concept.percent, max=100, size="2",
-                color_scheme=rx.cond(concept.percent >= 80, "green", rx.cond(concept.percent < 50, "amber", "teal")),
+                color_scheme=rx.cond(concept.percent >= 80, "green", rx.cond(concept.percent < 50, "amber", "indigo")),
                 aria_label=f"{concept.term} hakimiyeti yüzde {concept.percent}",
             ),
             rx.text(concept.attempts, " deneme", size="1", color_scheme="gray"),
@@ -377,7 +377,7 @@ def observation_card(item: rx.Var[ObservationRow]) -> rx.Component:
                     )),
                     rx.cond(item.locked, rx.badge(
                         rx.icon("lock", size=12, aria_hidden="true"), "Senin düzeltmen",
-                        color_scheme="iris", variant="soft", radius="full",
+                        color_scheme="indigo", variant="soft", radius="full",
                     )),
                     spacing="2", wrap="wrap", align="center",
                 ),

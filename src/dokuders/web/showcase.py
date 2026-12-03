@@ -249,7 +249,7 @@ def example_option(option: rx.Var[Option]) -> rx.Component:
 def quiz_preview(block: rx.Var[LessonBlock]) -> rx.Component:
     """Quizi çözümlü örnek olarak gösterir; vitrinde şıklar tıklanmaz (karar 44)."""
     return rx.flex(
-        block_header("circle-help", "Quiz", "violet"),
+        block_header("circle-help", "Quiz"),
         rx.heading(inline_code(block.question), as_="h3", size="4", line_height="1.4"),
         rx.flex(rx.foreach(block.options, example_option), direction="column", spacing="2"),
         rx.text("Örnek soru: doğru cevap ve açıklamalar açık gösterilir.", size="1", color_scheme="gray"),
@@ -260,7 +260,7 @@ def quiz_preview(block: rx.Var[LessonBlock]) -> rx.Component:
 def code_preview(block: rx.Var[LessonBlock]) -> rx.Component:
     """Örnek kodu ve tahmin sorusunu açıklamasız gösterir."""
     return rx.flex(
-        block_header("code-xml", "Kod", "blue"),
+        block_header("code-xml", "Kod"),
         rx.box(
             rx.flex(
                 rx.badge(block.language, variant="soft", color_scheme="gray", radius="full"),
@@ -281,7 +281,7 @@ def code_preview(block: rx.Var[LessonBlock]) -> rx.Component:
 def exercise_preview(block: rx.Var[LessonBlock]) -> rx.Component:
     """Alıştırma metnini cevap formu olmadan gösterir."""
     return rx.flex(
-        block_header("pencil-line", "Alıştırma", "orange"),
+        block_header("pencil-line", "Alıştırma"),
         rx.box(safe_markdown(block.prompt), class_name="dd-prose"),
         try_note("Cevabını yazıp değerlendirme almak için:"),
         direction="column", spacing="3",

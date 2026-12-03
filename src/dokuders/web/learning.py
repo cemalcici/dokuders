@@ -553,7 +553,7 @@ def lesson_status_badge(status) -> rx.Component:
                  ("failed", rx.icon("circle-alert", size=12)), ("ready", rx.icon("circle-play", size=12)),
                  rx.icon("circle-dashed", size=12)),
         rx.match(status, *STATUS_LABELS, "Planlandı"),
-        color_scheme=rx.match(status, ("ready", "teal"), ("completed", "green"), ("failed", "red"),
+        color_scheme=rx.match(status, ("ready", "indigo"), ("completed", "green"), ("failed", "red"),
                               ("generating", "amber"), "gray"),
         radius="full", variant="soft", flex_shrink="0",
     )
@@ -690,12 +690,12 @@ def course_page() -> rx.Component:
     )
 
 
-def block_header(icon: str, label: str, tone: str = "teal") -> rx.Component:
+def block_header(icon: str, label: str) -> rx.Component:
     """Ders bloğunun türünü küçük bir başlıkla belirtir."""
     return rx.flex(
         rx.icon(icon, size=14, aria_hidden="true"),
         rx.text(label, size="2", weight="bold"),
-        spacing="2", align="center", color=f"var(--{tone}-11)",
+        spacing="2", align="center", color="var(--accent-11)",
     )
 
 
@@ -753,7 +753,7 @@ def quiz_block(block: rx.Var[LessonBlock], choose=None, busy=None) -> rx.Compone
     """
     return rx.flex(
         rx.flex(
-            block_header("circle-help", "Quiz", "violet"),
+            block_header("circle-help", "Quiz"),
             rx.cond(block.attempt_no > 0, rx.badge("Deneme ", block.attempt_no, radius="full", color_scheme="gray")),
             justify="between", align="center",
         ),
@@ -778,7 +778,7 @@ def quiz_block(block: rx.Var[LessonBlock], choose=None, busy=None) -> rx.Compone
 def code_block(block: rx.Var[LessonBlock]) -> rx.Component:
     """Kodu ve tahmin formunu gösterir, yanıt gelince açıklamayı açar."""
     return rx.flex(
-        block_header("code-xml", "Kod", "blue"),
+        block_header("code-xml", "Kod"),
         rx.box(
             rx.flex(
                 rx.badge(block.language, variant="soft", color_scheme="gray", radius="full"),
@@ -803,7 +803,7 @@ def code_block(block: rx.Var[LessonBlock]) -> rx.Component:
             rx.callout.root(
                 rx.callout.icon(rx.icon("lightbulb", size=16)),
                 rx.box(safe_markdown(block.revealed), class_name="dd-prose", font_size="var(--font-size-2)"),
-                color_scheme="blue", variant="surface",
+                color_scheme="indigo", variant="surface",
             ),
             rx.form(rx.flex(
                 rx.el.label(rx.text("Tahminin", size="2", weight="medium"),
@@ -873,7 +873,7 @@ def evaluation_slot(block: rx.Var[LessonBlock]) -> rx.Component:
 def exercise_block(block: rx.Var[LessonBlock]) -> rx.Component:
     """Alıştırmayı ve kayıt durumuna göre cevap formunu gösterir."""
     return rx.flex(
-        block_header("pencil-line", "Alıştırma", "orange"),
+        block_header("pencil-line", "Alıştırma"),
         rx.box(safe_markdown(block.prompt), class_name="dd-prose"),
         rx.cond(
             block.submitted,
@@ -911,11 +911,11 @@ def lesson_progress() -> rx.Component:
     state = LearningState
     return rx.flex(
         rx.cond(state.quizzes > 0, rx.badge(rx.icon("circle-help", size=12), "Quiz ", state.solved, "/", state.quizzes,
-                                            radius="full", color_scheme="violet")),
+                                            radius="full", color_scheme="indigo")),
         rx.cond(state.exercise_count > 0, rx.badge(
             rx.icon(rx.cond(state.exercise_done, "circle-check", "pencil-line"), size=12),
             rx.cond(state.exercise_done, "Alıştırma gönderildi", "Alıştırma bekliyor"),
-            radius="full", color_scheme=rx.cond(state.exercise_done, "green", "orange"),
+            radius="full", color_scheme=rx.cond(state.exercise_done, "green", "amber"),
         )),
         rx.cond(state.completed, rx.badge(rx.icon("check", size=12), "Tamamlandı", radius="full",
                                           color_scheme="green")),
@@ -1067,7 +1067,7 @@ def adaptation_box() -> rx.Component:
             rx.link("Seni nasıl tanıdığımı gör", href=PROFILE_PATH, size="1", weight="medium"),
             direction="column", spacing="1",
         ),
-        color_scheme="iris", variant="surface", size="2", role="note", aria_label="Uyarlama notu",
+        color_scheme="indigo", variant="surface", size="2", role="note", aria_label="Uyarlama notu",
     )
 
 
