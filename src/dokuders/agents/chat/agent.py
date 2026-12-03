@@ -1,5 +1,6 @@
 """Ders sohbetinin kaynak araçlarını ve sunucunun seçtiği ipucu modunu kurar."""
 
+import re
 from pathlib import Path
 from typing import Literal, NotRequired
 
@@ -10,12 +11,30 @@ from langchain.tools import ToolRuntime, tool
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from dokuders.agents.course.design import load_skill_prompt
-from dokuders.agents.lesson.tools import LessonRun, search_approved_pages
+from dokuders.agents.lesson.tools import (
+    LessonRun,
+    code_names,
+    marked_code,
+    search_approved_pages,
+)
 from dokuders.config import DISTANCE_THRESHOLD
 from dokuders.lessons.schemas import LessonContent, public_view
 from dokuders.teaching_notes import mount_notes
 
 _SKILLS = Path(__file__).parent
+_FILE_NAMES = re.compile(
+    r"\b[\w./-]+\.(?:txt|csv|tsv|jsonl?|parquet|orc|avro|xml|ya?ml|md|py|ipynb|scala|sql|log|pdf|html?|sh|zip)"
+    r"(?![\w./-]|\s*\()",
+    re.I,
+)
+_HINT_CORRECTION = HumanMessage(content=(
+    "Bu cevap alıştırmayla ilgili bir ipucuysa yalnız ilk adımı ver: tek cümle, en fazla bir kod adı. "
+    "İkinci bir adım ekleme, adımları \"ardından\" gibi sözcüklerle bağlama. "
+    "Öğrenci çözümü istediyse önce \"Alıştırmayı gönderdikten sonra tam açıklamayı konuşabiliriz.\" de. "
+    "Başka bir soruya cevap veriyorsa aynı cevabı tekrar gönder."
+))
+# Tek adım yerine bir çözüm sırası anlatıldığını gösteren bağlaçlar.
+_SEQUENCE = re.compile(r"\b(?:ardından|daha sonra|sonrasında|son olarak|en sonda)\b|,\s*sonra\b", re.IGNORECASE)
 ChatMode = Literal["ipucu", "normal"]
 
 
@@ -81,10 +100,25 @@ class HintModeMiddleware(AgentMiddleware[ChatState]):
             if isinstance(message, HumanMessage) or _completed_answer(message)
         ]
         messages = [*history, *request.messages[start:]]
-        if request.state["chat_mode"] == "ipucu":
+        hint_mode = request.state["chat_mode"] == "ipucu"
+        if hint_mode:
             # before_model durumu yazar. Geçici sistem mesajı checkpoint'e girmesin.
             messages.insert(0, self.hint)
-        return handler(request.override(messages=messages))
+        response = handler(request.override(messages=messages))
+        answer = response.result[-1]
+        if hint_mode and isinstance(answer, AIMessage) and not (answer.tool_calls or answer.invalid_tool_calls):
+            prompt = " ".join(
+                block["prompt"] for block in request.runtime.context.inputs.get("blocks", [])
+                if block["type"] == "exercise"
+            )
+            names = code_names(_FILE_NAMES.sub(" ", "\n".join(marked_code(answer.text))))
+            several = len(names - set(re.findall(r"\b\w+\b", prompt))) > 1
+            if several or _SEQUENCE.search(answer.text):
+                retry = handler(request.override(messages=[*messages, answer, _HINT_CORRECTION], tools=[]))
+                revised = retry.result[-1]
+                if isinstance(revised, AIMessage) and not (revised.tool_calls or revised.invalid_tool_calls):
+                    return retry
+        return response
 
     def after_agent(self, state, runtime):
         """Son cevaba yalnız bu turda bulunan ilgili kaynakları ve kullanılan modu bağlar."""

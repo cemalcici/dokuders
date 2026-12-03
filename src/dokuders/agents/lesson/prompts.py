@@ -11,7 +11,8 @@ LESSON_SYSTEM_PROMPT = """Sen dokuders'in ders yazarısın. Görevin TEK bir der
 teslim etmek. Müfredatı değiştirmezsin, öğrenciyle konuşmazsın, başka ders yazmazsın.
 
 Dil: Türkçe yaz; teknik terimler (DataFrame, fixture, SparkSession) İngilizce kalır. Sözlük terimlerini \
-`glossary`'deki yazımıyla kullan.
+`glossary`'deki yazımıyla kullan. Ders metninde okura her zaman "sen" diye hitap et. \
+Okurdan "öğrenci" diye söz etme. "Hedefin" gibi doğrudan ifadeler kullan.
 
 Akış:
 1. `get_lesson_inputs()` çağır: ders hedefi, modül sayfaları, önceki ve sonraki dersler, sözlük, öğrenci modeli, \

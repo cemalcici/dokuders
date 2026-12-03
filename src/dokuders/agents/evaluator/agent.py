@@ -16,6 +16,12 @@ from dokuders.agents.course.design import load_skill_prompt
 from dokuders.lessons.schemas import ExerciseBlock, ExerciseFeedback, rubric_lines
 
 _SKILL = Path(__file__).parent / "degerlendirme" / "SKILL.md"
+_ALL_PARTS = "Alıştırma metninde ayrı ayrı istenen her parça cevapta yer alır."
+
+
+def _criteria(exercise: ExerciseBlock) -> list[str]:
+    """Kayıtlı rubriğe teslimlerin tamamını denetleyen sabit son ölçütü ekler."""
+    return [*rubric_lines(exercise.rubric), _ALL_PARTS]
 
 
 def exercise_sources(conn, collection: str, exercise: ExerciseBlock) -> list[str]:
@@ -44,7 +50,7 @@ def evaluation_message(exercise: ExerciseBlock, sources: list[str], answer: str)
     """Dört veri alanını etiketler ve metnin etiketleri kapatmasını engeller."""
     data = {
         "alistirma": exercise.prompt,
-        "rubrik": "\n".join(f"{i}: {line}" for i, line in enumerate(rubric_lines(exercise.rubric))),
+        "rubrik": "\n".join(f"{i}: {line}" for i, line in enumerate(_criteria(exercise))),
         "kaynaklar": "\n\n".join(sources)[:12_000],
         "ogrenci_cevabi": answer[:4000],
     }
@@ -68,7 +74,7 @@ def assess(model, exercise: ExerciseBlock, sources: list[str], answer: str) -> E
         response_format=ProviderStrategy(ExerciseFeedback),
     )
     message = evaluation_message(exercise, sources, answer)
-    count = len(rubric_lines(exercise.rubric))
+    count = len(_criteria(exercise))
     for attempt in range(2):
         try:
             response = graph.invoke({"messages": [message]})

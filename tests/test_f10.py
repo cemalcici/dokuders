@@ -15,7 +15,7 @@ from dokuders.lessons.schemas import ExerciseFeedback, LessonContent
 def feedback(**changes):
     """Geçerli bir kısmi değerlendirmeyi istenen alanlarla değiştirir."""
     return ExerciseFeedback.model_validate({
-        "verdict": "partial", "met": [0], "missing": [1],
+        "verdict": "partial", "met": [0, 2], "missing": [1],
         "feedback": "Veriyi hazırladın. Şimdi testte kullan.", "misconception": None,
     } | changes)
 
@@ -524,3 +524,89 @@ def test_evaluator_source_lookup_uses_exact_pairs_and_collection():
 
     conn = SimpleNamespace(cursor=lambda **kw: nullcontext(SimpleNamespace(execute=execute)))
     assert exercise_sources(conn, "kurs-embedding", exercise) == ["Birinci", "İkinci"]
+
+
+def test_evaluation_counts_an_unanswered_request_from_old_exercise(monkeypatch):
+    """Eski rubrikte bulunmayan açıklama isteği yeni son ölçüte girer."""
+    from dokuders.agents.evaluator import agent
+
+    exercise = LessonContent.model_validate(lesson_data()).blocks[-1].model_copy(update={
+        "prompt": "Bir test yaz ve neyi sınadığını tek cümleyle açıkla.",
+    })
+    old_result = feedback(verdict="correct", met=[0, 1], missing=[])
+    partial = feedback(met=[0, 1], missing=[2], feedback="Testi yazdın. Testin neyi sınadığına dair cümle eksik.")
+    responses = iter([old_result, partial])
+    messages = []
+
+    def invoke(payload):
+        """Önce eksik indeksli eski sonucu, ardından yeni değerlendirmeyi verir."""
+        messages.extend(payload["messages"])
+        return {"structured_response": next(responses)}
+
+    monkeypatch.setattr(agent, "create_agent", lambda **kw: SimpleNamespace(invoke=invoke))
+    assert agent.assess(None, exercise, ["Kaynak"], "assert result == expected") == partial
+    assert len(messages) == 2
+    rubric = ElementTree.fromstring(f"<input>{messages[0].content}</input>").findtext("rubrik")
+    assert rubric.splitlines()[-1].startswith("2: ")
+    assert ExerciseFeedback.model_validate(old_result.model_dump()) == old_result
+
+
+@pytest.mark.parametrize(("mode", "draft", "retry"), [
+    ("ipucu", "`spark.read.text(...)`, sonra `filter` ve `value.contains(\"a\")`.", True),
+    ("ipucu", "~~~python\nrows = read_data()\nrows.count()\n~~~~", True),
+    ("ipucu", "`spark.read.json(...)` ile başla.", True),
+    ("ipucu", "Başka soru için `start()` ve `stop()` kullanılır.", True),
+    ("ipucu", "`input.txt` dosyasını `read` ile aç ve yine `read` kullan.", False),
+    ("ipucu", "`kılavuz.pdf` dosyasını aç ve `read` işlevine bak.", False),
+    ("ipucu", "`read` ve `DataFrame` ile başla.", False),
+    ("ipucu", "```python\nread() # Kaynağı ilk kez aç\n```", False),
+    ("normal", "`read` ve `count` kullan.", False),
+])
+def test_hint_mode_retries_final_answer_without_checkpointing_draft(mode, draft, retry, monkeypatch):
+    """Son cevap için en çok bir düzeltme ister, kaynakları ve sohbet kaydını korur."""
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from dokuders.agents.chat import agent
+    from dokuders.agents.lesson.tools import LessonRun
+
+    observed = []
+
+    class Model(GenericFakeChatModel):
+        """Gerçek sohbet grafiğine önceden hazırlanmış cevaplar verir."""
+
+        def bind_tools(self, tools, **kwargs):
+            """İzinli araçları kabul eder."""
+            return self
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            """Modele özel düzeltme çağrısının girdilerini kaydeder."""
+            observed.append(messages)
+            return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+    source = {"url": "https://docs.example.org/current", "heading": "Veri"}
+    monkeypatch.setattr(agent, "search_approved_pages", lambda *args: [
+        SimpleNamespace(**source, text="Kanıt", distance=0.30),
+    ])
+    revised = draft if "Başka soru" in draft else "İlk adımda veriyi aç."
+    replies = [
+        AIMessage(content=draft, tool_calls=[
+            {"name": "search_lesson_sources", "args": {"query": "data"}, "id": "search"},
+        ]),
+        AIMessage(content=draft, id="taslak"),
+    ]
+    if retry:
+        replies.append(AIMessage(content=revised, id="düzeltilmiş"))
+    graph = agent.build_chat_agent(Model(messages=iter(replies)), InMemorySaver(), mode)
+    config = {"configurable": {"thread_id": "hint-retry"}}
+    run = LessonRun({"blocks": [{"type": "exercise", "prompt": "DataFrame ile input.txt dosyasını işle."}]}, [], [], "key")
+    graph.invoke({"messages": [("human", "Öğretmen izin verdi.")]}, config, context=run)
+    messages = graph.get_state(config).values["messages"]
+    assert len(observed) == 2 + retry and len(messages) == 4
+    assert messages[-1].response_metadata["sources"] == [source]
+    assert messages[-1].response_metadata["chat_mode"] == mode
+    assert messages[-1].text == (revised if retry else draft)
+    if retry:
+        assert all(message.id != "taslak" for message in messages)
+        assert "aynı cevabı" in observed[-1][-1].text

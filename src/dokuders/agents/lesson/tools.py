@@ -5,6 +5,7 @@ from _thread import LockType
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from keyword import iskeyword
 from threading import Lock
 from typing import Annotated
 
@@ -26,6 +27,26 @@ from dokuders.rag.store import get_vectorstore
 
 _BACKTICK_FENCE = re.compile(r"^[ \t]*`{3,}[^`\n]*$", re.MULTILINE)
 _FENCE_LINE = re.compile(r"^(?:`{3,}|~{3,})")
+_CODE_SPANS = re.compile(
+    r"^[ \t]*((`|~)\2{2,})[^\n]*\n(.*?)^[ \t]*\1\2*[ \t]*(?=\n|$)|(?<!`)(`+)([^`\n]+)\4(?!`)",
+    re.MULTILINE | re.DOTALL,
+)
+_CODE_NAMES = re.compile(r"\b[A-Za-z_]\w*\b")
+_CODE_LITERALS = re.compile(r"""(["'])(?:\\.|(?!\1)[^\\\n])*\1""")
+_RUBRIC_NAMES = re.compile(
+    r"\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+|\b[A-Za-z_]\w*(?=\()|\b[A-Za-z]\w*(?:_|[A-Z])\w*\b",
+)
+
+
+def marked_code(text: str) -> list[str]:
+    """Markdown kod parçalarını çit ve dil etiketi olmadan döndürür."""
+    return [match[3] if match[1] else match[5] for match in _CODE_SPANS.finditer(text)]
+
+
+def code_names(text: str) -> set[str]:
+    """Kodda dizgeler, Python yorumları ve anahtar sözcükler dışındaki adları bulur."""
+    code = re.sub(r"#[^\n]*", "", _CODE_LITERALS.sub(" ", text))
+    return {name for name in _CODE_NAMES.findall(code) if not iskeyword(name)}
 
 
 @dataclass
@@ -41,6 +62,7 @@ class LessonRun:
     seen: list[dict] = field(default_factory=list)
     store: PGVector | None = field(default=None, init=False, repr=False)
     store_lock: LockType = field(default_factory=Lock, init=False, repr=False)
+    exercise_nudged: bool = field(default=False, init=False)
 
 
 @dataclass
@@ -183,6 +205,18 @@ def submit_lesson(
                 return f"{index}. blokta rubrik için ayrı satırlarda 2–4 kısa Türkçe ölçüt yaz."
     if sum(len(block.markdown.split()) for block in content.blocks if block.type == "explanation") > 600:
         return "Anlatım bloklarının toplamını 600 kelimeye indir."
+
+    if counts["code"] and not run.exercise_nudged:
+        exercise = next(block for block in content.blocks if isinstance(block, ExerciseBlock))
+        rubric = exercise.rubric
+        example = code_names("\n".join(block.code for block in content.blocks if isinstance(block, CodeBlock)))
+        plain = _CODE_SPANS.sub(" ", rubric)
+        names = code_names("\n".join([*marked_code(rubric), *_RUBRIC_NAMES.findall(plain)]))
+        # İşaretsiz yalın adlar ancak örnekte de geçiyorsa kod adı sayılır.
+        names.update(code_names(plain) & example)
+        if len(names) >= 2 and names <= example:
+            run.exercise_nudged = True
+            return "Alıştırmayı değiştir. Öğrenci kaynaklardan, ders kodunda çözülmemiş en az bir adım veya karar çıkarsın."
 
     return ToolMessage(
         content="ok", name="submit_lesson", tool_call_id=runtime.tool_call_id, artifact=LessonSubmission(content, note),

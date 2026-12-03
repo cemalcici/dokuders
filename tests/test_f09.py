@@ -691,3 +691,31 @@ def test_reflex_option_marks_follow_own_attempts():
     payload["attempts"] = {1: [wrong, {"attempt_no": 2, "chosen_option": 0, "is_correct": True}]}
     state._show_lesson(payload)
     assert [option.mark for option in state.blocks[1].options] == ["dogru", "", "yanlis"]
+
+
+@pytest.mark.parametrize(("rubric", "nudge"), [
+    ("- `x1` kullanır.\n- `x2` kullanır.", True),
+    ("- `x1` kullanır.\n- `x2` ve `new_step` kullanır.", False),
+    ("- `not_in_code` kullanır.\n- `count` ile sayar.", False),
+    ("- `x1` kullanır.\n- Sonucu açıklar.", False),
+    ("- spark.read.text ile okur.\n- filter() ile Spark içeren satırları seçer.", True),
+    ("- filter ile satır seçer.\n- count ile sayar.", True),
+])
+def test_submit_lesson_nudges_repeated_example_once(rubric, nudge):
+    """Rubrik dersteki kodu tekrar ediyorsa çalışmanın ilk tesliminde yeni adım ister."""
+    from dokuders.agents.lesson.tools import LessonRun, submit_lesson
+
+    data = lesson_data()
+    data["blocks"][-1]["rubric"] = rubric
+    data["blocks"][2]["code"] += '\nlines = spark.read.text(path)\nlines.filter("a").count()  # not_in_code'
+    content = LessonContent.model_validate(data)
+    for _ in range(2):
+        run = LessonRun(INPUTS, [URL], [], "key")
+        run.seen.append(CHUNK | {"text": data["blocks"][2]["code"]})
+        runtime = SimpleNamespace(context=run, tool_call_id="submit")
+        result = submit_lesson.func(content, runtime)
+        if nudge:
+            assert "kaynaklardan" in result and "adım veya karar" in result
+        else:
+            assert result.content == "ok"
+        assert submit_lesson.func(content, runtime).content == "ok"
