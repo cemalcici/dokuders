@@ -41,4 +41,6 @@ USER dokuders
 # Reflex 0.11 'run --env prod' paketi yeniden derler. ASGI fabrikası hazır paketi
 # aynı portta sunar; çalışma imajında Bun, Node veya npm kurulumu gerekmez.
 ENV REFLEX_ENV_MODE=prod __REFLEX_SKIP_COMPILE=true __REFLEX_MOUNT_FRONTEND_COMPILED_APP=true
-CMD ["uvicorn", "dokuders.web.app:app", "--factory", "--host", "0.0.0.0", "--port", "3000", "--no-access-log", "--log-level", "warning"]
+# Traefik'in X-Forwarded-Proto başlığına güven: yoksa yönlendirmeler https yerine http adresine gider.
+# Web yalnız iç Docker ağından erişilebilir; istemci IP'si zaten uygulama katmanında atılıyor.
+CMD ["uvicorn", "dokuders.web.app:app", "--factory", "--host", "0.0.0.0", "--port", "3000", "--no-access-log", "--log-level", "warning", "--proxy-headers", "--forwarded-allow-ips", "*"]
