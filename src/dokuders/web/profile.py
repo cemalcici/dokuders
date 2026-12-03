@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 import reflex as rx
 
 from dokuders.api import profile as service
-from dokuders.web.courses import CourseState, call_service, error_message
+from dokuders.web.courses import CourseState, access_bar, access_gate, call_service
 from dokuders.web.ui import (
     NEW_COURSE_PATH, PROFILE_PATH, alert, empty_state, link_button, page_container, page_header, safe_markdown,
     section_title, skeleton_lines,
@@ -139,6 +139,14 @@ class ProfileState(CourseState):
         empty = not (self.concepts or self.groups or self.retired or self.teaching_notes)
         self.profile_status = "empty" if empty else "ready"
 
+    def _failed(self, error: Exception) -> str:
+        """Anahtar reddedildiyse profil yerine anahtar formunu açar; hata formda gösterilir."""
+        message = super()._failed(error)
+        if self.access == "expired":
+            self.profile_status = "locked"
+            return ""
+        return message
+
     def _next_request(self) -> int:
         """Yeni bir okuma ya da yazma için sıra numarası alır; `async with self` içinde çağrılır."""
         self._profile_request += 1
@@ -155,6 +163,9 @@ class ProfileState(CourseState):
             self.profile_status = "loading"
             self.profile_error = ""
             self.editing = ""
+            if not self._refresh_access():
+                self.profile_status = "locked"
+                return
             identity = self._identity()
         try:
             data = await asyncio.to_thread(call_service, identity, service.get_profile)
@@ -165,7 +176,7 @@ class ProfileState(CourseState):
             async with self:
                 if request == self._profile_request:
                     self.profile_status = "error"
-                    self.profile_error = error_message(error)
+                    self.profile_error = self._failed(error)
 
     @rx.event
     def start_edit(self, observation_id: str):
@@ -209,7 +220,7 @@ class ProfileState(CourseState):
         except Exception as error:
             async with self:
                 if request == self._profile_request:
-                    self.profile_error = error_message(error)
+                    self.profile_error = self._failed(error)
         finally:
             async with self:
                 self.saving = ""
@@ -253,7 +264,7 @@ class ProfileState(CourseState):
         except Exception as error:
             async with self:
                 if request == self._profile_request:
-                    self.profile_error = error_message(error)
+                    self.profile_error = self._failed(error)
         finally:
             async with self:
                 self.saving = ""
@@ -508,10 +519,12 @@ def page() -> rx.Component:
             "Derslerini sana göre uyarlarken kullandığım her şey burada, dayandığı cevaplarınla birlikte.",
             eyebrow="Öğrenen profil", icon="user-round",
         ),
+        access_bar(),
         rx.cond((state.profile_error != "") & (state.profile_status != "error"), alert(state.profile_error)),
         rx.match(
             state.profile_status,
             ("loading", rx.card(skeleton_lines(4), size="3")),
+            ("locked", access_gate()),
             ("error", rx.flex(
                 alert(state.profile_error),
                 rx.button(rx.icon("refresh-cw", size=14), "Yeniden dene", variant="soft", width="fit-content",

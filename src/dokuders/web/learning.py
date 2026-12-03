@@ -8,7 +8,7 @@ import reflex as rx
 
 from dokuders.api import lessons as service
 from dokuders.lessons.schemas import CoveredTopic, GlossaryEntry, MissingTopic
-from dokuders.web.courses import CourseState, call_service, error_message
+from dokuders.web.courses import CourseState, access_bar, access_gate, call_service
 from dokuders.web.curriculum import PageLink, coverage_report, document_url, glossary_table
 from dokuders.web.ui import (
     PROFILE_PATH, alert, busy_line, chip, empty_state, link_button, page_container, safe_markdown, section_title,
@@ -216,6 +216,14 @@ class LearningState(CourseState):
         self.exercise_count = len(exercise)
         self.exercise_done = bool(exercise) and all(block.submitted for block in exercise)
 
+    def _failed(self, error: Exception) -> str:
+        """Anahtar reddedildiyse ders yerine anahtar formunu açar; hata formda gösterilir."""
+        message = super()._failed(error)
+        if self.access == "expired":
+            self.view_status = "locked"
+            return ""
+        return message
+
     def _waiting(self) -> bool:
         """Ders yazılırken veya bir alıştırma değerlendirilirken izlemenin sürmesi gerekir."""
         return self.view_status == "generating" or any(block.evaluation == "pending" for block in self.blocks)
@@ -273,7 +281,7 @@ class LearningState(CourseState):
         except Exception as error:
             async with self:
                 if self._visit == visit:
-                    self.chat_error = error_message(error)
+                    self.chat_error = self._failed(error)
             return
         async with self:
             if self._visit == visit:
@@ -291,7 +299,7 @@ class LearningState(CourseState):
         except Exception as error:
             async with self:
                 if self._visit == visit:
-                    self.view_error = error_message(error)
+                    self.view_error = self._failed(error)
 
     @rx.event(background=True)
     async def load_learning(self):
@@ -318,6 +326,10 @@ class LearningState(CourseState):
                 return
             course_id, lesson_id = map(int, ids)
             self.viewing_course, self.viewing_lesson = course_id, lesson_id
+            # Kimlik yokken servis 401 verirdi; sayfa onun yerine vitrin ve anahtar seçeneğini gösterir.
+            if not self._refresh_access():
+                self.view_status = "locked"
+                return
             identity = self._identity()
         try:
             if lesson_page:
@@ -333,7 +345,7 @@ class LearningState(CourseState):
                     # Gösterilen ders geçici bir yenileme hatasıyla silinmez.
                     if self.view_status == "loading":
                         self.view_status = "error"
-                    self.view_error = error_message(error)
+                    self.view_error = self._failed(error)
 
     @rx.event(background=True)
     async def prepare_lesson(self, lesson_id: int):
@@ -351,7 +363,7 @@ class LearningState(CourseState):
         except Exception as error:
             async with self:
                 if self._visit == visit:
-                    self.view_error = error_message(error)
+                    self.view_error = self._failed(error)
         finally:
             async with self:
                 if self._visit == visit:
@@ -385,7 +397,7 @@ class LearningState(CourseState):
         except Exception as error:
             async with self:
                 if self._visit == visit:
-                    self.view_error = error_message(error)
+                    self.view_error = self._failed(error)
         finally:
             async with self:
                 if self._visit == visit:
@@ -425,7 +437,7 @@ class LearningState(CourseState):
         except Exception as error:
             async with self:
                 if self._visit == visit:
-                    self.view_error = error_message(error)
+                    self.view_error = self._failed(error)
             return None
         finally:
             async with self:
@@ -465,7 +477,7 @@ class LearningState(CourseState):
         except Exception as error:
             async with self:
                 if self._visit == visit:
-                    self.chat_error = error_message(error)
+                    self.chat_error = self._failed(error)
         finally:
             async with self:
                 if self._visit == visit:
@@ -533,8 +545,10 @@ def course_page() -> rx.Component:
     """Kursun hedefini, kapsam özetini, modüllerini ve sözlüğünü açar."""
     state = LearningState
     return page_container(
+        access_bar(),
         rx.cond(state.view_error != "", alert(state.view_error)),
         rx.cond(state.view_status == "loading", rx.card(skeleton_lines(4), size="3")),
+        rx.cond(state.view_status == "locked", access_gate()),
         rx.cond(state.view_status == "course", rx.flex(
             rx.card(
                 rx.flex(
@@ -960,6 +974,7 @@ def lesson_body() -> rx.Component:
     return rx.match(
         state.view_status,
         ("loading", rx.card(skeleton_lines(5), size="3")),
+        ("locked", access_gate()),
         ("generating", rx.card(
             rx.flex(
                 busy_line(rx.cond(state.generation_line != "", state.generation_line, "Ders yazılıyor")),
@@ -1005,6 +1020,7 @@ def lesson_page() -> rx.Component:
         rx.cond(state.view_title != "", lesson_header()),
         rx.grid(
             rx.flex(
+                access_bar(),
                 rx.cond(state.view_error != "", alert(state.view_error)),
                 rx.cond(
                     (state.view_error != "") & (state.view_status != "loading"),

@@ -24,7 +24,7 @@ from dokuders.agents.reflector.agent import make_reflector
 from dokuders.api.courses import (
     _BACKGROUND_JOB_LIMIT, _design_workers, _design_workers_lock, learner_connection, model_errors,
 )
-from dokuders.api.learner import CurrentLearner, LearnerContext, make_llm
+from dokuders.api.learner import CurrentLearner, LearnerContext, limit_model_operation, make_llm
 from dokuders.db import repo
 from dokuders.lessons.schemas import VERDICT_LABELS, CodeBlock, ExerciseBlock, LessonContent, QuizBlock, public_view
 from dokuders.observability import traced_for
@@ -344,7 +344,7 @@ def start_generation(course_id: int, lesson_id: int, ctx: LearnerContext, *, inl
                     if content is not None and _evaluations_finished(content, states):
                         resume_reflection = previous["id"]
     if resume_reflection is not None:
-        queue_reflection(ctx, course_id, resume_reflection)
+        queue_reflection(ctx, course_id, resume_reflection, reserve_budget=True)
         raise HTTPException(409, "Önceki dersin öğrenme sonuçları işleniyor.")
 
     job = ("lesson", lesson_id)
@@ -356,6 +356,8 @@ def start_generation(course_id: int, lesson_id: int, ctx: LearnerContext, *, inl
             return {"status": lesson["status"]}
         if not inline and len(_design_workers) >= _BACKGROUND_JOB_LIMIT:
             raise HTTPException(429, "Sunucu meşgul, birazdan tekrar dene.")
+        if not inline:
+            limit_model_operation(ctx)
         _design_workers.add(job)
 
     if inline:
@@ -392,24 +394,36 @@ def _launch_background_job(job, run):
         raise HTTPException(503, "Ders işi başlatılamadı. Tekrar deneyebilirsin.") from None
 
 
-def queue_reflection(ctx: LearnerContext, course_id: int, lesson_id: int) -> None:
+def queue_reflection(ctx: LearnerContext, course_id: int, lesson_id: int, *, reserve_budget=False) -> None:
     """Yansıtmayı öğrenci başına tek çalışanla çağrı sırasına alır.
 
     İkinci işi sıraya almak, iki ayrı dersin tetikleyicilerinden birinin
     ve ona bağlı sonraki ders üretiminin kaybolmasını önler. Sohbet için
     ayrı iş yoktur, sorular bir sonraki yansıtmada okunur.
+    Bütçe doluysa kalıcı yansıtma işareti korunur. Ders okunurken veya
+    sonraki ders başlatılırken iş yeniden kuyruğa alınabilir.
 
     Args:
         ctx: İşi başlatan öğrencinin model ve şifreleme bağlamı.
         course_id: Tamamlanan dersin bağlı olduğu kurs.
         lesson_id: Başarıyla değerlendirilmiş tamamlanan ders.
+        reserve_budget: İlk tamamlanma veya kurtarma için model bütçesinden yer ayırır.
+            Değerlendiriciden zincirlenen iş, değerlendirme için ayrılan hakkı kullanır.
     """
     job = ("reflect", ctx.learner_id)
     with _design_workers_lock:
-        if job in _reflection_queue:
-            pending = _reflection_queue[job]
-            if not any((course, lesson) == (course_id, lesson_id) for _, course, lesson in pending):
-                pending.append((ctx, course_id, lesson_id))
+        pending = _reflection_queue.get(job)
+        if pending is not None and any((course, lesson) == (course_id, lesson_id) for _, course, lesson in pending):
+            return
+        if reserve_budget:
+            try:
+                limit_model_operation(ctx)
+            except HTTPException as error:
+                if error.status_code != 429:
+                    raise
+                return
+        if pending is not None:
+            pending.append((ctx, course_id, lesson_id))
             return
         pending = _reflection_queue[job] = deque([(ctx, course_id, lesson_id)])
 
@@ -590,7 +604,7 @@ def get_lesson(course_id: int, lesson_id: int, ctx: CurrentLearner) -> dict:
                     status = "generating"
 
     if reflect:
-        queue_reflection(ctx, course_id, lesson_id)
+        queue_reflection(ctx, course_id, lesson_id, reserve_budget=True)
     _, entries = lesson_progress.snapshot(lesson_id)
     return {
         "status": status, "title": lesson["title"], "objective": lesson["objective"], "module_title": module["title"],
@@ -611,6 +625,9 @@ def post_generation(course_id: int, lesson_id: int, ctx: CurrentLearner):
 @contextmanager
 def _interaction(ctx, course_id, lesson_id, *, check_completion=False, check_evaluation=False):
     """Ders etkileşimini ve varsa iki aşamalı bitiş kararını birlikte commit eder.
+
+    Yansıtma için model bütçesi commit sonrasında ayrılır. Bütçe doluyken
+    etkileşim, dersin bitişi ve kurtarmayı sağlayan yansıtma işareti korunur.
 
     Args:
         ctx: Ders sahibinin kimlik ve şifreleme bağlamı.
@@ -658,7 +675,7 @@ def _interaction(ctx, course_id, lesson_id, *, check_completion=False, check_eva
                 logger.warning("Öğrenci modeli yenilenemedi (%s).", type(error).__name__)
     # Arka plan işinin okuduğu değerlendirme olayı ve tekil işaret artık commit edilmiş durumda.
     if reflect:
-        queue_reflection(ctx, course_id, lesson_id)
+        queue_reflection(ctx, course_id, lesson_id, reserve_budget=check_completion)
 
 
 @router.post("/{course_id}/lessons/{lesson_id}/quiz")
@@ -701,6 +718,7 @@ def submit_exercise(course_id: int, lesson_id: int, request: ExerciseRequest, ct
             _, submitted, _ = repo.get_lesson_activity(conn, ctx.learner_id, lesson_id, cipher=ctx.cipher)
             if index in submitted:
                 return {"status": "submitted", "note": _EXERCISE_NOTE}
+            limit_model_operation(ctx)
             repo.add_exercise_submission(
                 conn, ctx.learner_id, lesson_id, index, request.answer, cipher=ctx.cipher,
             )
@@ -817,6 +835,7 @@ def retry_evaluation(ctx: LearnerContext, course_id: int, lesson_id: int, block_
                 conn, ctx.learner_id, lesson_id, block_index, "pending", cipher=ctx.cipher,
             ):
                 raise HTTPException(409, "Yalnız başarısız değerlendirme yeniden denenebilir.")
+            limit_model_operation(ctx)
             reserved = _reserve_evaluation(job)
             if not reserved:
                 raise HTTPException(429, "Sunucu meşgul, birazdan tekrar dene.")
@@ -867,6 +886,7 @@ def chat_send(ctx: LearnerContext, course_id: int, lesson_id: int, message: str)
                 submission = repo.get_exercise_submission(
                     conn, ctx.learner_id, lesson_id, min(submitted), cipher=ctx.cipher,
                 ) if mode == "normal" and submitted else None
+                limit_model_operation(ctx)
                 repo.record_chat_question(conn, ctx.learner_id, lesson_id, message, cipher=ctx.cipher)
         except repo.LessonConflict as error:
             raise HTTPException(409, str(error)) from None

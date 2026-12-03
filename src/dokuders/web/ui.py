@@ -7,6 +7,8 @@ HOME_PATH = "/"
 NEW_COURSE_PATH = "/yeni-kurs"
 STATUS_PATH = "/durum"
 PROFILE_PATH = "/profil"
+SHOWCASE_PATH = "/vitrin"
+OWNER_PATH = "/sahip"
 HEADER_HEIGHT = "3.75rem"
 
 # Radix tema değişkenleriyle çalışır; açık ve koyu modda aynı kurallar geçerlidir.
@@ -102,6 +104,7 @@ def header() -> rx.Component:
             brand(),
             rx.flex(
                 nav_link("Ana sayfa", HOME_PATH, "house"),
+                nav_link("Örnek kurs", SHOWCASE_PATH, "library"),
                 nav_link("Yeni kurs", NEW_COURSE_PATH, "circle-plus"),
                 nav_link("Seni tanıyorum", PROFILE_PATH, "user-round"),
                 nav_link("Durum", STATUS_PATH, "activity"),
@@ -117,11 +120,15 @@ def header() -> rx.Component:
 
 
 def footer() -> rx.Component:
-    """Sayfa altında kısa ürün notu."""
+    """Sayfa altında kısa ürün notu ve göze batmayan sahip girişi bağlantısı."""
     return rx.box(
         rx.flex(
             rx.text("dokuders · Resmî dokümandan kişisel kurs", size="1", color_scheme="gray"),
-            rx.text("İçerik Türkçe, teknik terimler İngilizce", size="1", color_scheme="gray"),
+            rx.flex(
+                rx.text("İçerik Türkçe, teknik terimler İngilizce", size="1", color_scheme="gray"),
+                rx.link("Sahip girişi", href=OWNER_PATH, size="1", color_scheme="gray"),
+                spacing="4", align="center", wrap="wrap",
+            ),
             justify="between", spacing="2", wrap="wrap", class_name="dd-wrap", padding_y="1.5rem",
         ),
         as_="footer", border_top="1px solid var(--gray-a4)",

@@ -42,6 +42,10 @@ docker compose --profile proxy up -d --build
 
 [http://127.0.0.1:8088/dokuders/yeni-kurs](http://127.0.0.1:8088/dokuders/yeni-kurs) adresinde arayüzü, `/dokuders/_api/health` adresinde API'yi dene. Yayın adresini belirtmek için `DOKUDERS_DEPLOY_URL` kullanılabilir.
 
+### Dokploy ile canlıya alım
+
+Üretimde `docker-compose.prod.yml` kullanılır. Traefik özgün `Host` başlığını ve WebSocket yükseltmesini web servisine geçirir. Uygulama `/dokuders` önekini beklediği için **Strip Path kapalı** olmalıdır. [Kurulum, demo verisi ve geri alma adımları](docs/deploy.md)
+
 ## MCP tools
 
 Connect an MCP client to `http://localhost:8001/mcp`.

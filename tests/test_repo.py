@@ -745,6 +745,51 @@ def test_showcase_exposes_only_public_ready_owner_lessons(conn, learner_id, cour
     assert owner_course not in {item["id"] for item in repo.list_showcase_courses(conn)}
 
 
+def test_showcase_http_and_service_share_public_fields(conn, learner_id, course_id, lesson_id, curriculum, monkeypatch):
+    """Vitrin kimlik istemez, kurs sahipliği ve yayın bayrağını aynı SQL sınırında denetler."""
+    from fastapi.testclient import TestClient
+
+    from dokuders.api import showcase
+    from dokuders.api.main import create_api
+
+    monkeypatch.setattr(showcase, "psycopg", SimpleNamespace(connect=lambda *args: nullcontext(conn)))
+    monkeypatch.setattr(showcase, "get_pg_dsn", lambda: "test")
+    owner = repo.get_owner_id(conn)
+    public_course = make_course(conn, owner, curriculum)
+    private_course = make_course(conn, owner, curriculum)
+    public_lesson = make_lesson(conn, owner, public_course)
+    private_lesson = make_lesson(conn, owner, private_course)
+    repo.set_showcase(conn, owner, public_course, True)
+    repo.set_progress(conn, owner, public_lesson, "completed")
+    conn.execute("UPDATE modules SET summary = 'Revizyon: iç not' WHERE course_id = %s", (public_course,))
+    conn.execute("UPDATE courses SET is_showcase = true WHERE id = %s", (course_id,))
+
+    client = TestClient(create_api("/dokuders/_api"))
+    root = "/dokuders/_api/showcase"
+    listed = {course["id"] for course in client.get(root).json()}
+    assert public_course in listed and private_course not in listed and course_id not in listed
+    assert client.get(f"{root}/{private_course}").status_code == 404
+    assert client.get(f"{root}/{course_id}").status_code == 404
+    assert client.get(f"{root}/{public_course}/lessons/{private_lesson}").status_code == 404
+    assert client.get(f"{root}/{public_course}/lessons/{lesson_id}").status_code == 404
+    assert client.get(f"{root}/{private_course}/lessons/{public_lesson}").status_code == 404
+
+    curriculum_view = client.get(f"{root}/{public_course}").json()
+    assert curriculum_view == showcase.get_showcase_curriculum(public_course)
+    assert set(curriculum_view) == {"id", "title", "goal", "glossary", "modules"}
+    assert curriculum_view["glossary"][0]["term"] == "Fixture"
+    assert set(curriculum_view["modules"][0]) == {"title", "lessons"}
+    assert "Revizyon" not in repr(curriculum_view)
+
+    lesson_view = client.get(f"{root}/{public_course}/lessons/{public_lesson}").json()
+    assert lesson_view == showcase.get_showcase_lesson(public_course, public_lesson)
+    assert set(lesson_view) == {"title", "summary", "blocks"}
+    assert "correct_option" not in lesson_view["blocks"][1]
+    assert all(set(option) == {"text"} for option in lesson_view["blocks"][1]["options"])
+    assert "rubric" not in lesson_view["blocks"][2]
+    assert "Önceki denemede girdi karıştırıldı." not in repr(lesson_view)
+
+
 def test_delete_learner_cascades_and_refuses_owner(conn, learner_id, course_id, lesson_id, curriculum, cipher):
     """Ziyaretçinin kayıtlarını siler ve yalnız onun kurslarının thread kimliklerini döndürür."""
     owner_id = repo.get_owner_id(conn)
@@ -793,6 +838,62 @@ def test_stale_visitor_ids(conn, learner_id):
     assert owner_id not in stale and fresh not in stale
     repo.touch_learner(conn, learner_id)
     assert learner_id not in repo.stale_visitor_ids(conn, threshold)
+    with pytest.raises(LookupError):
+        repo.delete_learner(conn, learner_id, older_than=threshold)
+
+
+def test_retention_removes_eight_day_visitor_and_keeps_six_day_visitor_and_owner(conn, learner_id, course_id, monkeypatch):
+    """TTL temizliği SQL satırlarıyla Store modelini, öğretme notunu ve checkpoint'i siler."""
+    from langgraph.checkpoint.base import empty_checkpoint
+
+    from dokuders.api import retention
+    from dokuders.teaching_notes import NOTE_KEY, notes_namespace
+
+    fresh = repo.get_or_create_visitor(conn, new_session_token())
+    owner = repo.get_owner_id(conn)
+    conn.execute("UPDATE learners SET last_seen_at = now() - interval '8 days' WHERE id = ANY(%s)", ([learner_id, owner],))
+    conn.execute("UPDATE learners SET last_seen_at = now() - interval '6 days' WHERE id = %s", (fresh,))
+    thread_id = conn.execute("SELECT thread_id FROM courses WHERE id = %s", (course_id,)).fetchone()["thread_id"]
+    store, saver = InMemoryStore(), InMemorySaver()
+    note_namespace = notes_namespace(learner_id)
+    model_namespace = ("learner", str(learner_id))
+    store.put(note_namespace, NOTE_KEY, {"content": "not"})
+    store.put(model_namespace, "model", {})
+    checkpoint = saver.put({"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}, empty_checkpoint(), {}, {})
+    monkeypatch.setattr(retention, "psycopg", SimpleNamespace(connect=lambda *args, **kwargs: nullcontext(conn)))
+    monkeypatch.setattr(retention.config, "get_pg_dsn", lambda: "test")
+    monkeypatch.setattr(retention.memory, "get_store", lambda: store)
+    monkeypatch.setattr(retention.memory, "get_visitor_checkpointer", lambda: saver)
+
+    retention.purge_stale_visitors()
+
+    assert conn.execute("SELECT id FROM learners WHERE id = %s", (learner_id,)).fetchone() is None
+    assert conn.execute("SELECT id FROM courses WHERE id = %s", (course_id,)).fetchone() is None
+    assert repo.get_learner_kind(conn, fresh) == "visitor"
+    assert repo.get_learner_kind(conn, owner) == "owner"
+    assert store.get(note_namespace, NOTE_KEY) is None
+    assert store.get(model_namespace, "model") is None
+    assert saver.get(checkpoint) is None
+
+
+def test_visitor_creation_budget_leaves_existing_session_usable(conn, monkeypatch):
+    """Yeni satır bütçesi dolduğunda mevcut ziyaretçi kimliğine erişim sürer."""
+    from fastapi import HTTPException
+
+    from dokuders.api import learner
+
+    monkeypatch.setattr(learner, "psycopg", SimpleNamespace(connect=lambda *args: nullcontext(conn)))
+    monkeypatch.setattr(learner.config, "get_pg_dsn", lambda: "test")
+    monkeypatch.setattr(learner, "_limits", {})
+    monkeypatch.setattr(learner, "_limit_minute", -1)
+    monkeypatch.setattr(learner, "monotonic", lambda: 0)
+    session = learner.start_visitor_session()
+    visitor = learner.resolve_learner(session=session, visitor_key="sk-or-v1-test")
+    for _ in range(29):
+        learner.resolve_learner(session=learner.start_visitor_session(), visitor_key="sk-or-v1-test")
+    with pytest.raises(HTTPException, match="429"):
+        learner.resolve_learner(session=learner.start_visitor_session(), visitor_key="sk-or-v1-test")
+    assert learner.resolve_learner(session=session, visitor_key="sk-or-v1-test").learner_id == visitor.learner_id
 
 
 @pytest.mark.parametrize("key", [

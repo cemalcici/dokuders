@@ -5,6 +5,7 @@ from urllib.parse import urljoin, urlsplit
 
 import anyio.to_thread
 import httpx
+import uvicorn
 from mcp.server.fastmcp import FastMCP
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
@@ -16,7 +17,7 @@ from dokuders.mcp_server.llms_txt import parse_llms_txt
 from dokuders.mcp_server.sphinx_inv import parse_objects_inv
 from dokuders.rag.chunking import page_headings
 
-mcp = FastMCP("dokuders-docs", host="0.0.0.0", port=8001)
+mcp = FastMCP("dokuders-docs", host="0.0.0.0", port=8001, log_level="WARNING")
 # HTML sayfalarını ve XHTML belgelerini aynı adapter ile işlemek için ortak tür kümesi.
 _HTML_TYPES = {"text/html", "application/xhtml+xml"}
 
@@ -158,4 +159,8 @@ async def health(request: Request) -> PlainTextResponse:
 
 
 if __name__ == "__main__":
-    mcp.run(transport="streamable-http")
+    # FastMCP'nin başlatıcısı erişim kaydını açar, IP ve istek yolu yazılmasın.
+    uvicorn.run(
+        mcp.streamable_http_app(), host=mcp.settings.host, port=mcp.settings.port,
+        access_log=False, log_level="warning",
+    )

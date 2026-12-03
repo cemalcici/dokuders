@@ -2,7 +2,7 @@
 
 import reflex as rx
 
-from dokuders.web.ui import NEW_COURSE_PATH, link_button
+from dokuders.web.ui import NEW_COURSE_PATH, SHOWCASE_PATH, link_button
 
 STEPS = [
     ("message-circle-question", "Grilling",
@@ -79,10 +79,12 @@ def hero() -> rx.Component:
                     size=rx.breakpoints(initial="3", md="4"), color_scheme="gray", max_width="34rem",
                 ),
                 rx.flex(
-                    link_button("Yeni kurs oluştur", NEW_COURSE_PATH, icon="circle-plus", size="4"),
-                    link_button("Nasıl çalışır", "#nasil-calisir", trailing="arrow-down", size="4", variant="soft"),
+                    link_button("Örnek kursu gez", SHOWCASE_PATH, icon="library", size="4"),
+                    link_button("Kendi kursunu oluştur", NEW_COURSE_PATH, icon="circle-plus", size="4", variant="soft"),
                     spacing="4", align="center", wrap="wrap",
                 ),
+                rx.text("Örnek kurs giriş istemez. Kendi kursun için OpenRouter anahtarın yeterli; kayıt yok.",
+                        size="2", color_scheme="gray", margin_top="-0.75rem"),
                 direction="column", spacing="5", justify="center",
             ),
             rx.flex(preview_card(), justify=rx.breakpoints(initial="start", md="end")),
@@ -152,7 +154,11 @@ def closing() -> rx.Component:
     return rx.flex(
         rx.heading("Öğrenmek istediğin şeyi yazarak başla.", as_="h2", size="6", text_align="center"),
         rx.text("Kurs, sen onaylamadan derse dönüşmez.", size="3", color_scheme="gray", text_align="center"),
-        link_button("Yeni kurs oluştur", NEW_COURSE_PATH, icon="circle-plus", size="3"),
+        rx.flex(
+            link_button("Kendi kursunu oluştur", NEW_COURSE_PATH, icon="circle-plus", size="3"),
+            link_button("Önce örneği gez", SHOWCASE_PATH, icon="library", size="3", variant="soft"),
+            spacing="3", justify="center", wrap="wrap",
+        ),
         direction="column", align="center", spacing="3", class_name="dd-wrap", padding_y="4rem",
     )
 

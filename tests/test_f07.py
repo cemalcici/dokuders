@@ -59,7 +59,7 @@ def test_owner_and_visitor_contexts(monkeypatch):
     monkeypatch.setattr(config, "OPENROUTER_API_KEY", "server-secret")
     monkeypatch.setattr(learner.psycopg, "connect", lambda *args, **kwargs: nullcontext(None))
     monkeypatch.setattr(learner.repo, "get_owner_id", lambda conn: 1)
-    monkeypatch.setattr(learner.repo, "get_or_create_visitor", lambda conn, token: 2)
+    monkeypatch.setattr(learner.repo, "get_or_create_visitor", lambda conn, token, **kwargs: 2)
 
     # Doğru sahip anahtarı ve yerel bayrak aynı sahip kimliğini verir.
     owner = learner.get_learner_context(request_with(X_Owner_Key="sahip-anahtarı"))
@@ -250,6 +250,7 @@ def test_course_api_interrupt_chain(monkeypatch, tmp_path, brief_data):
     monkeypatch.setattr(courses.repo, "save_course_brief", save)
     def start_design(ctx, course_id, **kwargs):
         """Görüşmeden tasarıma geçişi arka plan işi açmadan kaydeder."""
+        kwargs["prepare"]()
         designs.append(course_id)
         return {"status": "designing"}
 

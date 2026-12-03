@@ -35,6 +35,7 @@ services:
         DOKUDERS_BACKEND_PATH: ${DOKUDERS_BACKEND_PATH:-}
         DOKUDERS_API_URL: ${DOKUDERS_API_URL:-http://localhost:3000}
         DOKUDERS_DEPLOY_URL: ${DOKUDERS_DEPLOY_URL:-}
+        DOKUDERS_SECURE_COOKIE: ${DOKUDERS_SECURE_COOKIE:-0}
     env_file:
       - path: .env
         # .env yoksa Compose servisi yine de başlatabilir.
@@ -44,6 +45,7 @@ services:
       DOKUDERS_BACKEND_PATH: ${DOKUDERS_BACKEND_PATH:-}
       DOKUDERS_API_URL: ${DOKUDERS_API_URL:-http://localhost:3000}
       DOKUDERS_DEPLOY_URL: ${DOKUDERS_DEPLOY_URL:-}
+      DOKUDERS_SECURE_COOKIE: ${DOKUDERS_SECURE_COOKIE:-0}
       DOKUDERS_LOCAL_OWNER: ${DOKUDERS_LOCAL_OWNER:-0}
       PG_DSN: ${PG_DSN:-postgresql://postgres:postgres@postgres:5432/dokuders}
       MCP_URL: ${MCP_URL:-http://mcp:8001/mcp}

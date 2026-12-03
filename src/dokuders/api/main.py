@@ -4,9 +4,11 @@ Sayfayı MCP üzerinden çeker ve yükleme ile yanıtlama işini RAG katmanına 
 """
 
 import logging
+import os
 from contextlib import asynccontextmanager
 from typing import Annotated
 
+import anyio
 import psycopg
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.responses import JSONResponse
@@ -14,13 +16,16 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from dokuders.api.courses import model_errors, router
+from dokuders.api.learner import LearnerContext, limit_model_operation, owner_only
 from dokuders.api.lessons import router as lessons_router
 from dokuders.api.profile import router as profile_router
-from dokuders.api.learner import LearnerContext, owner_only
+from dokuders.api.retention import visitor_retention_loop
+from dokuders.api.showcase import router as showcase_router
+from dokuders.api.uploads import PublicRequests
 from dokuders.config import EMBEDDING_MODEL, get_pg_dsn
 from dokuders.db import apply_schema
 from dokuders.memory import setup_store
-from dokuders.observability import setup_tracing, traced_for
+from dokuders.observability import setup_private_runtime_logs, setup_tracing, traced_for
 from dokuders.rag.answer import answer
 from dokuders.rag.ingest import fetch_page_via_mcp, ingest_markdown
 from dokuders.rag.search import ensure_fts
@@ -33,6 +38,7 @@ async def lifespan(app: FastAPI):
     """Başlangıçta event loop'u bekletmeden veritabanı şemasını uygular.
 
     API başlarken veritabanı şemasını ve öğrenci profili Store'unu hazırlar.
+    Ziyaretçi temizliğini lifespan'a bağlar, kapanışta yeni taramaları durdurur.
     Hazırlık hatasında uyarı kaydeder ve API'yi başlatır. Böylece healthcheck
     veritabanının durumunu bildirebilir.
 
@@ -42,6 +48,7 @@ async def lifespan(app: FastAPI):
     Yields:
         Şema denemesi tamamlandığında uygulamanın çalışacağı bağlam.
     """
+    setup_private_runtime_logs()
     await run_in_threadpool(setup_tracing)
     # Senkron PostgreSQL işlemi event loop'u bekletmesin.
     try:
@@ -61,7 +68,15 @@ async def lifespan(app: FastAPI):
             await run_in_threadpool(ensure_fts)
         except Exception as error:
             logger.warning("Could not prepare full-text search (%s)", type(error).__name__)
-    yield
+    if os.getenv("DOKUDERS_DISABLE_VISITOR_CLEANUP") == "1":
+        yield
+        return
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(visitor_retention_loop)
+        try:
+            yield
+        finally:
+            tasks.cancel_scope.cancel()
 
 
 routes = APIRouter()
@@ -99,6 +114,7 @@ async def ingest_page(request: IngestRequest, ctx: Owner):
     Raises:
         HTTPException: MCP çağrısı başarısız olduğunda HTTP 502 verir.
     """
+    limit_model_operation(ctx)
     # İndirme hatasını RAG dizinleme hatasından ayrı bir upstream hatası olarak bildir.
     try:
         text = await fetch_page_via_mcp(request.url)
@@ -118,6 +134,7 @@ async def ingest_page(request: IngestRequest, ctx: Owner):
 @routes.post("/ask")
 def ask(request: AskRequest, ctx: Owner):
     """Yüklenen dokümanlara dayanan yanıtı kaynaklarıyla birlikte döndürür."""
+    limit_model_operation(ctx)
     with traced_for(ctx), model_errors():
         return answer(request.question, request.k)
 
@@ -149,15 +166,22 @@ def database_health() -> dict[str, str]:
 
 
 def create_api(prefix: str = "") -> FastAPI:
-    """HTTP rotalarını ve dokümantasyonu verilen önek altında kurar."""
+    """HTTP rotalarını verilen önek altında kurar.
+
+    Güvenli çerez etkinse OpenAPI şeması kapatılır. FastAPI şema kapalıyken
+    Swagger UI, OAuth dönüş yolu ve ReDoc rotalarını da kaydetmez.
+    """
     api = FastAPI(
         lifespan=lifespan, docs_url=f"{prefix}/docs", redoc_url=f"{prefix}/redoc",
-        openapi_url=f"{prefix}/openapi.json", swagger_ui_oauth2_redirect_url=f"{prefix}/docs/oauth2-redirect",
+        openapi_url=None if os.getenv("DOKUDERS_SECURE_COOKIE") == "1" else f"{prefix}/openapi.json",
+        swagger_ui_oauth2_redirect_url=f"{prefix}/docs/oauth2-redirect",
     )
     api.include_router(router, prefix=prefix)
     api.include_router(routes, prefix=prefix)
     api.include_router(lessons_router, prefix=prefix)
     api.include_router(profile_router, prefix=prefix)
+    api.include_router(showcase_router, prefix=prefix)
+    api.add_middleware(PublicRequests, path=f"{prefix}/_upload")
     return api
 
 

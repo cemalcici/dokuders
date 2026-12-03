@@ -18,6 +18,37 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 
+class _PrivateRuntimeLogs(logging.Filter):
+    """Çerçeve hatalarında olay gövdesini, başlıkları ve traceback metnini atar."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """Uvicorn'un normal açılış mesajı dışında sabit bir hata kaydı bırakır."""
+        if record.levelno < logging.WARNING or (record.name == "uvicorn.error" and not record.exc_info):
+            return True
+        error_type = record.exc_info[0].__name__ if record.exc_info and record.exc_info[0] else "ayrıntı gizlendi"
+        record.msg, record.args = "Çalışma zamanı bildirimi (%s).", (error_type,)
+        record.exc_info = record.exc_text = record.stack_info = None
+        return True
+
+
+_private_runtime_logs = _PrivateRuntimeLogs()
+
+
+def setup_private_runtime_logs() -> None:
+    """Reflex ve taşıma katmanının ham istemci girdisi yazan kayıtlarını süzer.
+
+    Reflex'in varsayılan hata işleyicileri ve WebSocket uyarıları, uygulama
+    servisleri kendi hatalarını maskelediğinde bile bu girdileri yazabilir.
+    Filtre yalnız bu çerçeve günlüklerine takılır.
+    """
+    for name in (
+        "reflex.app", "reflex_base.event.processor.base_state_processor",
+        "reflex_base.event.processor.event_processor", "socketio.server", "socketio.async_server",
+        "engineio.server", "engineio.async_server", "uvicorn.error",
+    ):
+        logging.getLogger(name).addFilter(_private_runtime_logs)
+
+
 def setup_tracing() -> None:
     """İsteğe bağlı Phoenix kurulumunu dener ve API'nin açılmasını engellemez."""
     if register is None:

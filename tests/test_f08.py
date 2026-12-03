@@ -572,12 +572,13 @@ def test_lazy_ingestion_skips_present_and_continues_after_failure(monkeypatch, c
         "Sayfa yükleniyor (2/4): Failure", "Sayfa yükleniyor (3/4): New Page",
         "Sayfa yükleniyor (4/4): Extra Page",
     ]
-    assert failed["url"] in caplog.text and "GİZLİ_HATA" not in caplog.text
+    assert "Belge sayfası yüklenemedi" in caplog.text
+    assert failed["url"] not in caplog.text and "GİZLİ_HATA" not in caplog.text
     assert store.get_embeddings(api_key="visitor-key") is not store.get_embeddings(api_key="visitor-key")
 
 
 def test_lazy_ingestion_skips_page_after_lock_timeout(monkeypatch, caplog):
-    """Kilit alınamayan sayfa yüklenmeden atlanır ve URL günlüğe yazılır."""
+    """Kilit alınamayan sayfa atlanır ve URL içermeyen bir uyarı yazılır."""
     from unittest.mock import MagicMock
 
     conn = MagicMock()
@@ -589,7 +590,7 @@ def test_lazy_ingestion_skips_page_after_lock_timeout(monkeypatch, caplog):
     progress = MagicMock()
 
     assert not lazy._ingest_page(conn, "model", PAGE["url"], ingest, progress, PAGE["title"], 1, 1)
-    assert PAGE["url"] in caplog.text and "zaman aşımına uğradı" in caplog.text
+    assert PAGE["url"] not in caplog.text and "zaman aşımına uğradı" in caplog.text
     assert conn.transaction.return_value.__exit__.called
     assert conn.execute.call_count == 2
     assert all("pg_try_advisory_xact_lock" in call.args[0] for call in conn.execute.call_args_list)

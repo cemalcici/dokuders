@@ -514,6 +514,7 @@ def test_reflex_load_keeps_answers_out_of_state(monkeypatch):
     from reflex.state import State
     from dokuders.web import learning
 
+    monkeypatch.setenv("DOKUDERS_LOCAL_OWNER", "1")
     root = State(_reflex_internal_init=True)
     root.router = RouterData(url=ReflexURL("http://localhost/dokuders/kurs/7/ders/18"))
     content = LessonContent.model_validate(lesson_data())

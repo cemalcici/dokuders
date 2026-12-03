@@ -15,7 +15,7 @@ Sahibin kendi verisi ve vitrin açık kalır.
 
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import timedelta
 from typing import Literal
@@ -25,6 +25,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
+from dokuders.config import VISITOR_TTL_DAYS
 from dokuders.crypto import LearnerCipher, derive_keys, require_cipher
 from dokuders.learners import BackgroundSummary
 from dokuders.lessons.schemas import Block, CourseBrief, Curriculum, ExerciseBlock, LessonContent, QuizBlock, ScopeReport, public_view
@@ -103,11 +104,13 @@ def get_learner_kind(conn: Connection, learner_id: int, *, key_share: bool = Fal
     return row["kind"]
 
 
-def get_or_create_visitor(conn: Connection, session_token: str) -> int:
+def get_or_create_visitor(
+    conn: Connection, session_token: str, *, before_create: Callable[[], None] | None = None,
+) -> int:
     """Oturumun ziyaretçisini açar veya son görülme zamanını yeniler.
 
-    Tek sorguda eklemek veya güncellemek, aynı oturumun eşzamanlı
-    isteklerinin aynı öğrenci kimliğini almasını sağlar.
+    Aynı oturumun eşzamanlı ilk istekleri bir ekleme hakkı ayırabilir,
+    fakat tekil özet kısıtı aynı öğrenci kimliğini almalarını sağlar.
     F14, sunucunun secrets ile ürettiği 256 bitlik anahtarı çereze koyar.
     Anahtarı her zaman sunucu seçer. Biçim denetimi yanlışlıkla zayıf
     anahtar kullanımını önler, rastgeleliği secrets sağlar.
@@ -115,6 +118,7 @@ def get_or_create_visitor(conn: Connection, session_token: str) -> int:
     Args:
         conn: Açık PostgreSQL bağlantısı.
         session_token: Tarayıcı için üretilmiş rastgele oturum anahtarı.
+        before_create: Yalnız mevcut kayıt bulunamazsa çalıştırılan hız sınırı denetimi.
 
     Returns:
         Ziyaretçinin öğrenci kimliği.
@@ -125,9 +129,17 @@ def get_or_create_visitor(conn: Connection, session_token: str) -> int:
     """
     # Saklamadan önce anahtarı doğrula ve yalnız SHA-256 özetini gönder.
     session_hash, _ = derive_keys(session_token)
-    # shortcut: Ziyaretçi oluşturma sıklığı burada sınırlanmıyor, sınırı F14'te ekle.
     # Çakışmada aynı satırı kullan ve etkinlik zamanını yenile.
     with conn.cursor(row_factory=dict_row) as cursor:
+        if before_create is not None:
+            row = cursor.execute(
+                """UPDATE learners SET last_seen_at = clock_timestamp()
+                   WHERE session_hash = %s AND kind = 'visitor' RETURNING id""",
+                (session_hash,),
+            ).fetchone()
+            if row is not None:
+                return row["id"]
+            before_create()
         row = cursor.execute(
             """
             INSERT INTO learners (kind, session_hash) VALUES ('visitor', %s)
@@ -1634,14 +1646,15 @@ def set_showcase(conn: Connection, learner_id: int, course_id: int, flag: bool) 
         conn.execute("UPDATE courses SET is_showcase = %s WHERE id = %s", (flag, course_id))
 
 
-def list_showcase_courses(conn: Connection) -> list[dict]:
+def list_showcase_courses(conn: Connection, *, course_id: int | None = None) -> list[dict]:
     """Sahibin vitrin kurslarının başlıklarını, hedeflerini ve ders ağacını döndürür.
 
     Sahibin yazdığı kurs hedefi (`goal`) olduğu gibi yayımlanır. Vitrine hangi
     içeriğin gireceğine sahip karar verir (F12 kalite kontrolü).
+    Tek kurs istendiğinde aynı yayın denetiminden geçen sözlük de eklenir.
     """
     with conn.cursor(row_factory=dict_row) as cursor:
-        return cursor.execute(
+        rows = cursor.execute(
             """
             SELECT courses.id, courses.title, courses.goal, ARRAY(
                 SELECT jsonb_build_object('title', modules.title, 'lessons', ARRAY(
@@ -1651,15 +1664,28 @@ def list_showcase_courses(conn: Connection) -> list[dict]:
                 ))
                 FROM modules WHERE modules.course_id = courses.id
                 ORDER BY modules.position
-            ) AS modules
+            ) AS modules,
+            CASE WHEN %s::bigint IS NOT NULL THEN ARRAY(
+                SELECT jsonb_build_object(
+                    'term', glossary.term, 'explanation', glossary.explanation, 'source_url', glossary.source_url
+                )
+                FROM glossary WHERE glossary.course_id = courses.id
+                ORDER BY lower(glossary.term)
+            ) END AS glossary
             FROM courses JOIN learners ON learners.id = courses.learner_id
             WHERE courses.is_showcase AND learners.kind = 'owner'
+              AND (%s::bigint IS NULL OR courses.id = %s)
             ORDER BY courses.id
-            """
+            """,
+            (course_id, course_id, course_id),
         ).fetchall()
+    if course_id is None:
+        for row in rows:
+            del row["glossary"]
+    return rows
 
 
-def get_showcase_lesson(conn: Connection, lesson_id: int) -> dict:
+def get_showcase_lesson(conn: Connection, lesson_id: int, *, course_id: int | None = None) -> dict:
     """Hazır bir vitrin dersini açık içerik görünümüne dönüştürür.
 
     Yalnız içerik alanı okunur, böylece uyarlama notu ve öğrenciye ait
@@ -1670,6 +1696,7 @@ def get_showcase_lesson(conn: Connection, lesson_id: int) -> dict:
     Args:
         conn: Açık PostgreSQL bağlantısı.
         lesson_id: Herkese açık dersin kimliği.
+        course_id: Dersin ait olması gereken vitrin kursu, verilmişse.
 
     Returns:
         Cevap alanları çıkarılmış ders içeriği.
@@ -1687,15 +1714,16 @@ def get_showcase_lesson(conn: Connection, lesson_id: int) -> dict:
             JOIN learners ON learners.id = courses.learner_id
             WHERE lessons.id = %s AND lessons.status = 'ready' AND lessons.content IS NOT NULL
               AND courses.is_showcase AND learners.kind = 'owner'
+              AND (%s::bigint IS NULL OR courses.id = %s)
             """,
-            (lesson_id,),
+            (lesson_id, course_id, course_id),
         ).fetchone()
     if row is None:
         raise LookupError(f"Vitrin dersi bulunamadı: {lesson_id}")
     return public_view(_read_lesson_content(row["content"], None))
 
 
-def delete_learner(conn: Connection, learner_id: int) -> list[str]:
+def delete_learner(conn: Connection, learner_id: int, *, older_than: timedelta | None = None) -> list[str]:
     """Ziyaretçiyi ve PostgreSQL'deki bağlı kayıtlarını silip kurs thread kimliklerini döndürür.
 
     Olay yazısı ve model yenilemesi öğrenci satırını koruduğu için cascade
@@ -1705,18 +1733,22 @@ def delete_learner(conn: Connection, learner_id: int) -> list[str]:
     Args:
         conn: Açık PostgreSQL bağlantısı.
         learner_id: Silinecek ziyaretçinin kimliği.
+        older_than: Varsa son görülme zamanı kilit altında bu eşiğe karşı yeniden denetlenir.
 
     Returns:
         Silinen kursların checkpoint temizliği için gereken thread kimlikleri.
 
     Raises:
-        LookupError: Öğrenci bulunamazsa.
+        LookupError: Ziyaretçi bulunamazsa veya son görülme zamanı eşikten yeniyse.
         ValueError: Silinmek istenen öğrenci sitenin sahibiyse.
     """
     with (conn.transaction() if conn.autocommit else nullcontext()), conn.cursor(row_factory=dict_row) as cursor:
         # Kursları toplamadan önce öğrenciyi kilitle ki araya yeni bir kurs eklenemesin.
         learner = cursor.execute(
-            "SELECT id FROM learners WHERE id = %s AND kind = 'visitor' FOR UPDATE", (learner_id,)
+            """SELECT id FROM learners WHERE id = %s AND kind = 'visitor'
+               AND (%s::interval IS NULL OR last_seen_at < statement_timestamp() - %s::interval)
+               FOR UPDATE""",
+            (learner_id, older_than, older_than),
         ).fetchone()
         if learner is None:
             if learner_id == get_owner_id(conn):
@@ -1741,12 +1773,11 @@ def delete_learner(conn: Connection, learner_id: int) -> list[str]:
     ]
 
 
-def stale_visitor_ids(conn: Connection, older_than: timedelta) -> list[int]:
+def stale_visitor_ids(conn: Connection, older_than: timedelta = timedelta(days=VISITOR_TTL_DAYS)) -> list[int]:
     """Son görülmesi verilen süreden eski olan ziyaretçi kimliklerini döndürür.
 
-    F14 temizliği her veritabanı silmesini commit ettikten sonra aynı
-    öğrencinin Store kaydını ve kurs checkpoint kayıtlarını siler.
-    Örnekte bağlantı autocommit kullanır.
+    Temizleyici adayları seçtikten sonra her silmede yaş eşiğini satır kilidi
+    altında yeniden uygular. Bu sırada dönen ziyaretçinin verisi korunur.
 
     Args:
         conn: Açık PostgreSQL bağlantısı.
@@ -1755,13 +1786,7 @@ def stale_visitor_ids(conn: Connection, older_than: timedelta) -> list[int]:
     Returns:
         Temizlemeye uygun ziyaretçi kimlikleri.
 
-    Example:
-        for learner_id in stale_visitor_ids(conn, timedelta(days=30)):
-            thread_ids = delete_learner(conn, learner_id)
-            delete_learner_memory(store, learner_id)
-            delete_learner_threads(checkpointer, thread_ids)
     """
-    # shortcut: Listelemeden sonra ziyaretçi dönebilir, F14 temizliği silerken yaş eşiğini yeniden denetlemeli.
     # Veritabanı saatini kullan ve sahibin kaydını seçim dışında tut.
     with conn.cursor(row_factory=dict_row) as cursor:
         rows = cursor.execute(

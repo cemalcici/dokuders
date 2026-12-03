@@ -75,7 +75,7 @@ def _ingest_page(conn, model: str, url: str, ingest, progress, title: str, posit
                     break
                 sleep(max(0, min(0.25, deadline - monotonic())))
             else:
-                logger.warning("Belge sayfası yükleme kilidi zaman aşımına uğradı: %s", url)
+                logger.warning("Belge sayfası yükleme kilidi zaman aşımına uğradı.")
                 return False
             if _page_present(conn, model, url):
                 return True
@@ -85,9 +85,9 @@ def _ingest_page(conn, model: str, url: str, ingest, progress, title: str, posit
                 return True
     except Exception:
         # Sağlayıcı veya MCP hata metni özel veri taşıyabilir, yalnız genel URL'yi kaydet.
-        logger.warning("Belge sayfası yüklenemedi: %s", url)
+        logger.warning("Belge sayfası yüklenemedi.")
         return False
-    logger.warning("Belge sayfası boş: %s", url)
+    logger.warning("Belge sayfası boş.")
     return False
 
 

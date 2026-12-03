@@ -23,7 +23,7 @@ from dokuders.agents.course.progress import ProgressBoard
 from dokuders.agents.course.tools import finished_brief, list_sources
 from dokuders.agents.reflector.agent import make_reflector
 from dokuders.api.background import read_background, summarize_background
-from dokuders.api.learner import CurrentLearner, LearnerContext, make_llm
+from dokuders.api.learner import CurrentLearner, LearnerContext, limit_model_operation, make_llm
 from dokuders.db import repo
 from dokuders.learners import BackgroundSummary
 from dokuders.lessons.schemas import CourseBrief
@@ -185,13 +185,15 @@ def next_step(conn, ctx: LearnerContext, course_id: int, state, answers: dict[in
     brief = finished_brief(state.values.get("messages", []))
     if brief is not None:
         try:
-            repo.save_course_brief(conn, ctx.learner_id, course_id, brief, cipher=ctx.cipher)
+            return start_design(
+                ctx, course_id, reset=True,
+                prepare=lambda: repo.save_course_brief(conn, ctx.learner_id, course_id, brief, cipher=ctx.cipher),
+            )
         except ValueError:
             return {
                 "status": "error", "message": "Kurs özeti kayıtlı kurs kaynağıyla eşleşmedi.",
                 "restart_url": restart_url,
             }
-        return start_design(ctx, course_id, reset=True)
     return {
         "status": "error", "message": "Kurs görüşmesi tamamlanamadı. Görüşmeyi yeniden başlatabilirsin.",
         "restart_url": restart_url,
@@ -246,6 +248,7 @@ def post_course(request: CourseRequest, ctx: CurrentLearner):
 
 def start_course(request: CourseRequest, ctx: LearnerContext):
     """Kursu kaydeder, öğrenci bağlamını okur ve ilk görüşme adımını çalıştırır."""
+    limit_model_operation(ctx)
     with learner_connection(ctx) as conn:
         course = {"thread_id": str(uuid4()), "goal": request.goal, "source_slug": request.source_slug}
         graph, run = graph_for(conn, ctx, course)
@@ -295,6 +298,7 @@ def course_step(course_id: int, ctx: LearnerContext, *, answer: AnswerRequest | 
                     raise HTTPException(409, "Bu numarada bekleyen bir soru yok. Güncel görüşme adımını aç.")
                 if course["running"]:
                     return step
+                limit_model_operation(ctx)
                 question = step["question"]["question"]
                 repo.record_grilling_answer(
                     conn, ctx.learner_id, course_id, question, answer.answer, cipher=ctx.cipher,
@@ -302,6 +306,7 @@ def course_step(course_id: int, ctx: LearnerContext, *, answer: AnswerRequest | 
                 )
                 payload = Command(resume=answer.answer)
             elif resume and step["status"] == "resuming" and not course["running"]:
+                limit_model_operation(ctx)
                 payload = Command(resume=step["answer"]) if state.interrupts else None
             else:
                 return step
@@ -342,6 +347,7 @@ def restart_grilling(course_id: int, ctx: LearnerContext):
                 raise HTTPException(409, "Yalnız tamamlanmamış kurs görüşmeleri yeniden başlatılabilir.")
             if course["running"]:
                 raise HTTPException(409, "Görüşme şu anda ilerliyor. Biraz sonra tekrar dene.")
+            limit_model_operation(ctx)
             ctx = replace(ctx, llm_model=course["llm_model"] or ctx.llm_model)
             old_thread_id = course["thread_id"]
             course["thread_id"] = str(uuid4())
@@ -486,6 +492,7 @@ def start_design(
             return {"status": current or "designing"}
         if len(_design_workers) >= _BACKGROUND_JOB_LIMIT:
             raise HTTPException(429, "Sunucu meşgul, birazdan tekrar dene.")
+        limit_model_operation(ctx)
         _design_workers.add(course_id)
 
     def worker():
@@ -656,6 +663,7 @@ def import_background(ctx: LearnerContext, raw: str | bytes) -> BackgroundSummar
     Returns:
         Kaydedilen mesleki beyan özeti.
     """
+    limit_model_operation(ctx)
     # Sağlayıcı ve şema hatalarında ham özgeçmiş istemciye yansımasın.
     with model_errors():
         summary = BackgroundSummary.model_validate(summarize_background(ctx, raw))

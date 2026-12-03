@@ -1,5 +1,5 @@
 FROM python:3.12-slim AS python-base
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /usr/local/bin/uv
 
 WORKDIR /app
 # Uygulama komutlarının sanal ortamdaki Python ve paketleri kullanmasını sağlar.
@@ -12,6 +12,7 @@ RUN uv sync --frozen --no-dev --no-install-project
 # Kaynak dosyaları kopyalandıktan sonra uygulama paketini kurar.
 COPY src/ src/
 RUN uv sync --frozen --no-dev
+RUN useradd --uid 10001 --create-home --user-group dokuders
 
 FROM python-base AS frontend
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip \
@@ -22,7 +23,11 @@ ARG DOKUDERS_FRONTEND_PATH=""
 ARG DOKUDERS_BACKEND_PATH=""
 ARG DOKUDERS_API_URL=http://localhost:3000
 ARG DOKUDERS_DEPLOY_URL=""
+ARG DOKUDERS_SECURE_COOKIE=0
 ENV REFLEX_CHECK_LATEST_VERSION=false
+# Reflex ilk derlemede .web ve proje dosyalarını çalışma dizinine yazar.
+RUN chown dokuders:dokuders /app
+USER dokuders
 RUN reflex export --frontend-only --no-zip
 
 FROM python-base AS web
@@ -30,7 +35,10 @@ COPY rxconfig.py ./
 COPY --from=frontend /app/.web/build/client/ .web/build/client/
 COPY --from=frontend /app/.web/backend/ .web/backend/
 COPY --from=frontend /app/.web/routes.json .web/routes.json
+RUN chown -R dokuders:dokuders /app/.web \
+    && install -d -o dokuders -g dokuders /app/uploaded_files
+USER dokuders
 # Reflex 0.11 'run --env prod' paketi yeniden derler. ASGI fabrikası hazır paketi
 # aynı portta sunar; çalışma imajında Bun, Node veya npm kurulumu gerekmez.
 ENV REFLEX_ENV_MODE=prod __REFLEX_SKIP_COMPILE=true __REFLEX_MOUNT_FRONTEND_COMPILED_APP=true
-CMD ["uvicorn", "dokuders.web.app:app", "--factory", "--host", "0.0.0.0", "--port", "3000", "--no-access-log"]
+CMD ["uvicorn", "dokuders.web.app:app", "--factory", "--host", "0.0.0.0", "--port", "3000", "--no-access-log", "--log-level", "warning"]
