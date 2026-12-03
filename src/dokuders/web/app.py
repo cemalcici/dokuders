@@ -6,6 +6,7 @@ from reflex.config import get_config
 from dokuders.api.main import create_api
 from dokuders.web import courses, home, learning, paths, profile, showcase, status
 from dokuders.web.ui import (
+    COURSES_PATH,
     HOME_PATH,
     OWNER_PATH,
     PATHS_PATH,
@@ -51,6 +52,11 @@ def path_detail() -> rx.Component:
     return layout(paths.path_page())
 
 
+def course_list() -> rx.Component:
+    """Ortak yerleşim içinde kurslarım listesini açar."""
+    return layout(courses.courses_page())
+
+
 def path_list() -> rx.Component:
     """Ortak yerleşim içinde rotalarım listesini açar."""
     return layout(paths.list_page())
@@ -83,12 +89,14 @@ app = rx.App(
     api_transformer=create_api(get_config().prepend_backend_path("/").rstrip("/")),
     html_lang="tr",
 )
-app.add_page(index, route=HOME_PATH, title="dokuders · Dokümandan kişisel kurs", description=DESCRIPTION)
+app.add_page(index, route=HOME_PATH, title="dokuders · Dokümandan kişisel kurs", description=DESCRIPTION,
+             on_load=courses.CourseState.check_access)
 app.add_page(status_page, route=STATUS_PATH, title="Durum · dokuders", on_load=status.StatusState.load)
 app.add_page(new_course, route=courses.COURSE_PATH, title="Yeni kurs · dokuders", on_load=courses.CourseState.load(True))
 app.add_page(course, route=learning.COURSE_ROUTE, title="Kurs · dokuders", on_load=learning.LearningState.load_learning)
 app.add_page(lesson, route=learning.LESSON_ROUTE, title="Ders · dokuders", on_load=learning.LearningState.load_learning)
 app.add_page(path_detail, route=paths.PATH_ROUTE, title="Öğrenme rotası · dokuders", on_load=paths.PathState.load_path)
+app.add_page(course_list, route=COURSES_PATH, title="Kurslarım · dokuders", on_load=courses.CourseState.load_courses)
 app.add_page(path_list, route=PATHS_PATH, title="Rotalarım · dokuders", on_load=paths.PathState.load_list)
 app.add_page(profile_page, route=PROFILE_PATH, title="Seni nasıl tanıyorum · dokuders", on_load=profile.ProfileState.load_profile)
 app.add_page(showcase_list, route=SHOWCASE_PATH, title="Örnek kurslar · dokuders",

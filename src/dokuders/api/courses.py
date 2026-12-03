@@ -288,6 +288,19 @@ def llms():
     return config.ALLOWED_LLMS
 
 
+def list_courses(ctx: LearnerContext) -> list[dict]:
+    """Öğrencinin kurslarını ders ilerlemesiyle birlikte yeniden eskiye listeler."""
+    with traced_for(ctx), learner_connection(ctx) as conn:
+        rows = repo.list_courses(conn, ctx.learner_id)
+    return [row | {"created_at": row["created_at"].isoformat()} for row in rows]
+
+
+@router.get("/courses")
+def courses(ctx: CurrentLearner):
+    """Kimliği doğrulanan sahibin kurslarını döndürür."""
+    return list_courses(ctx)
+
+
 @router.post("/courses", name="start_course")
 def post_course(request: CourseRequest, ctx: CurrentLearner):
     """Kursu kaydeder, öğrenci bağlamını okur ve ilk görüşme adımını çalıştırır."""

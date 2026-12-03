@@ -161,12 +161,15 @@ def log_event(
                 _owned_course(conn, learner_id, course_id, lock=True)
             elif course_id != lesson_course_id:
                 raise ValueError("Ders belirtilen kursa ait değil.")
+        source_course_id = (course_id or lesson_course_id) if kind in {"quiz_attempt", "exercise_feedback"} else None
         row = cursor.execute(
             """
-            INSERT INTO learning_events (learner_id, kind, payload, course_id, lesson_id)
-            VALUES (%s, %s, %s, %s, %s) RETURNING id
+            INSERT INTO learning_events (learner_id, kind, payload, course_id, lesson_id, source_slug)
+            VALUES (%s, %s, %s, %s, %s, (
+                SELECT sources.slug FROM courses JOIN sources ON sources.id = courses.source_id WHERE courses.id = %s
+            )) RETURNING id
             """,
-            (learner_id, kind, Jsonb(sanitized_payload), course_id, lesson_id),
+            (learner_id, kind, Jsonb(sanitized_payload), course_id, lesson_id, source_course_id),
         ).fetchone()
     return row["id"]
 
@@ -1374,6 +1377,31 @@ def set_progress(conn: Connection, learner_id: int, lesson_id: int, status: str)
             status = "done" if done else "active"
             if status != path["status"]:
                 save_path_state(conn, learner_id, path_id, status)
+
+
+def list_courses(conn: Connection, learner_id: int) -> list[dict]:
+    """Öğrencinin kurslarını müfredat ve tamamlanma sayılarıyla listeler."""
+    with conn.cursor(row_factory=dict_row) as cursor:
+        return cursor.execute(
+            """
+            SELECT courses.id, courses.title, courses.goal, sources.slug AS source_slug, courses.status,
+                counts.module_count, counts.lesson_count, counts.completed_lesson_count,
+                courses.is_showcase, courses.path_id, courses.created_at
+            FROM courses
+            LEFT JOIN sources ON sources.id = courses.source_id
+            CROSS JOIN LATERAL (
+                SELECT count(DISTINCT modules.id) AS module_count, count(lessons.id) AS lesson_count,
+                    count(*) FILTER (WHERE progress.status = 'completed') AS completed_lesson_count
+                FROM modules
+                LEFT JOIN lessons ON lessons.module_id = modules.id
+                LEFT JOIN progress ON progress.lesson_id = lessons.id
+                WHERE modules.course_id = courses.id
+            ) AS counts
+            WHERE courses.learner_id = %s
+            ORDER BY courses.created_at DESC, courses.id DESC
+            """,
+            (learner_id,),
+        ).fetchall()
 
 
 def learner_course_history(

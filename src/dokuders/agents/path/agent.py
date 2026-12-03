@@ -28,6 +28,7 @@ PATH_AGENT_DIR = Path(__file__).parent
 class PathAgentState(CourseAgentState):
     """Kurs görüşmesinin TOC ve cevap durumuna taslak ile onay alanlarını ekler."""
 
+    learner_goal: NotRequired[str]
     proposal: NotRequired[dict | None]
     proposal_count: NotRequired[int]
     approved_path: NotRequired[dict]

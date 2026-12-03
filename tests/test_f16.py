@@ -195,7 +195,7 @@ def test_path_question_review_and_limit(monkeypatch, approve):
     ]))
     graph = build_path_agent(model, InMemorySaver())
     run = {"configurable": {"thread_id": "f16", "path_run": True}}
-    graph.invoke({"messages": [("human", "Rota istiyorum.")]}, config=run)
+    graph.invoke({"messages": [("human", "dbt rotası istiyorum.")], "learner_goal": "dbt"}, config=run)
     question = graph.get_state(run).interrupts[0].value
     assert (question["type"], question["number"], question["stage"]) == ("question", 1, "intent")
     graph.invoke(Command(resume="SQL"), config=run)
@@ -321,7 +321,7 @@ def test_path_http_workflow(monkeypatch, mode):
 
     ctx = learner.LearnerContext(1, "owner", "test", "")
     other = learner.LearnerContext(2, "owner", "test", "")
-    row = {"id": 12, "thread_id": "http-path", "status": "grilling", "path": None, "goal": "Hedef"}
+    row = {"id": 12, "thread_id": "http-path", "status": "grilling", "path": None, "goal": "dbt öğrenmek"}
     approve = mode != "reject"
     jobs = []
     failed_saves = [True] if mode == "retry_save" else []
@@ -357,7 +357,7 @@ def test_path_http_workflow(monkeypatch, mode):
     api = main.create_api()
     api.dependency_overrides[learner.get_learner_context] = lambda: ctx
     client = TestClient(api)
-    assert client.post("/paths", json={"goal": "Rota aç"}).json()["running"] is True
+    assert client.post("/paths", json={"goal": "dbt öğrenmek"}).json()["running"] is True
     assert client.get("/paths/12").json()["running"] is True
     jobs.pop(0)()
     assert model.expected_history is None
@@ -377,8 +377,8 @@ def test_path_http_workflow(monkeypatch, mode):
         detail = client.get("/paths/12").json()
         assert detail["status"] == "proposal" and detail["proposal"]["proposal_number"] == number
         assert row["path"] is None
-        assert [item["text"] for item in detail["progress"]][:3] == [
-            "İçindekiler okunuyor: dbt", "Rota yazılıyor", "Rota yazıldı: 2 aşama",
+        assert [item["text"] for item in detail["progress"]] == [
+            "Rota yazılıyor", "Rota yazıldı: 2 aşama",
         ]
         decision = {"decision": "approve"} if approve else {"decision": "reject", "message": "Kısalt."}
         assert client.post("/paths/12/decision", json=decision | {"proposal_number": number + 1}).status_code == 409

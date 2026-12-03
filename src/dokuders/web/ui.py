@@ -6,6 +6,7 @@ from reflex_components_core.react_router.dom import ReactRouterLink
 HOME_PATH = "/"
 NEW_COURSE_PATH = "/yeni-kurs"
 PATHS_PATH = "/rota"
+COURSES_PATH = "/kurslar"
 STATUS_PATH = "/durum"
 PROFILE_PATH = "/profil"
 SHOWCASE_PATH = "/vitrin"
@@ -109,6 +110,7 @@ def header() -> rx.Component:
                 nav_link("Ana sayfa", HOME_PATH, "house"),
                 nav_link("Örnek kurs", SHOWCASE_PATH, "library"),
                 nav_link("Yeni kurs", NEW_COURSE_PATH, "circle-plus"),
+                nav_link("Kurslarım", COURSES_PATH, "book-open"),
                 nav_link("Rotalarım", PATHS_PATH, "route"),
                 nav_link("Seni tanıyorum", PROFILE_PATH, "user-round"),
                 nav_link("Durum", STATUS_PATH, "activity"),
@@ -124,13 +126,21 @@ def header() -> rx.Component:
 
 
 def footer() -> rx.Component:
-    """Sayfa altında kısa ürün notu ve giriş bağlantısı."""
+    """Sayfa altında kısa ürün notu; sahip girişliyse çıkış düğmesi, değilse giriş bağlantısı."""
+    # courses bu modülü içe aktarır; döngüyü önlemek için içeride içe aktarılır.
+    from dokuders.web.courses import CourseState
+
     return rx.box(
         rx.flex(
             rx.text("dokuders · Resmî dokümandan kişisel kurs", size="1", color_scheme="gray"),
             rx.flex(
                 rx.text("İçerik Türkçe, teknik terimler İngilizce", size="1", color_scheme="gray"),
-                rx.link("Giriş", href=OWNER_PATH, size="1", color_scheme="gray"),
+                rx.cond(
+                    CourseState.access == "owner",
+                    rx.button("Çıkış", size="1", variant="ghost", color_scheme="gray",
+                              on_click=CourseState.owner_logout),
+                    rx.link("Giriş", href=OWNER_PATH, size="1", color_scheme="gray"),
+                ),
                 spacing="4", align="center", wrap="wrap",
             ),
             justify="between", spacing="2", wrap="wrap", class_name="dd-wrap", padding_y="1.5rem",

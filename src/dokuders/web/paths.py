@@ -157,8 +157,10 @@ class PathState(CourseState):
         """
         self.path_running = bool(step.get("running"))
         self.path_view = step["status"]
-        progress = step.get("progress") or []
-        self.path_progress = progress[-1]["text"] if progress else ""
+        self.path_progress = ""
+        if self.path_running and not (step.get("question") or step.get("proposal")):
+            progress = step.get("progress") or []
+            self.path_progress = progress[-1]["text"] if progress else "Rota hazırlanıyor…"
         self.path_message = step.get("message") or ""
         self._path_retry = step.get("retry") or {}
         self.path_can_retry = bool(self._path_retry)

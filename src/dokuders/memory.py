@@ -64,6 +64,7 @@ class ConceptMastery(BaseModel):
     """Bir sözlük teriminin denemelerini ve hesaplanmış hakimiyetini taşır."""
 
     term: str = Field(description="Kavramın sözlükteki İngilizce yazımı.")
+    source: str | None = Field(default=None, description="Denemenin doküman kaynağı.")
     attempts: int = Field(description="Kavramı ölçen deneme sayısı.")
     credit: float = Field(description="Denemelerin kredi toplamı.")
     score: float = Field(description="Yumuşatılmış hakimiyet skoru.")
@@ -93,7 +94,7 @@ class Observation(NewObservation):
 class LearnerModel(BaseModel):
     """Tek öğrencinin bütün kurslarından türetilen modeli taşır."""
 
-    concepts: dict[str, ConceptMastery] = Field(default_factory=dict, description="Küçük harfli terimlere göre kavram hakimiyeti.")
+    concepts: dict[str, ConceptMastery] = Field(default_factory=dict, description="Kaynak ve küçük harfli terime göre kavram hakimiyeti.")
     observations: list[Observation] = Field(default_factory=list, description="Etkin ve emekliye ayrılmış gözlemler.")
     last_event_id: int = Field(default=0, description="İşlenen son öğrenme olayının kimliği.")
     last_reflected_event_id: int = Field(default=0, description="Yansıtma için işlenen son olayın kimliği.")
@@ -175,17 +176,40 @@ def checkpointer_for(conn: Connection, learner_id: int) -> BaseCheckpointSaver:
         return _get_owner_checkpointer()
 
 
+def _read_learner_model(store: BaseStore, learner_id: int) -> LearnerModel:
+    """Store kaydını doğrular ve ilk kullanımda boş model verir."""
+    item = store.get(("learner", str(learner_id)), _LEARNER_KEY)
+    return LearnerModel() if item is None else LearnerModel.model_validate(item.value)
+
+
 def get_learner_model(
     conn: Connection, store: BaseStore, learner_id: int,
 ) -> LearnerModel:
-    """Sahibin öğrenci modelini doğrular ve ilk kullanımda boş model verir.
+    """Sahibin modelini okur ve eski hakimiyeti olaylardan bir kez yeniden kurar.
 
-    Store ad alanı mevcut kurslardan türetilen profilin aynı kimlikle
-    okunmasını sağlar. Şemaya uymayan kayıt doğrulama hatası üretir.
+    Yalnız hakimiyet yeniden hesaplanır. Gözlemler, öğrenci düzeltmeleri
+    ve iki işleme konumu korunur.
     """
     get_learner_kind(conn, learner_id)
-    item = store.get(("learner", str(learner_id)), _LEARNER_KEY)
-    return LearnerModel() if item is None else LearnerModel.model_validate(item.value)
+    model = _read_learner_model(store, learner_id)
+    if all("source" in item.model_fields_set for item in model.concepts.values()):
+        return model
+    with conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(%s, %s)", (_LEARNER_REFRESH_LOCK, learner_id))
+        get_learner_kind(conn, learner_id, key_share=True)
+        model = _read_learner_model(store, learner_id)
+        if all("source" in item.model_fields_set for item in model.concepts.values()):
+            return model
+        model.concepts = {}
+        after_id = 0
+        while after_id < model.last_event_id:
+            events = [event for event in events_since(conn, learner_id, after_id) if event["id"] <= model.last_event_id]
+            if not events:
+                break
+            model = apply_mastery(model, events)
+            after_id = events[-1]["id"]
+        put_learner_model(conn, store, learner_id, model)
+        return model
 
 
 def put_learner_model(conn: Connection, store: BaseStore, learner_id: int, model: LearnerModel) -> None:
@@ -241,16 +265,19 @@ def apply_mastery(model: LearnerModel, events: list[dict]) -> LearnerModel:
             logger.warning("%s kimlikli değerlendirme olayı atlandı.", event_id)
             continue
 
-        # Kurslar arası eşlemeyi küçük harfle yap, ilk terimin yazımını koru.
+        # Aynı kaynaktaki kursları birleştir, ilk terimin yazımını koru.
+        source = event.get("source_slug")
         seen = set()
         for term in concepts:
-            key = term.lower()
+            key = f"{source or ''}:{term.lower()}"
             if key in seen:
                 continue
             seen.add(key)
             mastery = updated.concepts.get(key)
             if mastery is None:
-                mastery = ConceptMastery(term=term, attempts=0, credit=0.0, score=0.5, evidence=[], last_event_id=0)
+                mastery = ConceptMastery(
+                    term=term, source=source, attempts=0, credit=0.0, score=0.5, evidence=[], last_event_id=0,
+                )
                 updated.concepts[key] = mastery
             mastery.attempts += 1
             mastery.credit += credit
@@ -708,7 +735,9 @@ def context_for_prompt(model: LearnerModel, *, max_items: int = 12) -> str:
     ]
     if concepts:
         lines.append("Düşükten yükseğe kavram hakimiyeti:")
-        lines.extend(f"- {_prompt_value(item.term)} ({_prompt_value(f'{item.score:.2f}')})" for item in concepts)
+        for item in concepts:
+            source = f" · {_prompt_value(item.source)}" if item.source else ""
+            lines.append(f"- {_prompt_value(item.term)}{source} ({item.score:.2f})")
     for heading, items in (
         ("Etkin öğrenci gözlemleri", observations),
         ("Öğrencinin beyanı (doğrulanmadı)", claims),

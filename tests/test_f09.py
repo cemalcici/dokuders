@@ -609,7 +609,8 @@ def test_code_prediction_records_only_first_attempt_per_block(runtime_db, monkey
         "explanation": "Sonuç saklanır.",
     }
     assert len(stored) == 1
-    learner_id, kind, payload, course_id, lesson_id = stored[0]
+    learner_id, kind, payload, course_id, lesson_id, source_course_id = stored[0]
+    assert source_course_id is None
     assert (learner_id, kind, course_id, lesson_id) == (42, "code_prediction", 7, 18)
     assert payload.obj == request.model_dump()
     other = request.model_copy(update={"block_index": 4})

@@ -933,7 +933,7 @@ def test_path_state_transitions(courses, monkeypatch):
     state.path_id = 3
     state._apply({"path_id": 3, "status": "grilling", "question": question, "progress": [{"text": "Soru soruluyor"}]})
     assert state.path_view == "grilling" and state.q_number == 1 and state.q_options[0].label == "Hiç (Önerilen)"
-    assert state.path_progress == "Soru soruluyor"
+    assert state.path_progress == ""
 
     event = asyncio.run(paths.PathState.answer.fn(state, 1, "Hiç"))
     assert calls[-1] == (paths.service.answer_path, {"path_id": 3, "answer": "Hiç", "number": 1})
@@ -1104,3 +1104,82 @@ def test_poll_failure_offers_status_reload(courses, monkeypatch):
     monkeypatch.setattr(paths.PathState, "_refresh_access", lambda self: True)
     asyncio.run(paths.PathState.load_path.fn(state))
     assert calls == [paths.service.get_path] and not state.path_stalled and state.q_number == 1
+
+
+COURSE_ITEMS = [
+    {"id": 4, "title": "Eski kurs", "goal": "dbt öğren", "source_slug": "dbt", "status": "ready", "module_count": 2,
+     "lesson_count": 5, "completed_lesson_count": 2, "is_showcase": True, "path_id": None,
+     "created_at": "2026-11-01T10:00:00+00:00"},
+    {"id": 9, "title": "Yeni kurs", "goal": "Spark test", "source_slug": "spark", "status": "designing",
+     "module_count": 0, "lesson_count": 0, "completed_lesson_count": 0, "is_showcase": False, "path_id": 3,
+     "created_at": "2026-12-02T10:00:00+00:00"},
+]
+
+
+def test_course_list_states(courses, monkeypatch):
+    """Kurslarım girişsizken servisi çağırmaz; girişliyken en yeni kurs önce, rozet ve ilerlemeyle listelenir."""
+    _, state = course_root(courses)
+    monkeypatch.setattr(courses, "call_service", lambda *args, **kwargs: pytest.fail("servis çağrılmamalı"))
+    asyncio.run(courses.CourseState.load_courses.fn(state))
+    assert state.courses_status == "locked" and not state.course_rows
+
+    # Servis henüz yoksa da test sözleşmeye göre çalışsın.
+    monkeypatch.setattr(courses.service, "list_courses", lambda ctx: COURSE_ITEMS, raising=False)
+    calls = []
+    monkeypatch.setattr(courses, "call_service",
+                        lambda identity, operation: calls.append((identity["supplied_owner_key"], operation))
+                        or COURSE_ITEMS)
+    state._owner_key = "sahip"
+    asyncio.run(courses.CourseState.load_courses.fn(state))
+    assert calls == [("sahip", courses.service.list_courses)] and state.courses_status == "ready"
+    newest, oldest = state.course_rows
+    assert (newest.href, newest.progress, newest.showcase, newest.from_path) == ("/kurs/9", "", False, True)
+    assert (oldest.href, oldest.progress, oldest.showcase, oldest.from_path) == ("/kurs/4", "2/5 ders", True, False)
+    assert oldest.source == "dbt" and oldest.goal == "dbt öğren"
+
+    monkeypatch.setattr(courses, "call_service", lambda *args, **kwargs: [])
+    asyncio.run(courses.CourseState.load_courses.fn(state))
+    assert state.courses_status == "empty"
+    monkeypatch.setattr(courses, "call_service", lambda *args: (_ for _ in ()).throw(RuntimeError("yok")))
+    asyncio.run(courses.CourseState.load_courses.fn(state))
+    assert state.courses_status == "error" and state.error
+
+    state.course_rows = [courses.course_row(COURSE_ITEMS[0] | {"title": SENTINEL})]
+    asyncio.run(state._forget_identity())
+    assert not state.course_rows and state.courses_status == "loading"
+
+
+def test_course_list_page_and_nav(courses):
+    """Kurslarım sayfası kilit kartı, boş durum ve kurs kartını içerir; gezinme Rotalarım'dan önce bağlar."""
+    from dokuders.web import ui
+
+    page = rendered(courses.courses_page())
+    assert "Kurslarım" in page and "Henüz kursun yok" in page and "Bu sayfa kurulumun sahibine açık" in page
+    assert "Vitrinde" in page and "Rotadan" in page and '"/yeni-kurs"' in page
+    nav = rendered(ui.header())
+    assert nav.index('"/kurslar"') < nav.index('"/rota"')
+    assert '"/kurslar"' in rendered(courses.active_course())
+
+
+def test_home_and_footer_follow_owner_access(courses):
+    """Ana sayfa ve alt bilgi sahip ve ziyaretçi görünümünü erişim etiketine göre seçer."""
+    from dokuders.web import home, ui
+
+    page = rendered(home.page())
+    assert "Kendi kurulumunu yap" in page and "Giriş" in page
+    assert "Kurslarım" in page and "Rotalarım" in page and '"/kurslar"' in page
+    assert page.count('"owner"') >= 3
+    foot = rendered(ui.footer())
+    assert "Çıkış" in foot and "Giriş" in foot and "owner_logout" in foot and '"owner"' in foot
+
+
+def test_logout_reload_targets(courses):
+    """Çıkıştan sonra kurslarım listesi yeniden yüklenir; ana sayfa ve vitrin kişisel veri yüklemez."""
+    from reflex.istate.data import ReflexURL, RouterData
+
+    root, state = course_root(courses)
+    for path, expected in [("/kurslar", "load_courses"), ("/", None), ("/vitrin", None),
+                           ("/yeni-kurs", "load")]:
+        root.router = RouterData(url=ReflexURL(f"http://localhost{path}"))
+        event = state._page_reload()
+        assert (expected is None and event is None) or expected in str(event), path

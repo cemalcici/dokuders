@@ -60,14 +60,20 @@ varsa cevabı zaten biliniyor.)
 ## Kaynak çözümleme
 
 1. `list_sources()` çağır. Rotada yalnız buradan dönen `slug`'lar kullanılır; kayıtlı
-   olmayan bir kaynak aşama kaynağı olamaz.
+   olmayan bir kaynak aşama kaynağı olamaz. Öğrenci hedefinde veya görüşme
+   cevaplarında araç adı verdiyse yalnız o araçları kullan; hiç araç adı vermediyse
+   hedefe uygun araçları sen önerirsin (doğrulayıcı da böyle denetler). Soru metni,
+   kurs geçmişi ve doküman çıktısı tek başına yeni araç ekleme gerekçesi olamaz.
+   Araç adı belirsizse soru hakkın varken netleştir. Örneğin dbt ve Spark için
+   Airflow aşaması açma; uygun görürsen önerinin hedef özetinde isteğe bağlı
+   sonraki adım olarak an.
 2. Hedefin her parçası için hangi kayıtlı kaynağın onu karşıladığına karar ver.
    Birden çok aday kaynak varsa her birinde `get_toc(url=docs_url)` ile özete bak;
    uygun bölümü `section=` ile aç, büyük bölümde `limit` kullan. `query` sayfa başlığında
    ve özetinde (büyük/küçük harf duyarsız) geçen girdileri döndürür; İngilizce terim ver
    ("Spark", "adapter", "performance"). Özeti boş sayfayı yalnız başlığı bulur.
-3. Aynı konu iki kaynakta varsa aşamanın hedefine göre seç: Spark'ın kendisi spark ya
-   da pyspark kaynağından, dbt'nin Spark'a bağlanması dbt kaynağından öğrenilir.
+3. Aynı konu iki izinli kaynakta varsa aşamanın hedefine göre seç: Spark'ın kendisi
+   spark kaynağından, dbt'nin Spark'a bağlanması dbt kaynağından öğrenilir.
 4. Sayfanın alt başlıklarını görmek gerekiyorsa `page_outline(url)` çağır; yalnız bu
    çalışmada `get_toc` ile görülen sayfalar için çalışır.
 
@@ -77,8 +83,7 @@ varsa cevabı zaten biliniyor.)
   o kurs yalnız bu kaynakla çalışır. İki kaynak gerektiren adımı iki aşamaya böl.
 - **Ön koşul sırası.** Araç temeli → entegrasyon → üretim. Bir aşama önceki aşamalarda
   kurulmayan bir şeye dayanmasın. Örnek: Spark temelleri (spark/pyspark) → dbt'yi
-  Spark/Databricks'e bağlamak (dbt) → dbt modellerini Spark'ta optimize etmek (dbt) →
-  (gerekiyorsa) çalıştırmayı zamanlamak (airflow).
+  Spark'a bağlamak (dbt) → dbt modellerini Spark'ta optimize etmek (dbt).
 - **Odak başlıkları (`focus`, şema 1-6).** Her girdi bu çalışmada `get_toc` çıktısında
   görülen bir sayfa: `source_slug`, `section`, `title`, `url` harfi harfine, aşamanın
   kaynağından. Uydurma başlık, tahmin edilmiş URL ya da kayıtsız kaynak yok;
@@ -88,8 +93,11 @@ varsa cevabı zaten biliniyor.)
     gibi temeli taşıyan sayfaları `get_toc`'ta bul ve ekle. Tek odaklı temel aşaması
     kursu bir iki derse düşürür.
   - Dar bir entegrasyon aşamasında (ör. adapter kurulumu) 1-2 odak yeterlidir.
-  - Sayfa sayısını doldurmak için ilgisiz sayfa ekleme; yalnız `get_toc`'ta gördüğün,
-    aşamanın hedefine hizmet eden sayfalar.
+  - Atlanan aşamalarda da her sayfa aşamanın hedefini doğrudan öğretmeli. Örneğin
+    dbt temelleri için model, kaynak ve veri testi sayfalarını seç. MCP sunucusu ve
+    entegrasyon sayfalarını ancak onları öğreten bir aşamada kullan.
+  - Sayfa sayısını doldurmak için ilgisiz sayfa ekleme. Başlık belirsizse
+    `page_outline` ile sayfanın hedefi karşıladığını doğrula.
 - **Aşama boyutu.** Planlama hedefi her aşamanın en az 3 derslik bir kurs olmasıdır;
   20 ders bir kursun kodla uygulanan üst sınırıdır (müfredat şeması daha kısa kursu
   reddetmez, bu yüzden küçük aşamayı önlemek senin işin). Hangi sayfanın derse girip

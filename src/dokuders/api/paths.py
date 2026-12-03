@@ -93,7 +93,7 @@ def path_step(conn, ctx: LearnerContext, row: dict) -> dict:
     if approved is None:
         with _workers_lock:
             running = path_id in _workers
-        if running:
+        if running and phase == "designing":
             return step | {"status": "grilling", "running": True}
         saver = memory.checkpointer_for(conn, ctx.learner_id)
         values, pending, failed = pending_path_step(saver, path_config(row["thread_id"]))
@@ -146,7 +146,7 @@ def run_path(ctx: LearnerContext, path_id: int, resume: Command | None, *, retry
                         model = memory.get_learner_model(conn, memory.get_store(), ctx.learner_id)
                         history = repo.learner_course_history(conn, ctx.learner_id)
                         message = first_path_message(model, row["goal"], course_history=history)
-                        payload = {"messages": [("human", message)]}
+                        payload = {"messages": [("human", message)], "learner_goal": row["goal"]}
                     else:
                         payload = resume
                     for event in graph.stream(payload, config=run, stream_mode="custom"):
@@ -184,6 +184,7 @@ def launch_path(ctx: LearnerContext, path_id: int, resume: Command | None = None
         if len(_workers) >= _PATH_JOB_LIMIT:
             raise HTTPException(429, "Sunucu meşgul, birazdan tekrar dene.")
         limit_model_operation(ctx)
+        path_progress.set_status(path_id, "designing", reset=True)
         _workers.add(path_id)
 
     def worker():
@@ -194,7 +195,6 @@ def launch_path(ctx: LearnerContext, path_id: int, resume: Command | None = None
             with _workers_lock:
                 _workers.remove(path_id)
 
-    path_progress.set_status(path_id, "designing")
     try:
         Thread(target=worker, daemon=True).start()
     except RuntimeError:

@@ -92,7 +92,7 @@ def get_profile(ctx: CurrentLearner) -> dict:
         for event in events
     }
     return {
-        "concepts": [item.model_dump(include={"term", "score", "attempts"}) for item in model.concepts.values()],
+        "concepts": [item.model_dump(include={"term", "source", "score", "attempts"}) for item in model.concepts.values()],
         "observations": [
             item.model_dump(include={"id", "kind", "text", "confidence", "status"})
             | {"locked": item.locked_by_learner, "evidence": [evidence[key] for key in item.evidence if key in evidence]}

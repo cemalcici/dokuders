@@ -37,11 +37,11 @@ def test_mastery_counts_every_attempt_and_exercise():
     model = LearnerModel()
     result = apply_mastery(model, events)
     assert model == LearnerModel()
-    assert result.concepts["fixture"].model_dump() == {
-        "term": "Fixture", "attempts": 6, "credit": 2.0, "score": 3 / 8,
+    assert result.concepts[":fixture"].model_dump() == {
+        "term": "Fixture", "source": None, "attempts": 6, "credit": 2.0, "score": 3 / 8,
         "evidence": [1, 2, 3, 4, 5, 6], "last_event_id": 6,
     }
-    assert result.concepts["mock"].score == result.concepts["stub"].score == 2 / 3
+    assert result.concepts[":mock"].score == result.concepts[":stub"].score == 2 / 3
     assert apply_mastery(apply_mastery(model, events[:4]), events[4:]) == result
 
 
@@ -52,8 +52,8 @@ def test_mastery_keeps_last_ten_event_ids():
         for event_id in range(1, 13)
     ]
     result = apply_mastery(LearnerModel(), events)
-    assert result.concepts["fixture"].attempts == 12
-    assert result.concepts["fixture"].evidence == list(range(3, 13))
+    assert result.concepts[":fixture"].attempts == 12
+    assert result.concepts[":fixture"].evidence == list(range(3, 13))
 
 
 def test_mastery_skips_entire_malformed_event(caplog):
@@ -67,7 +67,7 @@ def test_mastery_skips_entire_malformed_event(caplog):
     marker = "GIZLI_ISARET_42"
     events.append({"id": 4, "kind": "exercise_feedback", "payload": {"verdict": marker}})
     result = apply_mastery(LearnerModel(), events)
-    assert result.concepts["fixture"].evidence == [1, 3]
+    assert result.concepts[":fixture"].evidence == [1, 3]
     assert "2 kimlikli" in caplog.text and "4 kimlikli" in caplog.text
     assert marker not in caplog.text
 

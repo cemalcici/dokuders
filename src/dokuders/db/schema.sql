@@ -323,6 +323,23 @@ END;
 $$;
 CREATE INDEX IF NOT EXISTS learning_events_learner_id_idx ON learning_events (learner_id, id);
 
+-- Kurs sonradan silinse de denemenin doküman kaynağını koru.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'learning_events' AND column_name = 'source_slug'
+    ) THEN
+        ALTER TABLE learning_events ADD COLUMN source_slug text;
+        UPDATE learning_events AS events
+        SET source_slug = sources.slug
+        FROM courses JOIN sources ON sources.id = courses.source_id
+        WHERE events.course_id = courses.id AND events.learner_id = courses.learner_id
+          AND events.kind IN ('quiz_attempt', 'exercise_feedback');
+    END IF;
+END;
+$$;
+
 -- Quiz ve değerlendirici bitiş yarışında her ders için tek yansıtma işi ayrılır.
 ALTER TABLE lessons
     ADD COLUMN IF NOT EXISTS reflection_claimed boolean NOT NULL DEFAULT false,

@@ -33,6 +33,7 @@ from dokuders.web.curriculum import (
     module_card,
 )
 from dokuders.web.ui import (
+    COURSES_PATH,
     NEW_COURSE_PATH,
     OWNER_PATH,
     PATHS_PATH,
@@ -58,7 +59,7 @@ PERSONAL_FIELDS = (
     "course_id", "claims", "warning", "error", "step_message", "is_design", "poll_failed", "busy", "busy_text",
     "status", "question_number", "question", "why", "options", "can_retry_answer", "saved_answer", "progress",
     "proposal_number", "covered", "missing", "scope_notes", "title", "modules", "deferred", "glossary",
-    "_pending_answer",
+    "_pending_answer", "course_rows", "courses_status",
 )
 
 
@@ -75,6 +76,27 @@ class Choice:
 
     value: str
     label: str
+
+
+@dataclass
+class CourseRow:
+    """Kurslarım listesinde bir kursun bağlantısını, başlığını, rozetlerini ve ilerlemesini taşır."""
+
+    href: str
+    title: str
+    goal: str
+    source: str
+    progress: str
+    showcase: bool
+    from_path: bool
+
+
+def course_row(item: dict) -> CourseRow:
+    """`list_courses` satırını liste görünümüne çevirir."""
+    total = item["lesson_count"]
+    progress = f"{item['completed_lesson_count']}/{total} ders" if total else ""
+    return CourseRow(f"/kurs/{item['id']}", item["title"], item["goal"], item["source_slug"], progress,
+                     bool(item["is_showcase"]), item["path_id"] is not None)
 
 
 def claim_lines(summary: BackgroundSummary) -> list[str]:
@@ -158,6 +180,10 @@ class CourseState(rx.State):
     modules: list[ModuleView] = []
     deferred: list[DeferredTopic] = []
     glossary: list[GlossaryEntry] = []
+
+    course_rows: list[CourseRow] = []
+    # "loading", "locked", "empty", "ready" ya da "error".
+    courses_status: str = "loading"
 
     def _identity(self):
         """Servis çağrısı için sahip şifresinin ve modelin anlık değerlerini alır.
@@ -256,7 +282,33 @@ class CourseState(rx.State):
             return PathState.load_path if parts[-1] != "rota" else PathState.load_list
         if parts[-1:] == ["profil"]:
             return ProfileState.load_profile
-        return CourseState.load(False)
+        if parts[-1:] == ["kurslar"]:
+            return CourseState.load_courses
+        # Ana sayfa, vitrin ve durum sayfası kişisel veri yüklemez; erişim etiketi yeterlidir.
+        return CourseState.load(False) if parts[-1:] == [COURSE_PATH.strip("/")] else None
+
+    @rx.event
+    async def load_courses(self):
+        """Sahibin kurslarını en yeniden eskiye listeler; girişsizken servisi çağırmadan kilit kartı gösterir.
+
+        Olay state kilidini çağrı boyunca tutar; liste çağrısı kısa olduğu için ayrı ziyaret
+        sayacı gerekmez ve çıkış bu çağrı bitmeden kişisel alanları boşaltamaz.
+        """
+        self.course_rows = []
+        self.courses_status = "loading"
+        self.error = ""
+        if not self._refresh_access():
+            self.courses_status = "locked"
+            return
+        try:
+            items = await asyncio.to_thread(call_service, self._identity(), service.list_courses)
+        except Exception as error:
+            self.error = self._failed(error)
+            self.courses_status = "error"
+            return
+        items = sorted(items, key=lambda item: item["created_at"], reverse=True)
+        self.course_rows = [course_row(item) for item in items]
+        self.courses_status = "ready" if items else "empty"
 
     @rx.event
     async def owner_login(self, form: dict[str, str]):
@@ -1113,8 +1165,13 @@ def active_course() -> rx.Component:
             ("designing", "ingesting", rx.card(skeleton_lines(4), size="3")),
             rx.fragment(),
         ),
-        rx.link(rx.flex(rx.icon("plus", size=14), "Başka bir kurs başlat", spacing="1", align="center"),
-                href=COURSE_PATH, size="2", width="fit-content"),
+        rx.flex(
+            rx.link(rx.flex(rx.icon("plus", size=14), "Başka bir kurs başlat", spacing="1", align="center"),
+                    href=COURSE_PATH, size="2"),
+            rx.link(rx.flex(rx.icon("book-open", size=14), "Kurslarım", spacing="1", align="center"),
+                    href=COURSES_PATH, size="2"),
+            spacing="4", wrap="wrap",
+        ),
         direction="column", spacing="5", width="100%",
     )
 
@@ -1183,4 +1240,54 @@ def owner_page() -> rx.Component:
             ),
         ),
         width="32rem",
+    )
+
+
+def course_row_card(row: rx.Var[CourseRow]) -> rx.Component:
+    """Kurslarım listesinde tek kursun bağlantılı kartı."""
+    return rx.link(
+        rx.card(
+            rx.flex(
+                rx.flex(
+                    rx.icon("book-open", size=18, color="var(--accent-11)", aria_hidden="true", flex_shrink="0"),
+                    rx.text(row.title, weight="medium", size="3", flex="1", min_width="0"),
+                    rx.cond(row.progress != "", rx.text(row.progress, size="1", color_scheme="gray")),
+                    spacing="3", align="center", wrap="wrap",
+                ),
+                rx.cond(row.goal != "", rx.text(row.goal, size="2", color_scheme="gray")),
+                rx.flex(
+                    rx.badge(row.source, variant="outline", radius="full"),
+                    rx.cond(row.showcase, rx.badge(rx.icon("library", size=12), "Vitrinde", color_scheme="green",
+                                                   radius="full")),
+                    rx.cond(row.from_path, rx.badge(rx.icon("route", size=12), "Rotadan", color_scheme="blue",
+                                                    radius="full")),
+                    spacing="2", wrap="wrap",
+                ),
+                direction="column", spacing="2",
+            ),
+            size="2", class_name="dd-lift",
+        ),
+        href=row.href, underline="none", color="inherit",
+    )
+
+
+def courses_page() -> rx.Component:
+    """Sahibin kurslarını en yeniden eskiye basit bir liste olarak gösterir."""
+    state = CourseState
+    return page_container(
+        page_header("Kurslarım", "Bu kurulumda açtığın kurslar, en yeniden eskiye.", "Kurslar", "book-open"),
+        access_bar(),
+        rx.cond(state.courses_status == "error", alert(state.error)),
+        rx.match(
+            state.courses_status,
+            ("loading", rx.card(skeleton_lines(3), size="3")),
+            ("locked", access_gate()),
+            ("empty", empty_state(
+                "book-open", "Henüz kursun yok", "Yeni kurs sayfasında hedefini yazarak ilk kursunu aç.",
+                link_button("Yeni kurs", NEW_COURSE_PATH, icon="circle-plus"),
+            )),
+            ("error", rx.fragment()),
+            rx.flex(rx.foreach(state.course_rows, course_row_card), direction="column", spacing="2"),
+        ),
+        width="48rem",
     )

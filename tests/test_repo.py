@@ -571,7 +571,7 @@ def test_refresh_saves_mastery_despite_invalid_input(committed_learner_events, f
 
     initial = repo.events_since(conn, learner_id, 0)[0]["id"]
     model = refresh_learner_model(conn, store, learner_id, None if failure == "malformed_quiz" else reflect)
-    mastery = model.concepts["fixture"]
+    mastery = model.concepts["dbt:fixture"]
     assert (mastery.attempts, mastery.credit, mastery.score) == (2, 0.5, 1.5 / 4)
     assert mastery.evidence == [first, last]
     assert model.last_event_id == last
@@ -661,7 +661,7 @@ def test_refresh_keeps_learner_corrections_across_batches(committed_learner_even
     retired = get_learner_model(conn, store, learner_id)
     assert retired.last_event_id == retirement
     assert retired.last_reflected_event_id == competing.last_reflected_event_id
-    assert retired.concepts["fixture"].score == 2 / 3
+    assert retired.concepts["dbt:fixture"].score == 2 / 3
     assert retired.observations[1].status == "retired"
     assert retired.observations[1].locked_by_learner
     assert retired.observations[1].evidence == [first, chat, retirement]
@@ -1344,7 +1344,7 @@ def test_f11_reflection_and_profile_corrections_on_committed_events(committed_le
         "question": "Girdi hangisi?", "is_correct": False, "attempt_no": 1, "concepts": ["Fixture"],
     })
     second = refresh_learner_model(conn, store, learner_id, agent.make_reflector(ctx))
-    assert second.observations == first.observations and second.concepts["fixture"].attempts == 2
+    assert second.observations == first.observations and second.concepts[":fixture"].attempts == 2
     assert marker not in caplog.text
 
     monkeypatch.setattr(profile, "learner_connection", lambda context: nullcontext(conn))

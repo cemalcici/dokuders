@@ -317,7 +317,7 @@ def test_evaluation_status_retry_and_mastery(lesson_service, monkeypatch):
     }, "normal")
     assert client.post(retry).status_code == 409
     assert lesson_service.events[0]["payload"]["misconception"] == "Test ile veriyi karıştırdın."
-    concept = lesson_service.refreshes[0].concepts["fixture"]
+    concept = lesson_service.refreshes[0].concepts[":fixture"]
     assert (concept.attempts, concept.credit) == (1, 0.5)
 
 
