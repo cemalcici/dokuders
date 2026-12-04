@@ -1,6 +1,7 @@
 """Kurs silme işleminin sahiplik, iş kilidi ve kalıcı veri sınırlarını sınar."""
 
 from collections import deque
+from types import SimpleNamespace
 from uuid import uuid4
 
 import psycopg
@@ -18,7 +19,7 @@ from dokuders import memory, teaching_notes
 from dokuders.api import courses, lessons
 from dokuders.api.main import create_api
 from dokuders.db import repo
-from dokuders.lessons.schemas import LearningPath
+from dokuders.lessons.schemas import DeferredTopic, LearningPath
 
 
 @pytest.fixture
@@ -188,46 +189,112 @@ def test_delete_ignores_interrupted_generation(client, committed_learner_events,
     assert client.delete(f"/courses/{course_id}").status_code == 204
 
 
-def test_delete_unfinished_path_course_can_restart_stage(client, committed_learner_events, saver, monkeypatch):
-    """Yarım kalan görüşmeyi siler ve rota sayfasından aynı aşamayı yeniden açar."""
-    conn, owner, _, store = committed_learner_events
+@pytest.mark.parametrize("legacy_delete", [False, True])
+def test_delete_unfinished_path_course_can_restart_stage(
+    client, committed_learner_events, curriculum, saver, monkeypatch, legacy_delete,
+):
+    """Silinen aşamayı gösterir ve aynı aşamayı yalnız açık onayla yeniden açar."""
+    conn, owner, unrelated_course, store = committed_learner_events
     path_thread = "rota-checkpoint"
     saver.put(checkpoint_config(path_thread), empty_checkpoint(), {}, {})
     path_id = repo.create_learning_path(conn, owner, PATH["goal"], path_thread)
-    repo.save_path_state(conn, owner, path_id, "active", path=LearningPath.model_validate(PATH))
+    first_stage, next_stage = PATH["stages"]
+    path = LearningPath.model_validate(PATH | {"stages": [first_stage, next_stage | {"goal": "Modelleri sına"}]})
+    repo.save_path_state(conn, owner, path_id, "active", path=path)
+    messages, budgets = [], []
 
     def get_store():
         """Rota görüşmesine test öğrencisinin profil deposunu verir."""
         return store
 
     def graph_for(*args):
-        """Model grafiği kurmadan görüşme girişini hazırlar."""
-        return None, {}
+        """Model grafiği yerine bekleyen bir soru verir."""
+        def get_state(config):
+            """Mevcut kurs tekrar açıldığında okunacak soruyu döndürür."""
+            return SimpleNamespace(values={}, interrupts=[SimpleNamespace(value={"number": 1})])
+
+        return SimpleNamespace(get_state=get_state), {}
+
+    def use_budget(ctx):
+        """Başlangıçların ayırdığı model bütçesini sayar."""
+        budgets.append(ctx.learner_id)
+
+    def complete_lessons(course_id, draft):
+        """Müfredatı kaydeder ve aşamanın bütün derslerini tamamlar."""
+        repo.save_curriculum(conn, owner, course_id, draft)
+        for module in repo.get_course_tree(conn, owner, course_id)["modules"]:
+            for lesson in module["lessons"]:
+                repo.set_progress(conn, owner, lesson["id"], "completed")
 
     monkeypatch.setattr(memory, "get_store", get_store)
     monkeypatch.setattr(courses, "graph_for", graph_for)
+    monkeypatch.setattr(courses, "limit_model_operation", use_budget)
 
     def finish_grilling(connection, ctx, course_id, course, graph, run, payload):
         """Model çağrısı yerine kaldığı yerden sürdürülebilen bir görüşme bırakır."""
+        messages.append(payload["messages"][0][1])
         saver.put(checkpoint_config(course["thread_id"]), empty_checkpoint(), {}, {})
         repo.set_grilling_runner(connection, ctx.learner_id, course_id, course["thread_id"], running=False)
         return {"status": "question"}
 
     monkeypatch.setattr(courses, "run_course", finish_grilling)
     url = f"/paths/{path_id}"
-    before = client.get(url).json()
-    first = client.post(f"{url}/stages/0/start").json()["course_id"]
+    start = f"{url}/stages/0/start"
+    first = client.post(start).json()["course_id"]
     course = repo.get_course_grilling(conn, owner, first)
     assert course["status"] == "grilling" and not course["running"]
     first_thread = course["thread_id"]
     assert client.get(url).json()["stages"][0]["course_id"] == first
-    assert client.delete(f"/courses/{first}").status_code == 204
-    assert saver.get(checkpoint_config(first_thread)) is None
+    if legacy_delete:
+        conn.execute("DELETE FROM courses WHERE id = %s", (first,))
+    else:
+        assert client.delete(f"/courses/{first}").status_code == 204
+        assert saver.get(checkpoint_config(first_thread)) is None
     assert saver.get(checkpoint_config(path_thread))
-    assert client.get(url).json() == before
-    second = client.post(f"{url}/stages/0/start").json()["course_id"]
+    assert [stage["state"] for stage in client.get(url).json()["stages"]] == ["deleted", "not_started"]
+    denied = client.post(start)
+    assert denied.status_code == 409
+    assert denied.json()["detail"] == "Bu aşamanın kursu silinmiş. Rota sayfasını yenileyip Yeniden oluştur'u seç."
+    assert conn.execute("SELECT id FROM courses").fetchall() == [{"id": unrelated_course}]
+    assert budgets == [owner]
+
+    newer = repo.create_learning_path(conn, owner, PATH["goal"], "yeni-rota")
+    repo.save_path_state(conn, owner, newer, "active", path=path)
+    assert [stage["state"] for stage in client.get(f"/paths/{newer}").json()["stages"]] == [
+        "not_started", "not_started",
+    ]
+    assert repo.deleted_path_stages(conn, owner) == {path_id: {0}}
+
+    second = client.post(start, params={"recreate": True}).json()["course_id"]
     assert second != first
-    assert client.get(url).json()["stages"][0]["course_id"] == second
+    view = client.get(url).json()["stages"][0]
+    assert (view["course_id"], view["state"]) == (second, "in_progress")
+    assert client.post(start).json()["course_id"] == second
+    assert client.post(start, params={"recreate": True}).json()["course_id"] == second
+    assert budgets == [owner, owner]
+
+    marker = "Silinen kurs başlığı"
+    conn.execute("UPDATE courses SET title = %s WHERE id = %s", (marker, second))
+    complete_lessons(second, curriculum.model_copy(update={
+        "deferred": [DeferredTopic(topic="Silinen erteleme", reason="Sonraki aşamada ele alınacak.")],
+    }))
+    assert client.get(url).json()["stages"][0]["state"] == "done"
+    assert marker in [course["title"] for course in repo.learner_course_history(conn, owner)]
+    assert client.delete(f"/courses/{second}").status_code == 204
+    assert client.get(url).json()["stages"][0]["state"] == "deleted"
+    assert marker not in [course["title"] for course in repo.learner_course_history(conn, owner)]
+
+    following = client.post(f"{url}/stages/1/start").json()
+    assert following["out_of_order"] is False
+    assert marker not in messages[-1]
+    assert '"onceki_kursta_ertelenenler": []' in messages[-1]
+    assert "Silinen erteleme" not in messages[-1]
+    complete_lessons(following["course_id"], curriculum)
+    detail = client.get(url).json()
+    assert [stage["state"] for stage in detail["stages"]] == ["deleted", "done"]
+    assert detail["status"] == "active"
+    summary = next(item for item in client.get("/paths").json() if item["id"] == path_id)
+    assert (summary["status"], summary["completed_stage_count"]) == ("active", 1)
 
 
 def test_checkpoint_failure_rolls_back_course(client, committed_learner_events, saver, monkeypatch):

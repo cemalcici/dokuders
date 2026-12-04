@@ -1,11 +1,13 @@
 """Öğrenme rotalarının görüşmesini, onayını ve tek kaynaklı kurs aşamalarını sunar."""
 
 import logging
+from collections.abc import Set
+from textwrap import shorten
 from threading import Lock, Thread
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Path
+from fastapi import APIRouter, HTTPException, Path, Response
 from langgraph.pregel._task_status import read_task_statuses
 from langgraph.types import Command
 
@@ -63,15 +65,15 @@ def pending_path_step(checkpointer, run: dict) -> tuple[dict | None, dict, bool]
     return saved.checkpoint["channel_values"], interrupts[0] if len(interrupts) == 1 else {}, failed
 
 
-def stage_views(stages: list[dict], links: dict[int, dict]) -> list[dict]:
-    """Aşama durumlarını atlama kararı ve bağlı kursun ders ilerlemesinden türetir."""
+def stage_views(stages: list[dict], links: dict[int, dict], deleted: Set[int] = frozenset()) -> list[dict]:
+    """Aşama durumlarını atlama kararı, kurs ilerlemesi ve silme geçmişinden türetir."""
     views = []
     for index, stage in enumerate(stages):
         link = links.get(index)
         if stage["skip"]:
             state = "skipped"
         elif link is None:
-            state = "not_started"
+            state = "deleted" if index in deleted else "not_started"
         else:
             state = "done" if link["done"] else "in_progress"
         views.append(stage | {"index": index, "course_id": link["id"] if link else None, "state": state})
@@ -104,7 +106,8 @@ def path_step(conn, ctx: LearnerContext, row: dict) -> dict:
             )
     if approved is not None:
         links = repo.path_course_states(conn, ctx.learner_id, path_id).get(path_id, {})
-        stages = stage_views(approved["stages"], links)
+        deleted = repo.deleted_path_stages(conn, ctx.learner_id, path_id).get(path_id, frozenset())
+        stages = stage_views(approved["stages"], links, deleted)
         return step | {"path": approved, "stages": stages, "status": approved_status(stages)}
 
     if pending.get("type") == "question":
@@ -220,6 +223,18 @@ def get_path(ctx: LearnerContext, path_id: int) -> dict:
         return path_step(conn, ctx, row)
 
 
+def delete_path(path_id: int, ctx: LearnerContext) -> None:
+    """Canlı işi olmayan rotayı ve görüşme checkpoint'ini siler."""
+    with learner_connection(ctx) as conn, course_lock(conn, ctx):
+        with _workers_lock:
+            running = path_id in _workers
+        if running:
+            raise HTTPException(409, "Rota üzerinde bir iş sürüyor. Bitince tekrar dene.")
+        thread_id = repo.delete_learning_path(conn, ctx.learner_id, path_id)
+        memory.checkpointer_for(conn, ctx.learner_id).delete_thread(thread_id)
+    path_progress.discard(path_id)
+
+
 def answer_path(ctx: LearnerContext, path_id: int, answer: str, number: int) -> dict:
     """Yalnız güncel soru numarasının cevabıyla grafiği sürdürür.
 
@@ -269,14 +284,16 @@ def list_paths(ctx: LearnerContext) -> list[dict]:
             stages = (row["path"] or {}).get("stages", [])
             views = stage_views(stages, links.get(row["id"], {}))
             result.append({
-                "id": row["id"], "title": row["title"],
+                "id": row["id"],
+                # Yarım rotaların ortak yer tutucu adı, silerken hangisi olduğunu göstermez.
+                "title": row["title"] if row["path"] is not None else shorten(row["goal"], 80, placeholder="…"),
                 "status": approved_status(views) if row["path"] is not None else row["status"],
                 "stage_count": sum(not stage.get("skip") for stage in stages), "completed_stage_count": sum(view["state"] == "done" for view in views),
             })
         return result
 
 
-def start_stage(ctx: LearnerContext, path_id: int, index: int) -> dict:
+def start_stage(ctx: LearnerContext, path_id: int, index: int, *, recreate: bool = False) -> dict:
     """Onaylı rotada bir aşamanın tek kaynaklı kursunu açar veya mevcut kursu döndürür.
 
     İndeks sıfır tabanlıdır. Tamamlanmamış ön koşullar yalnız arayüz
@@ -293,11 +310,14 @@ def start_stage(ctx: LearnerContext, path_id: int, index: int) -> dict:
         if stage.skip:
             raise HTTPException(409, "Atlanan aşama için kurs açılamaz.")
         links = repo.path_course_states(conn, ctx.learner_id, path_id).get(path_id, {})
-        out_of_order = any(view["state"] not in {"skipped", "done"} for view in stage_views(stages[:index], links))
+        deleted = repo.deleted_path_stages(conn, ctx.learner_id, path_id).get(path_id, frozenset())
+        out_of_order = any(
+            view["state"] not in {"skipped", "done", "deleted"} for view in stage_views(stages[:index], links, deleted)
+        )
 
     # Aşama hedefi onaylı PathStage'den gelir. Serbest metin HTTP alanının sınırı burada uygulanmaz.
     request = CourseRequest.model_construct(goal=stage.goal, source_slug=stage.source_slug)
-    return start_course(request, ctx, path_id=path_id, path_stage=index) | {"out_of_order": out_of_order}
+    return start_course(request, ctx, path_id=path_id, path_stage=index, recreate=recreate) | {"out_of_order": out_of_order}
 
 
 @router.post("")
@@ -318,6 +338,12 @@ def path_detail(path_id: PathId, ctx: CurrentLearner):
     return get_path(ctx, path_id)
 
 
+@router.delete("/{path_id}", status_code=204, response_class=Response)
+def delete_path_route(path_id: PathId, ctx: CurrentLearner) -> None:
+    """Kimliği doğrulanan sahibin rotasını siler."""
+    delete_path(path_id, ctx=ctx)
+
+
 @router.post("/{path_id}/answer")
 def post_path_answer(path_id: PathId, request: AnswerRequest, ctx: CurrentLearner):
     """Rota görüşmesindeki güncel soruya cevap verir."""
@@ -331,6 +357,6 @@ def post_path_decision(path_id: PathId, request: DecisionRequest, ctx: CurrentLe
 
 
 @router.post("/{path_id}/stages/{index}/start")
-def post_stage_start(path_id: PathId, index: StageIndex, ctx: CurrentLearner):
-    """Sıfır tabanlı indeksteki aşamanın kursuna geçer."""
-    return start_stage(ctx, path_id, index)
+def post_stage_start(path_id: PathId, index: StageIndex, ctx: CurrentLearner, recreate: bool = False):
+    """Aşamanın kursuna geçer veya açık onayla silinen kursu yeniden oluşturur."""
+    return start_stage(ctx, path_id, index, recreate=recreate)

@@ -546,11 +546,16 @@ def get_course(course_id: int, ctx: CurrentLearner) -> dict:
         tree = repo.get_course_tree(conn, ctx.learner_id, course_id)
         path_info = None
         if (path_id := tree.get("path_id")) is not None:
-            path = repo.get_learning_paths(conn, ctx.learner_id, path_id)[0]
-            path_info = {
-                "path_id": path_id, "title": path["title"], "stage_index": tree["path_stage"],
-                "stage_count": len(path["path"]["stages"]),
-            }
+            try:
+                path = repo.get_learning_paths(conn, ctx.learner_id, path_id)[0]
+            except LookupError:
+                # Rota kurs okunduktan sonra silinmiş olabilir.
+                pass
+            else:
+                path_info = {
+                    "path_id": path_id, "title": path["title"], "stage_index": tree["path_stage"],
+                    "stage_count": len(path["path"]["stages"]),
+                }
     return {
         "path": path_info,
         "is_showcase": tree["is_showcase"],

@@ -57,4 +57,6 @@ Bitmiş bir kursu paylaşmak için [Vitrin](showcase.md) sayfasına bak.
 
 ## Silme
 
-**Kurslarım**'da ya da kurs sayfasında **Sil**'e tıkla ve onayla. Kursun dersleri, ilerlemesi ve sohbetleri kalıcı olarak silinir. Soru ve cevaplarını içeren öğrenme günlüğün ile profilin kalır. Vitrindeki kursu önce vitrinden çıkar.
+**Kurslarım**'da ya da kurs sayfasında **Sil**'e tıkla ve onayla. Kursun dersleri, ilerlemesi ve sohbetleri kalıcı olarak silinir. Soru ve cevaplarını içeren öğrenme günlüğün ile profilin kalır. Vitrindeki kursu önce vitrinden çıkar. Kurs bir rotadan açıldıysa aşaması **Kurs silindi** olarak görünür; **Yeniden oluştur** sıfırdan yeni bir kurs açar.
+
+Rotalar da **Rotalarım**'dan ya da rota sayfasından silinir. Rotadan açılan kurslar silinmez, bağımsız kurs olarak kalır.

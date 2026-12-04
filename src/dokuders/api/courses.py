@@ -309,10 +309,11 @@ def post_course(request: CourseRequest, ctx: CurrentLearner):
 
 def start_course(
     request: CourseRequest, ctx: LearnerContext, *, path_id: int | None = None, path_stage: int | None = None,
+    recreate: bool = False,
 ):
     """Kursu açar, isteğe bağlı rota bağlantısını ve ilk görüşme adımını oluşturur.
 
-    Aynı rota aşaması için mevcut kurs kısa istek kilidi altında aranır.
+    Aynı rota aşaması için mevcut kurs ve silme geçmişi kısa istek kilidi altında aranır.
     İlk model çağrısı kilit dışında çalışır. Eşzamanlı tekrar istekleri
     böylece ikinci kurs oluşturmaz ve ilk görüşme bitene kadar beklemez.
     """
@@ -327,7 +328,11 @@ def start_course(
                 if path_id is not None else None
             )
             if existing is None:
-                if link:
+                if path_id is not None:
+                    if not recreate and path_stage in repo.deleted_path_stages(
+                        conn, ctx.learner_id, path_id,
+                    ).get(path_id, ()):
+                        raise HTTPException(409, "Bu aşamanın kursu silinmiş. Rota sayfasını yenileyip Yeniden oluştur'u seç.")
                     limit_model_operation(ctx)
                 try:
                     course_id = repo.create_course(

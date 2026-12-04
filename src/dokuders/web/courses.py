@@ -1276,25 +1276,29 @@ DELETE_WARNING = ("Müfredat, dersler, ilerlemen, sözlük, görüşme ve sohbet
                   "Seni tanıyorum sayfasından ayrıca kaldırabilirsin.")
 
 
-def delete_course_button(course_id, title) -> rx.Component:
-    """Kursun adını ve silinecekleri gösteren onay penceresini açan düğme."""
+def delete_button(label: str, title, warning: str, on_delete) -> rx.Component:
+    """Silinecek kaydın adını ve sonucunu gösteren onay penceresini açan düğme."""
     return rx.alert_dialog.root(
         rx.alert_dialog.trigger(rx.button(
             rx.icon("trash-2", size=14, aria_hidden="true"), "Sil", size="1", variant="soft", color_scheme="gray",
-            aria_label=rx.Var.create("Kursu sil: ") + title,
+            aria_label=rx.Var.create(f"{label}: ") + title,
         )),
         rx.alert_dialog.content(
             rx.alert_dialog.title("“", title, "” silinsin mi?", overflow_wrap="anywhere"),
-            rx.alert_dialog.description(DELETE_WARNING, size="2"),
+            rx.alert_dialog.description(warning, size="2"),
             rx.flex(
                 rx.alert_dialog.cancel(rx.button("Vazgeç", variant="soft", color_scheme="gray")),
-                rx.alert_dialog.action(rx.button("Kursu sil", color_scheme="red",
-                                                 on_click=CourseState.delete_course(course_id))),
+                rx.alert_dialog.action(rx.button(label, color_scheme="red", on_click=on_delete)),
                 spacing="3", justify="end", margin_top="1rem",
             ),
             max_width="26rem",
         ),
     )
+
+
+def delete_course_button(course_id, title) -> rx.Component:
+    """Kurs için silme düğmesi ve onay penceresi."""
+    return delete_button("Kursu sil", title, DELETE_WARNING, CourseState.delete_course(course_id))
 
 
 def course_row_card(row: rx.Var[CourseRow]) -> rx.Component:

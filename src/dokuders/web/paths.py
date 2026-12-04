@@ -22,6 +22,7 @@ from dokuders.web.courses import (
     access_bar,
     access_gate,
     call_service,
+    delete_button,
     error_message,
     field_label,
     question_card,
@@ -56,8 +57,8 @@ STATUS_LABELS = {
 class StageView:
     """Öneri ve zaman çizgisinde bir aşamanın ekranda gösterilen alanlarını taşır.
 
-    `state` öneride boştur; onaydan sonra `skipped`, `not_started`, `in_progress`
-    ya da `done` olur. `ahead`, önceki atlanmayan aşamalardan biri bitmeden bu aşamanın
+    `state` öneride boştur; onaydan sonra `skipped`, `not_started`, `deleted`,
+    `in_progress` ya da `done` olur. `ahead`, önceki atlanmayan aşamalardan biri bitmeden bu aşamanın
     başlatılabileceğini, yani sıra dışı başlatma uyarısının gösterileceğini belirtir.
     """
 
@@ -78,6 +79,7 @@ class StageView:
 class PathRow:
     """Rotalarım listesinde bir rotanın bağlantısını, başlığını ve ilerlemesini taşır."""
 
+    id: int
     href: str
     title: str
     status: str
@@ -112,7 +114,7 @@ def stage_views(stages: list[dict]) -> list[StageView]:
 def path_row(item: dict) -> PathRow:
     """`list_paths` satırını liste görünümüne çevirir."""
     progress = f"{item['completed_stage_count']}/{item['stage_count']} aşama" if item["stage_count"] else ""
-    return PathRow(f"{PATHS_PATH}/{item['id']}", item["title"], item["status"],
+    return PathRow(item["id"], f"{PATHS_PATH}/{item['id']}", item["title"], item["status"],
                    STATUS_LABELS.get(item["status"], item["status"]), progress)
 
 
@@ -247,6 +249,8 @@ class PathState(CourseState):
             self.path_error = self.path_warning = self.path_message = ""
             self.path_busy = self.path_running = self.path_stalled = False
             self.stages, self.q_number = [], 0
+            # Yarım rotanın adı gelmez; onay penceresi önceki rotanın adını göstermesin.
+            self.path_title = ""
             raw = self.router.url.path.strip("/").split("/")[-1]
             if not (raw.isascii() and raw.isdigit() and len(raw) <= 10):
                 self.path_view = "missing"
@@ -313,8 +317,10 @@ class PathState(CourseState):
                                message=text, proposal_number=action["number"])
 
     @rx.event(background=True)
-    async def start_stage(self, index: int):
+    async def start_stage(self, index: int, recreate: bool = False):
         """Aşamanın kursunu açar ya da mevcut kursu bulur ve ilgili kurs sayfasına geçer.
+
+        Silinmiş kursun yerine yenisi yalnız `recreate` ile, yani onay penceresinden açılır.
 
         İlk görüşme adımı kurs servisinde eşzamanlı çalıştığı için bu çağrı sürebilir.
         Hazır kurs ders sayfasına, görüşmedeki kurs yeni kurs akışına açılır. Yanıt
@@ -326,7 +332,8 @@ class PathState(CourseState):
                 return None
             visit, identity, path_id = self._path_visit, self._identity(), self.path_id
         try:
-            step = await asyncio.to_thread(call_service, identity, service.start_stage, path_id=path_id, index=index)
+            step = await asyncio.to_thread(call_service, identity, service.start_stage, path_id=path_id, index=index,
+                                           recreate=recreate)
         except Exception as error:
             async with self:
                 if identity["version"] == self._identity_version and visit == self._path_visit:
@@ -391,6 +398,22 @@ class PathState(CourseState):
                 if not self.path_running:
                     return
 
+    @rx.event
+    async def delete_path(self, path_id: int):
+        """Onay penceresinden gelen silme isteğini çalıştırır ve Rotalarım'a döner.
+
+        Çalışan iş denetimini servis yapar; reddin nedeni bildirimde görünür.
+        """
+        try:
+            await asyncio.to_thread(call_service, self._identity(), service.delete_path, path_id)
+        except Exception as error:
+            return rx.toast.error(error_message(error), duration=10000, close_button=True)
+        self.path_rows = [row for row in self.path_rows if row.id != path_id]
+        if self.router.url.path.rstrip("/").endswith(PATHS_PATH):
+            self.rows_status = "ready" if self.path_rows else "empty"
+            return None
+        return rx.redirect(PATHS_PATH)
+
     @rx.event(background=True)
     async def load_list(self):
         """Öğrencinin rotalarını listeler; kimlik yoksa kilit kartı gösterir."""
@@ -426,18 +449,43 @@ def state_badge(state) -> rx.Component:
         ("in_progress", rx.badge(rx.icon("loader", size=12), "Sürüyor", color_scheme="indigo", radius="full")),
         ("skipped", rx.badge("Atlandı", color_scheme="gray", radius="full")),
         ("not_started", rx.badge("Başlamadı", color_scheme="gray", variant="outline", radius="full")),
+        ("deleted", rx.badge(rx.icon("trash-2", size=12), "Kurs silindi", color_scheme="amber", radius="full")),
         rx.fragment(),
     )
 
 
+def recreate_stage_button(stage: rx.Var[StageView]) -> rx.Component:
+    """Silinmiş aşama kursunun yerine yenisini açmadan önce onay ister."""
+    return rx.alert_dialog.root(
+        rx.alert_dialog.trigger(rx.button(
+            rx.icon("rotate-ccw", size=14, aria_hidden="true"), "Yeniden oluştur", size="2", variant="soft",
+            width="fit-content", disabled=PathState.path_busy,
+        )),
+        rx.alert_dialog.content(
+            rx.alert_dialog.title("Yeni kurs oluşturulsun mu?"),
+            rx.alert_dialog.description(
+                "“", stage.title, "” aşamasının kursunu silmiştin. Silinen kurs geri gelmez; kısa görüşmeden "
+                "başlayarak sıfırdan yeni bir kurs açılır.", size="2",
+            ),
+            rx.flex(
+                rx.alert_dialog.cancel(rx.button("Vazgeç", variant="soft", color_scheme="gray")),
+                rx.alert_dialog.action(rx.button("Yeni kurs oluştur",
+                                                 on_click=PathState.start_stage(stage.index, True))),
+                spacing="3", justify="end", margin_top="1rem",
+            ),
+            max_width="26rem",
+        ),
+    )
+
+
 def stage_action(stage: rx.Var[StageView]) -> rx.Component:
-    """Aşamanın durumuna göre Başlat, Devam et ya da Kursa git eylemini çizer."""
+    """Aşamanın durumuna göre Başlat, Yeniden oluştur, Devam et ya da Kursa git eylemini çizer."""
     busy = PathState.path_busy
     return rx.match(
         stage.state,
         ("not_started", rx.flex(
             rx.button(rx.icon("play", size=14), "Başlat", size="2", width="fit-content", disabled=busy,
-                      on_click=PathState.start_stage(stage.index)),
+                      on_click=PathState.start_stage(stage.index, False)),
             rx.cond(stage.ahead, rx.text(
                 rx.icon("triangle-alert", size=12, aria_hidden="true"),
                 " Önceki aşamalar bitmeden başlıyorsun; önerilen sıra yukarıdan aşağıya.",
@@ -445,8 +493,9 @@ def stage_action(stage: rx.Var[StageView]) -> rx.Component:
             )),
             direction="column", spacing="2",
         )),
+        ("deleted", recreate_stage_button(stage)),
         ("in_progress", rx.button(rx.icon("arrow-right", size=14), "Devam et", size="2", variant="soft",
-                                  width="fit-content", disabled=busy, on_click=PathState.start_stage(stage.index))),
+                                  width="fit-content", disabled=busy, on_click=PathState.start_stage(stage.index, False))),
         ("done", link_button("Kursa git", stage.course_href, trailing="arrow-right", size="2", variant="soft",
                              color_scheme="green", width="fit-content")),
         rx.fragment(),
@@ -614,6 +663,16 @@ def error_view() -> rx.Component:
     ), size="2")
 
 
+def delete_path_button(path_id, title) -> rx.Component:
+    """Rota için silme düğmesi ve onay penceresi."""
+    return delete_button(
+        "Rotayı sil", title,
+        "Rota ve görüşmesi silinir. Bu işlem geri alınamaz. Bu rotadan açtığın kurslar silinmez, bağımsız kurs olarak "
+        "Kurslarım'da kalır. Öğrenme günlüğün ve profilin de kalır.",
+        PathState.delete_path(path_id),
+    )
+
+
 def path_page() -> rx.Component:
     """Tek rotanın görüşme, öneri, zaman çizgisi, boş ve hata durumlarını sunar."""
     state = PathState
@@ -663,15 +722,23 @@ def path_page() -> rx.Component:
             )),
             flow,
         ),
-        rx.link(rx.flex(rx.icon("list", size=14), "Rotalarım", spacing="1", align="center"),
-                href=PATHS_PATH, size="2", width="fit-content"),
+        rx.flex(
+            rx.link(rx.flex(rx.icon("list", size=14), "Rotalarım", spacing="1", align="center"),
+                    href=PATHS_PATH, size="2"),
+            rx.match(
+                state.path_view,
+                ("loading", "locked", "missing", rx.fragment()),
+                delete_path_button(state.path_id, rx.cond(state.path_title != "", state.path_title, "Yeni rota")),
+            ),
+            justify="between", align="center",
+        ),
         width="52rem",
     )
 
 
 def path_row_card(row: rx.Var[PathRow]) -> rx.Component:
-    """Rotalarım listesinde tek rotanın bağlantılı kartı."""
-    return rx.link(
+    """Rotalarım listesinde tek rotanın bağlantılı kartı ve silme düğmesi."""
+    card = rx.link(
         rx.card(
             rx.flex(
                 rx.icon("route", size=18, color="var(--accent-11)", aria_hidden="true", flex_shrink="0"),
@@ -684,8 +751,9 @@ def path_row_card(row: rx.Var[PathRow]) -> rx.Component:
             ),
             size="2", class_name="dd-lift",
         ),
-        href=row.href, aria_label=row.title, underline="none", color="inherit",
+        href=row.href, aria_label=row.title, underline="none", color="inherit", flex="1", min_width="0",
     )
+    return rx.flex(card, delete_path_button(row.id, row.title), spacing="3", align="center", key=row.id)
 
 
 def list_page() -> rx.Component:

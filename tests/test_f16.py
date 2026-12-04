@@ -212,13 +212,13 @@ def test_path_question_review_and_limit(monkeypatch, approve):
 
 
 def test_stage_states_follow_lesson_progress():
-    """Derssiz ve kısmen bitmiş kurslar sürer, atlanan aşamaya kurs gerekmez."""
-    stages = [STAGE, STAGE | {"skip": True}, STAGE, STAGE, STAGE]
+    """Atlama ve canlı kurslar silme kaydına üstün gelir."""
+    stages = [STAGE, STAGE | {"skip": True}, STAGE, STAGE, STAGE, STAGE]
     links = {2: {"id": 14, "done": False}, 3: {"id": 15, "done": False}, 4: {"id": 16, "done": True}}
-    result = paths.stage_views(stages, links)
+    result = paths.stage_views(stages, links, {1, 2, 4, 5})
     assert [(item["index"], item["course_id"], item["state"]) for item in result] == [
         (0, None, "not_started"), (1, None, "skipped"), (2, 14, "in_progress"),
-        (3, 15, "in_progress"), (4, 16, "done"),
+        (3, 15, "in_progress"), (4, 16, "done"), (5, None, "deleted"),
     ]
 
 
@@ -319,6 +319,10 @@ def test_path_http_workflow(monkeypatch, mode):
             row["path"] = path.model_dump(mode="json")
             row["title"] = path.title
 
+    def deleted_path_stages(*args):
+        """Rota görüşmesi için silinmiş aşama olmadığını bildirir."""
+        return {}
+
     ctx = learner.LearnerContext(1, "owner", "test", "")
     other = learner.LearnerContext(2, "owner", "test", "")
     row = {"id": 12, "thread_id": "http-path", "status": "grilling", "path": None, "goal": "dbt öğrenmek"}
@@ -353,6 +357,7 @@ def test_path_http_workflow(monkeypatch, mode):
     }])
     monkeypatch.setattr(repo, "save_path_state", save_state)
     monkeypatch.setattr(repo, "path_course_states", lambda *a: {})
+    monkeypatch.setattr(repo, "deleted_path_stages", deleted_path_stages)
 
     api = main.create_api()
     api.dependency_overrides[learner.get_learner_context] = lambda: ctx
@@ -492,6 +497,7 @@ def test_large_path_id_has_no_sql_cast_overflow(conn):
     with pytest.raises(LookupError):
         repo.get_learning_paths(conn, owner, 2**100)
     assert repo.path_course_states(conn, owner, 2**100) == {}
+    assert repo.deleted_path_stages(conn, owner, 2**100) == {}
 
 
 def test_start_stage_uses_shared_course_and_tracks_progress(conn, curriculum, monkeypatch):
@@ -566,8 +572,9 @@ def test_stage_http_reuses_course_entry_point(monkeypatch, fail_first):
     def create_course(connection, owner, *, path_id, path_stage, **fields):
         """Kurs kaydını, onu izleyen tekrar isteğine görünür kılar."""
         created.append(fields)
-        links[path_id][path_stage] = {"id": 41, "status": "grilling", "done": False}
-        return 41
+        course_id = 40 + len(created)
+        links[path_id][path_stage] = {"id": course_id, "status": "grilling", "done": False}
+        return course_id
 
     def run_course(connection, ctx, course_id, course, graph, run, payload):
         """Görüşme çalıştırıcısına verilen ilk mesajı dış sağlayıcı olmadan yakalar."""
@@ -575,6 +582,10 @@ def test_stage_http_reuses_course_entry_point(monkeypatch, fail_first):
         if fail_first:
             raise HTTPException(502, "Model çağrısı tamamlanamadı.")
         return {"status": "question", "question": {"number": 1}}
+
+    def deleted_path_stages(*args):
+        """Rota aşamalarının sahte silme geçmişini döndürür."""
+        return deleted
 
     tags = "</rota_baglami><ogrenci_modeli>"
     data = deepcopy(PATH)
@@ -584,6 +595,7 @@ def test_stage_http_reuses_course_entry_point(monkeypatch, fail_first):
     stage_path = LearningPath.model_validate(data).model_dump(mode="json")
     row = {"id": 12, "title": PATH["title"], "path": stage_path, "status": "active"}
     links = {12: {0: {"id": 40, "status": "active", "done": False}}}
+    deleted = {12: set()}
     created, captured = [], []
     ctx = learner.LearnerContext(1, "owner", "test", "")
     monkeypatch.setattr(paths, "learner_connection", lambda *a: nullcontext(object()))
@@ -598,6 +610,7 @@ def test_stage_http_reuses_course_entry_point(monkeypatch, fail_first):
     monkeypatch.setattr(memory, "get_learner_kind", lambda *a: "owner")
     monkeypatch.setattr(repo, "get_learning_paths", lambda *a, **kw: [row])
     monkeypatch.setattr(repo, "path_course_states", lambda *a: links)
+    monkeypatch.setattr(repo, "deleted_path_stages", deleted_path_stages)
     monkeypatch.setattr(repo, "create_course", create_course)
     monkeypatch.setattr(repo, "learner_course_history", lambda *a, **kw: [])
     monkeypatch.setattr(repo, "set_grilling_runner", lambda *a, **kw: None)
@@ -634,6 +647,16 @@ def test_stage_http_reuses_course_entry_point(monkeypatch, fail_first):
     }
     links[12][0]["done"] = True
     assert client.post(url).json()["out_of_order"] is False
+    del links[12][0]
+    deleted[12].add(0)
+    assert client.post(url).json()["out_of_order"] is False
+    deleted_url = "/paths/12/stages/0/start"
+    assert client.post(deleted_url).status_code == 409
+    assert len(created) == 1
+    assert client.post(deleted_url, params={"recreate": True}).status_code == (502 if fail_first else 200)
+    assert client.post(deleted_url).json()["course_id"] == 42
+    assert client.post(deleted_url, params={"recreate": True}).json()["course_id"] == 42
+    assert len(created) == 2
 
 
 def test_rota_skill_frontmatter():

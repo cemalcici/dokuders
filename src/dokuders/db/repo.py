@@ -1712,6 +1712,19 @@ def get_learning_paths(
     return rows
 
 
+def delete_learning_path(conn: Connection, learner_id: int, path_id: int) -> str:
+    """Rotayı silip checkpoint kimliğini döndürür, bağlı kursları korur."""
+    # Yabancı anahtar kursları güncellemeden önce ders ilerlemesiyle aynı olay kilidini al.
+    with _event_transaction(conn, learner_id), conn.cursor(row_factory=dict_row) as cursor:
+        row = cursor.execute(
+            "DELETE FROM learning_paths WHERE learner_id = %s AND id = %s RETURNING thread_id",
+            (learner_id, path_id),
+        ).fetchone()
+        if row is None:
+            raise LookupError("Öğrenme rotası bulunamadı.")
+        return row["thread_id"]
+
+
 def save_path_state(
     conn: Connection, learner_id: int, path_id: int, status: str, *,
     path: LearningPath | None = None,
@@ -1761,3 +1774,27 @@ def path_course_states(conn: Connection, learner_id: int, path_id: int | None = 
     for row in rows:
         links.setdefault(row["path_id"], {})[row["path_stage"]] = row
     return links
+
+
+def deleted_path_stages(conn: Connection, learner_id: int, path_id: int | None = None) -> dict[int, set[int]]:
+    """Kursu silinmiş istekleri rota kimliğine ve sıfır tabanlı aşama indeksine göre eşler."""
+    with conn.cursor(row_factory=dict_row) as cursor:
+        rows = cursor.execute(
+            """
+            SELECT DISTINCT learning_paths.id AS path_id, stage.position - 1 AS path_stage
+            FROM learning_paths
+            CROSS JOIN LATERAL jsonb_array_elements(learning_paths.path->'stages')
+                WITH ORDINALITY AS stage(data, position)
+            JOIN learning_events ON learning_events.learner_id = learning_paths.learner_id
+                AND learning_events.kind = 'course_requested' AND learning_events.course_id IS NULL
+                AND learning_events.created_at >= learning_paths.created_at
+                AND learning_events.payload->>'goal' = stage.data->>'goal'
+                AND learning_events.payload->>'source_slug' = stage.data->>'source_slug'
+            WHERE learning_paths.learner_id = %s AND (%s::numeric IS NULL OR learning_paths.id = %s)
+            """,
+            (learner_id, path_id, path_id),
+        ).fetchall()
+    deleted = {}
+    for row in rows:
+        deleted.setdefault(row["path_id"], set()).add(row["path_stage"])
+    return deleted

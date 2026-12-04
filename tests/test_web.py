@@ -874,6 +874,40 @@ def test_delete_needs_confirmation_with_title(courses):
     assert "dbt temelleri" in button[content:] and courses.DELETE_WARNING in button[content:]
 
 
+def test_delete_path_returns_to_list(courses, monkeypatch):
+    """Rota silme listede yalnız o satırı çıkarır, rota sayfasından listeye döner; ret bildirimle görünür."""
+    from reflex.istate.data import ReflexURL, RouterData
+
+    paths, root, state = path_root(courses)
+    calls = []
+    monkeypatch.setattr(paths, "call_service", lambda identity, operation, *args: calls.append((operation, *args)))
+    item = {"title": "Rota", "status": "active", "stage_count": 2, "completed_stage_count": 0}
+    state.path_rows = [paths.path_row(item | {"id": number}) for number in (4, 9)]
+    root.router = RouterData(url=ReflexURL("http://localhost/rota"))
+    assert asyncio.run(paths.PathState.delete_path.fn(state, 4)) is None
+    assert [row.id for row in state.path_rows] == [9] and state.rows_status == "ready"
+    root.router = RouterData(url=ReflexURL("http://localhost/rota/9"))
+    assert "/rota" in str(asyncio.run(paths.PathState.delete_path.fn(state, 9)))
+    assert calls == [(paths.service.delete_path, 4), (paths.service.delete_path, 9)]
+
+    def refuse(*args):
+        """Çalışan rota işinin reddini taklit eder."""
+        raise courses.HTTPException(409, "Rota üzerinde bir iş sürüyor.")
+
+    monkeypatch.setattr(paths, "call_service", refuse)
+    assert "Rota üzerinde bir iş sürüyor." in str(asyncio.run(paths.PathState.delete_path.fn(state, 9)))
+
+
+def test_deleted_stage_needs_confirmation(courses):
+    """Silinmiş aşama ayrı rozetle görünür; yeni kurs çağrısı yalnız onay penceresinin eylemindedir."""
+    from dokuders.web import paths
+
+    page = rendered(paths.path_page())
+    assert "Kurs silindi" in page and page.count('["recreate"] : true') == 1
+    content = page.index("sıfırdan yeni bir kurs açılır")
+    assert content < page.index('["recreate"] : true') and "Yeniden oluştur" in page[:content]
+
+
 def test_import_without_owner_reads_nothing(courses, monkeypatch):
     """Sahip girişi yoksa PDF gövdesi hiç okunmaz, metin de servise gitmez."""
     _, state = course_root(courses)
@@ -1062,7 +1096,7 @@ def test_identity_change_clears_path_state(courses):
     path._apply({"path_id": 3, "status": "proposal", "proposal": {
         "title": f"{SENTINEL} rota", "goal": SENTINEL, "stages": PATH_STAGES, "proposal_number": 1}})
     path.q_text, path._path_text, path._path_visit = f"{SENTINEL} soru", SENTINEL, 2
-    path.path_rows = [paths.PathRow("/rota/3", SENTINEL, "active", "Sürüyor", "1/3 aşama")]
+    path.path_rows = [paths.PathRow(7, "/rota/3", SENTINEL, "active", "Sürüyor", "1/3 aşama")]
     asyncio.run(course._forget_identity())
     assert path.path_view == "loading" and not path.stages and not path.path_rows and not path._path_text
     assert path._path_visit == 3 and SENTINEL not in serialized(root)

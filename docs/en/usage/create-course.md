@@ -57,4 +57,6 @@ To share a finished course, see [Showcase](showcase.md).
 
 ## Deleting
 
-Click **Sil** (delete) in **Kurslarım** or on the course page and confirm. The course's lessons, progress and chats are deleted for good. Your learning log, which contains your questions and answers, and your profile stay. Remove a showcased course from the showcase first.
+Click **Sil** (delete) in **Kurslarım** or on the course page and confirm. The course's lessons, progress and chats are deleted for good. Your learning log, which contains your questions and answers, and your profile stay. Remove a showcased course from the showcase first. If the course came from a learning path, its stage shows **Kurs silindi** (course deleted); **Yeniden oluştur** (recreate) opens a new course from scratch.
+
+Learning paths can be deleted too, in **Rotalarım** or on the path page. Courses opened from the path are kept as independent courses.
