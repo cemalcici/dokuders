@@ -7,7 +7,7 @@ sahip kurslarının açık alanlarını döndürür.
 
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from typing import Literal
 
@@ -707,6 +707,38 @@ def design_thread_id(thread_id: str, attempt: int = 0) -> str:
 def chat_thread_id(thread_id: str, lesson_id: int) -> str:
     """Kurs thread kimliğinden ders sohbetinin kimliğini türetir."""
     return f"{thread_id}:chat:{lesson_id}"
+
+
+class ShowcaseCourseError(ValueError):
+    """Vitrinde yayımlanan kurs silinemez."""
+
+
+def delete_course(
+    conn: Connection, learner_id: int, course_id: int, *,
+    before_delete: Callable[[list[int]], None] | None = None,
+) -> tuple[dict, list[int]]:
+    """Sahip kursunu kilitleyip siler ve checkpoint temizliği için kimlikleri verir.
+
+    Ek denetimi silmeden önce kurs kilidi altında çalıştırır. Dış transaction
+    varsa çağıran checkpoint temizliğini commit öncesinde tamamlayabilir.
+    """
+    with _event_transaction(conn, learner_id):
+        course = _owned_course(conn, learner_id, course_id, lock=True)
+        if course["is_showcase"]:
+            raise ShowcaseCourseError("Bu kurs vitrinde. Silmeden önce kurs sayfasından vitrinden çıkar.")
+        with conn.cursor(row_factory=dict_row) as cursor:
+            lesson_ids = [row["id"] for row in cursor.execute(
+                """
+                SELECT lessons.id FROM lessons
+                JOIN modules ON modules.id = lessons.module_id
+                WHERE modules.course_id = %s
+                """,
+                (course_id,),
+            )]
+        if before_delete is not None:
+            before_delete(lesson_ids)
+        conn.execute("DELETE FROM courses WHERE id = %s AND learner_id = %s", (course_id, learner_id))
+    return course, lesson_ids
 
 
 def restart_course_design(conn: Connection, learner_id: int, course_id: int) -> None:

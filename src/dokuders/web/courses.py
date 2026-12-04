@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from dokuders.api import courses as service
+from dokuders.api import lessons as lesson_service
 from dokuders.api import paths as path_service
 from dokuders.api.background import (
     MAX_PDF_BYTES,
@@ -82,6 +83,7 @@ class Choice:
 class CourseRow:
     """Kurslarım listesinde bir kursun bağlantısını, başlığını, rozetlerini ve ilerlemesini taşır."""
 
+    id: int
     href: str
     title: str
     goal: str
@@ -121,8 +123,8 @@ def course_row(item: dict) -> CourseRow:
         title = goal if len(goal) <= 80 else goal[:79].rstrip() + "…"
         goal = ""
     source = item.get("source_name") or item["source_slug"] or ""
-    return CourseRow(href, title, goal, source, progress, bool(item["is_showcase"]), item["path_id"] is not None,
-                     stage)
+    return CourseRow(item["id"], href, title, goal, source, progress, bool(item["is_showcase"]),
+                     item["path_id"] is not None, stage)
 
 
 def claim_lines(summary: BackgroundSummary) -> list[str]:
@@ -342,6 +344,24 @@ class CourseState(rx.State):
         items = sorted(items, key=lambda item: item["created_at"], reverse=True)
         self.course_rows = [course_row(item) for item in items]
         self.courses_status = "ready" if items else "empty"
+
+    @rx.event
+    async def delete_course(self, course_id: int):
+        """Onay penceresinden gelen silme isteğini çalıştırır ve Kurslarım'a döner.
+
+        Vitrin ve çalışan iş denetimini servis yapar. Reddin nedeni bildirimde görünür ki
+        uzun listenin altından silerken de ekranda kalsın.
+        """
+        try:
+            await asyncio.to_thread(call_service, self._identity(), lesson_service.delete_course, course_id)
+        except Exception as error:
+            return rx.toast.error(self._failed(error), duration=10000, close_button=True)
+        self.course_rows = [row for row in self.course_rows if row.id != course_id]
+        if self.router.url.path.rstrip("/").endswith(COURSES_PATH):
+            # Listedeyken kaydırma yeri kaybolmasın; yalnız silinen satır çıkar.
+            self.courses_status = "ready" if self.course_rows else "empty"
+            return None
+        return rx.redirect(COURSES_PATH)
 
     @rx.event
     async def owner_login(self, form: dict[str, str]):
@@ -1251,9 +1271,35 @@ def owner_page() -> rx.Component:
     )
 
 
+DELETE_WARNING = ("Müfredat, dersler, ilerlemen, sözlük, görüşme ve sohbetler silinir. Bu işlem geri alınamaz. "
+                  "Soru ve cevaplarını içeren öğrenme günlüğün ile profilin kalır; profildeki gözlemleri "
+                  "Seni tanıyorum sayfasından ayrıca kaldırabilirsin.")
+
+
+def delete_course_button(course_id, title) -> rx.Component:
+    """Kursun adını ve silinecekleri gösteren onay penceresini açan düğme."""
+    return rx.alert_dialog.root(
+        rx.alert_dialog.trigger(rx.button(
+            rx.icon("trash-2", size=14, aria_hidden="true"), "Sil", size="1", variant="soft", color_scheme="gray",
+            aria_label=rx.Var.create("Kursu sil: ") + title,
+        )),
+        rx.alert_dialog.content(
+            rx.alert_dialog.title("“", title, "” silinsin mi?", overflow_wrap="anywhere"),
+            rx.alert_dialog.description(DELETE_WARNING, size="2"),
+            rx.flex(
+                rx.alert_dialog.cancel(rx.button("Vazgeç", variant="soft", color_scheme="gray")),
+                rx.alert_dialog.action(rx.button("Kursu sil", color_scheme="red",
+                                                 on_click=CourseState.delete_course(course_id))),
+                spacing="3", justify="end", margin_top="1rem",
+            ),
+            max_width="26rem",
+        ),
+    )
+
+
 def course_row_card(row: rx.Var[CourseRow]) -> rx.Component:
-    """Kurslarım listesinde tek kursun bağlantılı kartı."""
-    return rx.link(
+    """Kurslarım listesinde tek kursun bağlantılı kartı ve silme düğmesi."""
+    card = rx.link(
         rx.card(
             rx.flex(
                 rx.flex(
@@ -1276,8 +1322,10 @@ def course_row_card(row: rx.Var[CourseRow]) -> rx.Component:
             ),
             size="2", class_name="dd-lift",
         ),
-        href=row.href, aria_label=row.title, underline="none", color="inherit",
+        href=row.href, aria_label=row.title, underline="none", color="inherit", flex="1", min_width="0",
     )
+    # Sıra anahtarı kullanılırsa açık onay penceresi, liste kısalınca başka kursa kayar.
+    return rx.flex(card, delete_course_button(row.id, row.title), spacing="3", align="center", key=row.id)
 
 
 def courses_page() -> rx.Component:

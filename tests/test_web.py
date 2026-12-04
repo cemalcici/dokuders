@@ -840,6 +840,40 @@ def test_showcase_add_needs_confirmation(learning):
     assert "Vitrinden çıkar" in remove and '["flag"] : false' in remove
 
 
+def test_delete_course_returns_to_list(courses, monkeypatch):
+    """Silme listede yalnız o satırı çıkarır, kurs sayfasından Kurslarım'a döner; ret bildirimle görünür."""
+    from reflex.istate.data import ReflexURL, RouterData
+
+    root, state = course_root(courses)
+    calls = []
+    monkeypatch.setattr(courses, "call_service", lambda identity, operation, *args: calls.append((operation, *args)))
+    state.course_rows = [courses.course_row(item) for item in COURSE_ITEMS]
+    root.router = RouterData(url=ReflexURL("http://localhost/kurslar"))
+    assert asyncio.run(courses.CourseState.delete_course.fn(state, 4)) is None
+    assert [row.id for row in state.course_rows] == [9] and state.courses_status == "ready"
+    root.router = RouterData(url=ReflexURL("http://localhost/kurs/9"))
+    assert "/kurslar" in str(asyncio.run(courses.CourseState.delete_course.fn(state, 9)))
+    assert calls == [(courses.lesson_service.delete_course, 4), (courses.lesson_service.delete_course, 9)]
+
+    def refuse(*args):
+        """Vitrindeki kursun reddini taklit eder."""
+        raise courses.HTTPException(409, "Önce vitrinden çıkar.")
+
+    monkeypatch.setattr(courses, "call_service", refuse)
+    state.course_rows = [courses.course_row(COURSE_ITEMS[0])]
+    assert "Önce vitrinden çıkar." in str(asyncio.run(courses.CourseState.delete_course.fn(state, 4)))
+    assert len(state.course_rows) == 1
+
+
+def test_delete_needs_confirmation_with_title(courses):
+    """Silme çağrısı yalnız kursun adını gösteren onay penceresinin eyleminde durur."""
+    button = rendered(courses.delete_course_button(7, "dbt temelleri"))
+    content = button.index("AlertDialog.Content")
+    assert "delete_course" not in button[:content] and button.count("delete_course") == 1
+    assert "key:row" in rendered(courses.courses_page()).replace(" ", "")
+    assert "dbt temelleri" in button[content:] and courses.DELETE_WARNING in button[content:]
+
+
 def test_import_without_owner_reads_nothing(courses, monkeypatch):
     """Sahip girişi yoksa PDF gövdesi hiç okunmaz, metin de servise gitmez."""
     _, state = course_root(courses)

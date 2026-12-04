@@ -8,7 +8,13 @@ import reflex as rx
 
 from dokuders.api import lessons as service
 from dokuders.lessons.schemas import CoveredTopic, GlossaryEntry, MissingTopic
-from dokuders.web.courses import CourseState, access_bar, access_gate, call_service
+from dokuders.web.courses import (
+    CourseState,
+    access_bar,
+    access_gate,
+    call_service,
+    delete_course_button,
+)
 from dokuders.web.curriculum import (
     DeferredTopic,
     PageLink,
@@ -644,7 +650,9 @@ def course_page() -> rx.Component:
                         rx.cond(state.is_showcase, rx.badge(rx.icon("library", size=12), "Vitrinde", radius="full",
                                                             color_scheme="green")),
                         rx.spacer(),
-                        rx.cond(state.access == "owner", showcase_button(state)),
+                        rx.cond(state.access == "owner", rx.fragment(
+                            showcase_button(state), delete_course_button(state.viewing_course, state.view_title),
+                        )),
                         spacing="2", wrap="wrap", align="center",
                     ),
                     rx.heading(state.view_title, as_="h1", size=rx.breakpoints(initial="7", md="8"),

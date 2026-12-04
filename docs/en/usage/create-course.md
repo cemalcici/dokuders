@@ -54,3 +54,7 @@ Choose **Öğrenme rotası** for goals such as "I know dbt; I want to run dbt on
 ## Publish
 
 To share a finished course, see [Showcase](showcase.md).
+
+## Deleting
+
+Click **Sil** (delete) in **Kurslarım** or on the course page and confirm. The course's lessons, progress and chats are deleted for good. Your learning log, which contains your questions and answers, and your profile stay. Remove a showcased course from the showcase first.

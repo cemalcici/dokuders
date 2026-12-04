@@ -7,7 +7,7 @@ from dataclasses import replace
 from threading import Thread
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import HumanMessage
 from langgraph.errors import GraphRecursionError
@@ -31,6 +31,8 @@ from dokuders.api.courses import (
     _BACKGROUND_JOB_LIMIT,
     _design_workers,
     _design_workers_lock,
+    course_lock,
+    design_progress,
     learner_connection,
     model_errors,
 )
@@ -568,6 +570,57 @@ def get_course(course_id: int, ctx: CurrentLearner) -> dict:
             {field: entry[field] for field in ("term", "explanation", "source_url")} for entry in tree["glossary"]
         ],
     }
+
+
+def delete_course(course_id: int, ctx: LearnerContext) -> None:
+    """Canlı işi olmayan özel kursu ve ona bağlı checkpoint'leri siler."""
+    with learner_connection(ctx) as conn, course_lock(conn, ctx):
+        def check_running(lesson_ids: list[int]) -> None:
+            """Kurs kilitliyken yalnız canlı işleri denetler."""
+            if repo.get_course_grilling(conn, ctx.learner_id, course_id)["running"]:
+                raise HTTPException(409, "Kurs görüşmesi sürüyor. Bitince tekrar dene.")
+
+            ids = set(lesson_ids)
+            # Alıştırma gönderimi bu kilidi veritabanı kilitlerinden sonra alır.
+            with _design_workers_lock:
+                working = course_id in _design_workers or any(
+                    isinstance(job, tuple) and job[0] in {"lesson", "evaluation"} and job[1] in ids
+                    for job in _design_workers
+                ) or any(
+                    course == course_id
+                    for _, course, _ in _reflection_queue.get(("reflect", ctx.learner_id), ())
+                )
+            if working:
+                raise HTTPException(409, "Bu kursta arka plan işi sürüyor. Bitince tekrar dene.")
+
+            turns = conn.execute(
+                "SELECT pg_try_advisory_xact_lock(%s, id) FROM unnest(%s::int[]) AS ids(id)",
+                (_CHAT_TURN_LOCK, lesson_ids),
+            )
+            if any(not acquired for acquired, in turns):
+                raise HTTPException(409, "Bu kursta bir sohbet cevabı hazırlanıyor. Bitince tekrar dene.")
+
+        try:
+            course, lesson_ids = repo.delete_course(conn, ctx.learner_id, course_id, before_delete=check_running)
+        except repo.ShowcaseCourseError as error:
+            raise HTTPException(409, str(error)) from None
+
+        thread_id = course["thread_id"]
+        # Temizlik yardımcısı görüşmeyle birlikte ilk tasarım thread'ini de siler.
+        thread_ids = [thread_id]
+        thread_ids.extend(repo.design_thread_id(thread_id, attempt) for attempt in range(1, course["design_attempt"] + 1))
+        thread_ids.extend(repo.chat_thread_id(thread_id, lesson_id) for lesson_id in lesson_ids)
+        memory.delete_learner_threads(memory.checkpointer_for(conn, ctx.learner_id), thread_ids)
+
+    design_progress.discard(course_id)
+    for lesson_id in lesson_ids:
+        lesson_progress.discard(lesson_id)
+
+
+@router.delete("/{course_id}", status_code=204, response_class=Response)
+def delete_course_route(course_id: showcase.PublicId, ctx: CurrentLearner) -> None:
+    """Kimliği doğrulanan sahibin kursunu siler."""
+    delete_course(course_id, ctx=ctx)
 
 
 class ShowcaseRequest(BaseModel):
