@@ -1,4 +1,4 @@
-FROM python:3.12-slim AS python-base
+FROM python:3.13-slim AS python-base
 COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /usr/local/bin/uv
 
 # Düzeltilmiş sistem paketlerini alır. Önbellekteki katman yenilenmez, güncellerken --no-cache ile derle.
