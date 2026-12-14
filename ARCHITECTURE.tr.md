@@ -51,7 +51,7 @@ Onaydan sonra onaylı modüllerin sayfaları indirilir, parçalanır (Markdown b
 | ↳ Kaynak keşifçisi (`kaynak-kesifcisi`) | deepagents `SubAgent` | `agents/course/design.py` | `course/subagent_skills/kapsam-raporu` | `get_toc` ve `page_outline` ile kapsam raporunu yazar |
 | ↳ Müfredat tasarımcısı (`mufredat-tasarimcisi`) | deepagents `SubAgent` | `agents/course/design.py` | `course/subagent_skills/mufredat` | Modülleri, dersleri, sözlüğü ve ertelenen konuları yazar |
 | Ders yazarı | `create_deep_agent`, alt ajansız, salt okunur dosya sistemi, 60 adım sınırı | `agents/lesson/agent.py` | `lesson/skills/{anlatim,quiz,kod-blogu,alistirma,uyarlama}` | Onaylı sayfalarda arar, dersi `submit_lesson` ile teslim eder |
-| Değerlendirici | `create_agent` (yapısal çıktı) | `agents/evaluator/agent.py` | `evaluator/degerlendirme` | Rubrik maddelerini tek tek işaretler; hüküm bu işaretlerden türetilir |
+| Değerlendirici | `create_agent` (yapısal çıktı) | `agents/evaluator/agent.py` | `evaluator/degerlendirme` | Rubrik maddelerini, kod tahmininde iki sabit ölçütü tek tek işaretler; hüküm bu işaretlerden türetilir |
 | Ders sohbeti | `create_agent` | `agents/chat/agent.py` | `chat/ders-sohbeti`, `chat/ipucu` | Kurs sayfalarından cevap verir; ipucu modunu middleware ekler |
 | Yansıtıcı | `create_agent` (yapısal çıktı) | `agents/reflector/agent.py` | `reflector/yansitma` | Kanıta dayalı gözlem ekler, günceller ya da emekliye ayırır |
 | Rota ajanı | `create_deep_agent`, alt ajansız | `agents/path/agent.py` | `path/skills/rota` | En çok 3 soru sorar, 2-6 tek kaynaklı aşama önerir, tamamlananları atlar |
@@ -73,7 +73,7 @@ PostgreSQL üç tür veri tutar.
 | `lessons` | Sıralı ders planları, üretilen bloklar (Pydantic ile doğrulanan JSON), uyarlama notu, durum |
 | `glossary` | Kurs terimleri ve açıklamaları |
 | `progress` | Ders başına ilerleme |
-| `quiz_attempts`, `exercise_submissions` | Quiz seçimleri ve sonuçları; alıştırma cevapları, hüküm ve geri bildirim |
+| `quiz_attempts`, `exercise_submissions` | Quiz seçimleri ve sonuçları; alıştırma cevapları ve kod tahminleri, hüküm ve geri bildirim |
 | `learning_paths` | Onaylanmış öğrenme rotaları ve aşamaları |
 | `learning_events` | Yalnız eklenen olay günlüğü (aşağıda) |
 | `langchain_pg_collection`, `langchain_pg_embedding` | pgvector collection'ları ve parçalar |
@@ -86,7 +86,7 @@ PostgreSQL üç tür veri tutar.
 
 **LLM önerir, kod karar verir.** Model içerik önerir; deterministik kod, bir şey kaydedilmeden ya da gösterilmeden önce onu doğrular.
 
-- **Kanıt doğrulaması.** `finish_grilling`, aynı çalışmada dönen bir içindekiler kaydıyla eşleşmeyen kapsam maddelerini reddeder. `report_scope` yalnız gerçekten görülen sayfa ve başlıkları kabul eder. Her ders bloğu aynı çalışmadaki bir aramadan dönmüş bir parçaya dayanmalı; kodun anlamlı satırlarının en az %80'i o parçada birebir geçmeli; quiz ve alıştırma kavramları sözlükte olmalı. Yansıtıcı gözlemleri gerçek olay kimliklerine dayanmalı.
+- **Kanıt doğrulaması.** `finish_grilling`, aynı çalışmada dönen bir içindekiler kaydıyla eşleşmeyen kapsam maddelerini reddeder. `report_scope` yalnız gerçekten görülen sayfa ve başlıkları kabul eder. Her ders bloğu aynı çalışmadaki bir aramadan dönmüş bir parçaya dayanmalı; kodun anlamlı satırlarının en az %80'i o parçada birebir geçmeli; quiz, kod ve alıştırma kavramları sözlükte olmalı. Yansıtıcı gözlemleri gerçek olay kimliklerine dayanmalı.
 - **Kapsam muhasebesi.** `submit_curriculum`, kapsam raporundaki her konunun ya bir modülde ya da gerekçesiyle ertelenenler listesinde olmasını ister ve en çok 5 modül × 4 ders sınırını uygular.
 - **İpucu modu sunucuda.** Sohbet modunu model değil sunucu belirler: alıştırma gönderilene kadar `ipucu`, sonra `normal`. Bir middleware her model çağrısına ipucu becerisini ekler. Sohbet rubriği hiç görmez.
 - **Quiz cevapları sunucuda kalır.** Öğrenen cevap vermeden tarayıcıya doğru şık, rubrik ya da kod açıklaması gitmez; seçimi sunucu denetler.

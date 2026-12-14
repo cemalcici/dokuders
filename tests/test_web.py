@@ -403,6 +403,142 @@ def test_load_poll_error_keeps_lesson(learning, monkeypatch):
     assert state.view_status == "ready" and len(state.blocks) == 1 and state.view_error
 
 
+def code_payload(prediction, **fields):
+    """Bir kod ve bir boş alıştırma bloğu olan hazır ders yanıtını verilen tahmin durumuyla kurar."""
+    payload = lesson_payload({"submitted": False, "evaluation": "none", "verdict": None, "feedback": None})
+    code = {"type": "code", "code": "x = 1", "language": "python", "predict_prompt": "Ne olur?", "sources": []}
+    payload["content"]["blocks"].insert(0, code)
+    return payload | {"exercise": {0: prediction, 1: payload["exercise"][0]}} | fields
+
+
+NO_PREDICTION = {"submitted": False, "evaluation": "none", "verdict": None, "feedback": None}
+PENDING_PREDICTION = {**NO_PREDICTION, "submitted": True, "evaluation": "pending", "explanation": "x bir olur."}
+
+
+def test_lesson_neighbours(learning):
+    """İlk derste önceki, son derste sonraki bağlantı boştur; yazılmamış dersten de geri dönülür."""
+    state = lesson_state(learning)
+    for status, previous, following in (("ready", None, 19), ("planned", 17, 19), ("failed", 17, 19),
+                                        ("generating", 17, None)):
+        content = lesson_payload(NO_PREDICTION)["content"] if status == "ready" else None
+        state._show_lesson(lesson_payload(NO_PREDICTION) | {
+            "status": status, "content": content, "previous_lesson_id": previous, "next_lesson_id": following,
+        })
+        assert state.previous_href == (f"/kurs/7/ders/{previous}" if previous else "")
+        assert state.next_href == (f"/kurs/7/ders/{following}" if following else "")
+    page = rendered(learning.lesson_page())
+    assert "Dersler arası geçiş" in page and page.count('"Sonraki ders"') == 1
+    assert "Sonraki ders" not in rendered(learning.completion_banner())
+
+
+def test_lesson_change_resets_state(learning, monkeypatch):
+    """Komşu derse geçince önceki dersin içeriği, geri bildirimi ve sohbeti kalmaz."""
+    from reflex.istate.data import ReflexURL, RouterData
+    from reflex.state import State
+
+    root = State(_reflex_internal_init=True)
+    owner_login(asyncio.run(root.get_state(learning.CourseState)), monkeypatch)
+    state = asyncio.run(root.get_state(learning.LearningState))
+    done = PENDING_PREDICTION | {"evaluation": "done", "verdict": "correct", "feedback": "Tamam."}
+    old = code_payload(done, progress="completed", adaptation_note="Eski not", previous_lesson_id=17, next_lesson_id=19)
+    old["content"]["summary"] = "Eski özet"
+    planned = lesson_payload(NO_PREDICTION) | {
+        "status": "planned", "title": "Yeni", "module_title": "Yeni modül", "objective": "Yeni hedef",
+        "content": None, "exercise": {}, "progress": "not_started", "previous_lesson_id": 18, "next_lesson_id": None,
+    }
+    during = []
+
+    def call(identity, operation, *args, **kwargs):
+        """Derse göre yanıt verir ve yükleme sürerken ekranda ne olduğunu kaydeder."""
+        if operation is learning.service.chat_history:
+            return [{"role": "user", "content": "Eski soru"}]
+        during.append((state.view_status, state.blocks, state.previous_href, state.next_href, state.chat))
+        return old if args == (7, 18) else planned
+
+    monkeypatch.setattr(learning, "call_service", call)
+    for lesson_id in (18, 19):
+        root.router = RouterData(url=ReflexURL(f"http://localhost/kurs/7/ders/{lesson_id}"))
+        asyncio.run(learning.LearningState.load_learning.fn(state))
+        if lesson_id == 18:
+            assert state.completed and state.summary and state.adaptation_note and state.chat and state.blocks
+            state.chat_error, state.chat_warning, state.working, state.generation_line = "Eski", "Eski", True, "Eski"
+    assert during[1] == ("loading", [], "", "", [])
+    assert (state.view_title, state.module_title, state.objective) == ("Yeni", "Yeni modül", "Yeni hedef")
+    assert state.previous_href == "/kurs/7/ders/18" and state.view_status == "planned"
+    assert not any((state.next_href, state.completed, state.summary, state.adaptation_note, state.generation_line,
+                    state.blocks, state.chat, state.chat_error, state.chat_warning, state.working,
+                    state.quizzes, state.exercise_count, state.exercise_done))
+    # Eski dersin gecikmiş izleyicisi yeni derse dokunmadan döner.
+    asyncio.run(learning.LearningState.watch_lesson.fn(state, state._visit - 1))
+    assert len(during) == 2 and state.view_title == "Yeni"
+
+
+def test_prediction_result_survives_reload(learning):
+    """Tahminin sonucu ve açıklaması yalnız servis verisinden gelir; alıştırma sayımına girmez."""
+    state = lesson_state(learning)
+    state._show_lesson(code_payload(NO_PREDICTION))
+    assert not state.blocks[0].submitted and state.blocks[0].revealed == "" and not state._waiting()
+    state._show_lesson(code_payload(PENDING_PREDICTION))
+    assert state.blocks[0].revealed == "x bir olur." and state._waiting()
+    assert state.exercise_count == 1 and not state.exercise_done
+    done = PENDING_PREDICTION | {"evaluation": "done", "verdict": "incorrect", "feedback": "x değişmez."}
+    reloaded = lesson_state(learning)
+    reloaded._show_lesson(code_payload(done))
+    block = reloaded.blocks[0]
+    assert (block.submitted, block.verdict, block.review, block.revealed) == (
+        True, "incorrect", "x değişmez.", "x bir olur.")
+    assert learning.VERDICTS["incorrect"][0] == "Yanlış"
+    view = rendered(learning.code_block(learning.LearningState.blocks[0]))
+    assert view.index("Değerlendiriliyor") < view.index('["revealed"]')
+
+
+def test_prediction_during_running_poll_is_followed(learning, monkeypatch):
+    """İzleyicinin okuması sürerken gönderilen tahmin eski okumayla silinmez ve sonucuna kadar izlenir."""
+    from reflex.state import State
+
+    root = State(_reflex_internal_init=True)
+    state = asyncio.run(root.get_state(learning.LearningState))
+    state.viewing_course, state.viewing_lesson, state._visit = 7, 18, 1
+    state._show_lesson(code_payload(NO_PREDICTION))
+    done = PENDING_PREDICTION | {"evaluation": "done", "verdict": "correct", "feedback": "Tamam."}
+    shown, events = [], []
+    reads = iter(["eski", code_payload(PENDING_PREDICTION), code_payload(PENDING_PREDICTION), code_payload(done)])
+
+    def call(identity, operation, *args, **kwargs):
+        """İlk okuma sürerken tahmini gönderir, sonra tahminden önceki yanıtı döndürür."""
+        if operation is learning.service.chat_history:
+            return []
+        if operation is learning.service.reveal_code:
+            return {"explanation": "x bir olur."}
+        shown.append(state.blocks[0].evaluation)
+        data = next(reads)
+        if data == "eski":
+            events.append(asyncio.run(learning.LearningState.predict.fn(state, 18, 0, {"prediction": "x 1 olur"})))
+            # Çalışan izleyici varken ikinci izleyici açılmaz.
+            asyncio.run(learning.LearningState.watch_lesson.fn(state, 1))
+            return code_payload(NO_PREDICTION)
+        return data
+
+    async def no_wait(seconds):
+        """Yenileme beklemesini atlar."""
+
+    monkeypatch.setattr(learning, "call_service", call)
+    monkeypatch.setattr(learning.asyncio, "sleep", no_wait)
+
+    async def watch():
+        """İzleyiciyi bağlı bir sekme varmış gibi çalıştırır."""
+        from dokuders.web.app import app
+
+        session = state.router.session
+        namespace = SimpleNamespace(token_to_sid={session.client_token: session.session_id})
+        monkeypatch.setattr(type(app), "event_namespace", property(lambda self: namespace))
+        await learning.LearningState.watch_lesson.fn(state, 1)
+
+    asyncio.run(watch())
+    assert events[0] is not None and shown == ["none", "none", "pending", "pending"]
+    assert state.blocks[0].evaluation == "done" and state._poller == 0 and not state.working
+
+
 def test_profile_stale_read_cannot_restore_cleared_notes(courses, monkeypatch):
     """Temizlemeden önce başlayıp sonra dönen profil okuması silinen notu geri çizemez.
 
@@ -464,13 +600,15 @@ def test_profile_stale_read_cannot_restore_cleared_notes(courses, monkeypatch):
     asyncio.run(scenario())
 
 
-def test_document_url_shows_dbt_html_page():
-    """dbt'nin ham Markdown adresi öğrenciye HTML sayfası olarak açılır, diğerleri değişmez."""
+def test_document_url_shows_html_page():
+    """Bilinen sitelerin ham Markdown adresi öğrenciye HTML sayfası olarak açılır, diğerleri değişmez."""
     from dokuders.web.curriculum import document_url
 
     assert document_url("https://docs.getdbt.com/reference/dbt-jinja-functions/ref.md") == (
         "https://docs.getdbt.com/reference/dbt-jinja-functions/ref"
     )
+    for page in ("https://docs.langchain.com/oss/python/langchain/quickstart", "https://gofastmcp.com/docs/changelog"):
+        assert document_url(f"{page}.md") == page
     assert document_url("https://spark.apache.org/docs/latest/api.md") == "https://spark.apache.org/docs/latest/api.md"
     assert document_url("javascript:alert(1)") == "" and document_url(None) == ""
 

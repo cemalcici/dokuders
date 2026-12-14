@@ -2,7 +2,7 @@
 
 🇹🇷 [Türkçe](tr/)
 
-dokuders turns official technical documentation into a personal course. It reads the documentation of dbt, Apache Spark, PySpark and Apache Airflow, shows what the docs cover and what they do not, proposes a curriculum for your approval and writes source-linked lessons. It learns how you learn and adapts the next lesson.
+dokuders turns official technical documentation into a personal course. It reads the documentation of dbt, Apache Spark, PySpark, Apache Airflow, GitHub Actions, Apache Kafka, LangChain, LangGraph, Deep Agents, FastAPI, FastMCP and Jinja, shows what the docs cover and what they do not, proposes a curriculum for your approval and writes source-linked lessons. It learns how you learn and adapts the next lesson.
 
 It is **self-hosted and single-user**: you run it on your own computer or server, protect it with an owner password (`OWNER_KEY`) and pay for model calls with your own OpenRouter key (`OPENROUTER_API_KEY`). Courses you publish can be read by anyone in the read-only showcase.
 
@@ -17,7 +17,7 @@ It is **self-hosted and single-user**: you run it on your own computer or server
 3. **Curriculum**: at most 5 modules × 4 lessons; every topic is either taught or listed as a next step.
 4. **Approval**: approve, or ask for changes.
 5. **Lessons**: explanation, quiz, "predict the output" code block and exercise, tied to the source.
-6. **Evaluator**: rubric-based feedback on exercises.
+6. **Evaluator**: rubric-based feedback on exercises, and feedback on code predictions against the expected result.
 7. **Lesson chat**: answers from the course pages; hint mode while the exercise is open.
 8. **Learner profile**: evidence-backed observations you can correct; the next lesson adapts.
 9. **Learning path**: multi-tool goals split into single-source stages.

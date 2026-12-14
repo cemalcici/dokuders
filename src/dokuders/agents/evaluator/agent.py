@@ -1,4 +1,4 @@
-"""Alıştırma cevabını yalnız rubrik ve ilgili doküman parçalarıyla değerlendirir."""
+"""Alıştırma cevabını ve kod tahminini yalnız ölçütler ve ilgili doküman parçalarıyla değerlendirir."""
 
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -13,19 +13,31 @@ from psycopg.rows import tuple_row
 from pydantic import ValidationError
 
 from dokuders.agents.course.design import load_skill_prompt
-from dokuders.lessons.schemas import ExerciseBlock, ExerciseFeedback, rubric_lines
+from dokuders.lessons.schemas import (
+    CodeBlock,
+    ExerciseBlock,
+    ExerciseFeedback,
+    rubric_lines,
+)
 
 _SKILL = Path(__file__).parent / "degerlendirme" / "SKILL.md"
 _ALL_PARTS = "Alıştırma metninde ayrı ayrı istenen her parça cevapta yer alır."
+# Alıştırmanın son ölçütü burada kullanılmaz: eksiksiz ama yanlış bir tahmin "partial" çıkardı.
+_PREDICTION_CRITERIA = [
+    "Tahmin, sorulan asıl sonucu beklenen sonuçla uyumlu biçimde söyler.",
+    "Asıl sonuç doğrudur ve sorunun istediği hiçbir kısım eksik ya da yanlış değildir.",
+]
 
 
-def _criteria(exercise: ExerciseBlock) -> list[str]:
-    """Kayıtlı rubriğe teslimlerin tamamını denetleyen sabit son ölçütü ekler."""
+def _criteria(exercise: ExerciseBlock | CodeBlock) -> list[str]:
+    """Tahmin için iki sabit ölçütü, alıştırma için rubriği ve sabit son ölçütü verir."""
+    if isinstance(exercise, CodeBlock):
+        return _PREDICTION_CRITERIA
     return [*rubric_lines(exercise.rubric), _ALL_PARTS]
 
 
-def exercise_sources(conn, collection: str, exercise: ExerciseBlock) -> list[str]:
-    """Yalnız alıştırmanın URL ve başlık çiftlerine ait parçaları koleksiyondan okur."""
+def exercise_sources(conn, collection: str, exercise: ExerciseBlock | CodeBlock) -> list[str]:
+    """Yalnız bloğun URL ve başlık çiftlerine ait parçaları koleksiyondan okur."""
     pairs = {(source.url, source.heading) for source in exercise.sources}
     urls, headings = zip(*sorted(pairs), strict=True)
     with conn.cursor(row_factory=tuple_row) as cursor:
@@ -46,10 +58,12 @@ def exercise_sources(conn, collection: str, exercise: ExerciseBlock) -> list[str
     return [text for _, _, text in rows]
 
 
-def evaluation_message(exercise: ExerciseBlock, sources: list[str], answer: str) -> HumanMessage:
-    """Dört veri alanını etiketler ve metnin etiketleri kapatmasını engeller."""
+def evaluation_message(exercise: ExerciseBlock | CodeBlock, sources: list[str], answer: str) -> HumanMessage:
+    """Veri alanlarını etiketler, tahmine beklenen sonucu ekler ve metnin etiketleri kapatmasını engeller."""
+    prediction = isinstance(exercise, CodeBlock)
     data = {
-        "alistirma": exercise.prompt,
+        "alistirma": f"{exercise.predict_prompt}\n\n{exercise.code}" if prediction else exercise.prompt,
+        **({"beklenen_sonuc": exercise.explanation} if prediction else {}),
         "rubrik": "\n".join(f"{i}: {line}" for i, line in enumerate(_criteria(exercise))),
         "kaynaklar": "\n\n".join(sources)[:12_000],
         "ogrenci_cevabi": answer[:4000],
@@ -66,7 +80,7 @@ def _validate(result: ExerciseFeedback, count: int) -> None:
         raise ValueError("Değerlendirme kararı ölçütlerle uyuşmuyor.")
 
 
-def assess(model, exercise: ExerciseBlock, sources: list[str], answer: str) -> ExerciseFeedback:
+def assess(model, exercise: ExerciseBlock | CodeBlock, sources: list[str], answer: str) -> ExerciseFeedback:
     """Sağlayıcının JSON Schema çıktısını doğrular ve geçersiz sonucu bir kez yeniden ister."""
     graph = create_agent(
         model=model, tools=[], system_prompt=load_skill_prompt(_SKILL),

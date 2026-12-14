@@ -164,8 +164,13 @@ def test_lesson_writer_reads_previous_adaptation_note(runtime_db, monkeypatch, n
     assert previous["adaptation_note"] == expected
 
 
-def test_profile_hides_rubric_in_exercise_feedback(monkeypatch):
-    """Değerlendirici rubrik işaretini yanılgıya kopyalasa bile profil yalnız hükmü döndürür."""
+@pytest.mark.parametrize(("block", "verdict", "summary"), [
+    ({}, "partial", "Alıştırma: Kısmen"),
+    ({"block_type": "exercise"}, "incorrect", "Alıştırma: Yanlış"),
+    ({"block_type": "code"}, "incorrect", "Kod tahmini: Yanlış"),
+])
+def test_profile_hides_rubric_in_exercise_feedback(monkeypatch, block, verdict, summary):
+    """Profil rubrik işaretini gizler, hükmü blok türüyle söyler ve eski olayları alıştırma sayar."""
     from contextlib import nullcontext
     from datetime import datetime, timezone
 
@@ -181,7 +186,7 @@ def test_profile_hides_rubric_in_exercise_feedback(monkeypatch):
     )])
     events = [{
         "id": 1, "kind": "exercise_feedback", "created_at": datetime.now(timezone.utc),
-        "payload": {"verdict": "partial", "rubric": marker, "misconception": f"Yanılgı: {marker}"},
+        "payload": block | {"verdict": verdict, "rubric": marker, "misconception": f"Yanılgı: {marker}"},
     }]
     monkeypatch.setattr(profile, "learner_connection", lambda ctx: nullcontext(None))
     monkeypatch.setattr(profile.memory, "get_store", InMemoryStore)
@@ -189,7 +194,7 @@ def test_profile_hides_rubric_in_exercise_feedback(monkeypatch):
     monkeypatch.setattr(profile.repo, "selected_learning_events", lambda *a, **kw: events)
     result = profile.get_profile(LearnerContext(42, "owner", "model", "key"))
     assert marker not in repr(result)
-    assert result["observations"][0]["evidence"][0]["summary"] == "Alıştırma: Kısmen"
+    assert result["observations"][0]["evidence"][0]["summary"] == summary
 
 
 def test_reflection_provider_failure_retries_same_events_without_reviving_observations(monkeypatch):

@@ -11,7 +11,7 @@ from conftest import require_test_dsn
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 from psycopg import sql
-from psycopg.rows import dict_row
+from psycopg.rows import dict_row, tuple_row
 from psycopg.types.json import Jsonb
 
 from dokuders import db
@@ -25,6 +25,7 @@ from dokuders.lessons.schemas import (
     ModulePlan,
 )
 from dokuders.memory import (
+    LearnerModel,
     ProfileUpdate,
     context_for_prompt,
     get_learner_model,
@@ -470,7 +471,8 @@ def test_event_payloads_and_ordering(conn, learner_id, course_id, lesson_id):
             "is_correct": False, "attempt_no": 1, "concepts": ["Fixture"],
         }),
         ("exercise_feedback", lesson_id, {
-            "block_index": 2, "verdict": "partial", "concepts": ["Fixture"], "submission_id": submission_id,
+            "block_index": 2, "block_type": "exercise", "verdict": "partial", "concepts": ["Fixture"],
+            "submission_id": submission_id,
             "misconception": None,
         }),
         ("chat_question", lesson_id, {"question": "Fixture ne işe yarar?"}),
@@ -1161,7 +1163,7 @@ def test_f09_owner_interactions_in_postgres(conn, learner_id, course_id, lesson_
     source = content["blocks"][0]["sources"]
     content["blocks"].append({
         "type": "code", "language": "python", "code": "x = 1", "predict_prompt": "x nedir?",
-        "explanation": "Sonuç bir.", "sources": source,
+        "explanation": "Sonuç bir.", "concepts": ["Fixture"], "sources": source,
     })
     repo.save_lesson_content(conn, learner_id, lesson_id, LessonContent.model_validate(content))
     assert lessons.get_lesson(course_id, lesson_id, ctx)["progress"] == "in_progress"
@@ -1188,6 +1190,161 @@ def test_f09_owner_interactions_in_postgres(conn, learner_id, course_id, lesson_
     assert row["payload"] == prediction.model_dump()
     events = repo.events_since(conn, learner_id, 0)
     assert sum(event["kind"] == "lesson_completed" for event in events) == 1
+
+
+@pytest.fixture
+def prediction_lesson(conn, learner_id, course_id, lesson_id, monkeypatch):
+    """Alıştırmasından önce kod bloğu olan dersi ve elle çalıştırılan değerlendirme işlerini hazırlar."""
+    from dokuders.api import lessons
+    from dokuders.api.learner import LearnerContext
+
+    content = repo.get_lesson_content(conn, learner_id, lesson_id).model_dump()
+    content["blocks"].insert(2, {
+        "type": "code", "language": "python", "code": "x = 1", "predict_prompt": "x nedir?",
+        "explanation": "GIZLI_SONUC", "concepts": ["Mock"], "sources": content["blocks"][0]["sources"],
+    })
+    repo.save_lesson_content(conn, learner_id, lesson_id, LessonContent.model_validate(content))
+    jobs, models = [], []
+    # Servisler üretimde demet satırları okur.
+    conn.row_factory = tuple_row
+    monkeypatch.setattr(lessons, "learner_connection", lambda ctx: nullcontext(conn))
+    monkeypatch.setattr(lessons.memory, "get_store", InMemoryStore)
+    # Gerçek yenileme commit edilmiş bağlantı ister. Aynı hesabı testin açık işlemindeki olaylarla yap.
+    monkeypatch.setattr(lessons.memory, "refresh_learner_model", lambda *a, **kw: models.append(
+        lessons.memory.apply_mastery(LearnerModel(), repo.events_since(conn, learner_id, 0)),
+    ))
+    monkeypatch.setattr(lessons, "exercise_sources", lambda *a: [])
+    monkeypatch.setattr(lessons, "make_llm", lambda ctx: object())
+    monkeypatch.setattr(lessons, "assess", lambda *a: SimpleNamespace(
+        verdict="incorrect", feedback="Sonuç bir. Sen iki dedin.", misconception=None,
+    ))
+    monkeypatch.setattr(lessons, "_design_workers", set())
+    monkeypatch.setattr(lessons, "Thread", lambda *, target, daemon: SimpleNamespace(start=lambda: jobs.append(target)))
+    ctx = LearnerContext(learner_id, "owner", "test-model", "test-key")
+    return SimpleNamespace(
+        ctx=ctx, jobs=jobs, models=models, args=(course_id, lesson_id),
+        predict=lambda text="iki": lessons.reveal_code(
+            course_id, lesson_id, lessons.PredictionRequest(block_index=2, prediction=text), ctx,
+        ),
+        load=lambda: lessons.get_lesson(course_id, lesson_id, ctx),
+    )
+
+
+def test_prediction_failure_retry_and_mastery(conn, learner_id, prediction_lesson, monkeypatch):
+    """Tahmin hatadan sonra yeniden değerlendirilir, olay ve hakimiyet üretir, açıklama gönderimle açılır."""
+    from dokuders.api import lessons
+
+    lesson = prediction_lesson
+    accept = lessons.assess
+    monkeypatch.setattr(lessons, "assess", lambda *a: (_ for _ in ()).throw(ValueError("Sahte hata")))
+    before = lesson.load()
+    assert before["exercise"][2] == {"submitted": False, "evaluation": "none", "verdict": None, "feedback": None}
+    assert "GIZLI_SONUC" not in repr(before)
+    with pytest.raises(lessons.HTTPException) as error:
+        lessons.submit_exercise(*lesson.args, lessons.ExerciseRequest(block_index=2, answer="iki"), lesson.ctx)
+    assert error.value.status_code == 422
+
+    assert lesson.predict() == {"explanation": "GIZLI_SONUC"} and lesson.load()["exercise"][2]["evaluation"] == "pending"
+    assert lesson.predict("bir") == {"explanation": "GIZLI_SONUC"} and len(lesson.jobs) == 1
+    lesson.jobs.pop()()
+    assert lesson.load()["exercise"][2]["evaluation"] == "failed"
+
+    def assess(model, block, sources, answer):
+        """Yeniden denemenin kod bloğunu ve kayıtlı ilk tahmini kullandığını doğrular."""
+        assert block.type == "code" and answer == "iki"
+        return accept()
+
+    monkeypatch.setattr(lessons, "assess", assess)
+    assert lessons.retry_evaluation(lesson.ctx, *lesson.args, 2) == {"status": "pending"}
+    lesson.jobs.pop()()
+    assert lesson.load()["exercise"][2] == {
+        "submitted": True, "evaluation": "done", "verdict": "incorrect", "feedback": "Sonuç bir. Sen iki dedin.",
+        "explanation": "GIZLI_SONUC",
+    }
+    events = repo.selected_learning_events(conn, learner_id, lesson_id=lesson.args[1])
+    assert [event["kind"] for event in events] == ["code_prediction", "exercise_feedback"]
+    assert events[1]["payload"]["block_type"] == "code" and events[1]["payload"]["concepts"] == ["Mock"]
+    concept, = lesson.models[-1].concepts.values()
+    assert (concept.term, concept.attempts, concept.credit) == ("Mock", 1, 0.0)
+
+
+def test_interrupted_prediction_becomes_retryable(prediction_lesson):
+    """Süreç yeniden başlayınca bekleyen tahmini ders okunurken yeniden denenebilir yapar."""
+    from dokuders.api import lessons
+
+    prediction_lesson.predict()
+    lessons._design_workers.clear()
+    assert prediction_lesson.load()["exercise"][2]["evaluation"] == "failed"
+
+
+def test_prediction_budget_keeps_explanation_closed(prediction_lesson, monkeypatch):
+    """Model bütçesi doluyken tahmini kaydetmez ve açıklamayı açmaz."""
+    from dokuders.api import lessons
+
+    def reject(ctx):
+        """Dolu model bütçesini taklit eder."""
+        raise lessons.HTTPException(429, "Sınır doldu.")
+
+    monkeypatch.setattr(lessons, "limit_model_operation", reject)
+    with pytest.raises(lessons.HTTPException) as error:
+        prediction_lesson.predict()
+    assert error.value.status_code == 429
+    assert prediction_lesson.load()["exercise"][2]["submitted"] is False and not prediction_lesson.jobs
+
+
+def test_prediction_does_not_affect_completion_or_chat(conn, learner_id, prediction_lesson, monkeypatch):
+    """Yanlış tahmin dersi bitirmez ya da engellemez, sohbet alıştırmayı seçer, yazar sonucu türüyle görür."""
+    from dokuders.api import lessons
+
+    lesson, selected = prediction_lesson, []
+    course_id, lesson_id = lesson.args
+
+    def stop_chat(ctx):
+        """Sohbeti bağlam seçildikten sonra, model çağrılmadan keser."""
+        raise lessons.HTTPException(429, "Sınır doldu.")
+
+    monkeypatch.setattr(lessons.repo, "get_exercise_submission", lambda *a: selected.append(a[-1]))
+    lesson.predict()
+    lesson.jobs.pop()()
+    lessons.answer_quiz(course_id, lesson_id, lessons.QuizRequest(block_index=1, chosen_option=0), lesson.ctx)
+    view = lesson.load()
+    assert view["progress"] == "in_progress" and view["chat_mode"] == "ipucu"
+    lessons.submit_exercise(course_id, lesson_id, lessons.ExerciseRequest(block_index=3, answer="Test"), lesson.ctx)
+    view = lesson.load()
+    assert view["progress"] == "completed" and view["chat_mode"] == "normal"
+
+    monkeypatch.setattr(lessons, "limit_model_operation", stop_chat)
+    with pytest.raises(lessons.HTTPException):
+        lessons.chat_send(lesson.ctx, course_id, lesson_id, "Cevabım nasıl?")
+    assert selected == [3]
+
+    module = repo.get_course_tree(conn, learner_id, course_id)["modules"][0]
+    results, = lessons._previous_lesson_results(conn, lesson.ctx, [(module, module["lessons"][0])])
+    item, = results["exercises"]
+    assert (item["block_type"], item["verdict"], item["concepts"]) == ("code", "Yanlış", ["Mock"])
+
+
+def test_legacy_code_block_without_concepts_is_evaluated_without_mastery(conn, prediction_lesson):
+    """Kavramsız eski kod bloğu okunur ve değerlendirilir, ama hakimiyet kanıtı üretmez."""
+    lesson = prediction_lesson
+    conn.execute("UPDATE lessons SET content = content #- '{blocks,2,concepts}' WHERE id = %s", (lesson.args[1],))
+    assert lesson.load()["content"]["blocks"][2]["concepts"] == []
+    lesson.predict()
+    lesson.jobs.pop()()
+    assert lesson.load()["exercise"][2]["evaluation"] == "done"
+    assert lesson.models[-1].concepts == {}
+
+
+def test_lesson_neighbours_cross_module_boundary(conn, learner_id, course_id, prediction_lesson):
+    """Önceki ve sonraki ders kimlikleri modül sınırını geçer, uçlarda boş kalır."""
+    from dokuders.api import lessons
+
+    tree = repo.get_course_tree(conn, learner_id, course_id)
+    ids = [lesson["id"] for module in tree["modules"] for lesson in module["lessons"]]
+    views = [lessons.get_lesson(course_id, lesson_id, prediction_lesson.ctx) for lesson_id in ids]
+    assert len(tree["modules"]) == 2
+    assert [view["previous_lesson_id"] for view in views] == [None, *ids[:-1]]
+    assert [view["next_lesson_id"] for view in views] == [*ids[1:], None]
 
 
 @pytest.mark.parametrize("evaluation_first, evaluation_fails", [
@@ -1290,7 +1447,7 @@ def test_f11_adaptation_reads_owner_results_and_keeps_note_out_of_showcase(
         "title": "Z dersi",
         "adaptation_note": note,
         "quizzes": [{"question": "Girdi hangisi?", "wrong_choices": ["Çıktı"], "attempts": 2, "concepts": ["Fixture"]}],
-        "exercises": [{"verdict": "Kısmen", "concepts": ["Fixture"], "misconception": "Girdi ile çıktı karıştı.", "feedback": "Girdiyi yeniden incele."}],
+        "exercises": [{"block_type": "exercise", "verdict": "Kısmen", "concepts": ["Fixture"], "misconception": "Girdi ile çıktı karıştı.", "feedback": "Girdiyi yeniden incele."}],
     }]
     view = lessons.get_lesson(course_id, lesson_id, owner_ctx)
     assert view["adaptation_note"] == note

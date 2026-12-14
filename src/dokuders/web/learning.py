@@ -123,6 +123,8 @@ class LearningState(CourseState):
 
     _visit: int = 0
     _poller: int = 0
+    # Öğrencinin her yazımında artar; izleyici yazımdan önce başlamış okumasını bununla atar.
+    _revision: int = 0
     _chat_visit: int = 0
     viewing_course: int = 0
     viewing_lesson: int = 0
@@ -156,6 +158,7 @@ class LearningState(CourseState):
     exercise_count: int = 0
     exercise_done: bool = False
     completed: bool = False
+    previous_href: str = ""
     next_href: str = ""
     generation_line: str = ""
     chat_mode: str = "normal"
@@ -198,7 +201,7 @@ class LearningState(CourseState):
         ]
         self.view_status = "course"
 
-    def _show_lesson(self, data: dict, *, feedback=None, reveal=None):
+    def _show_lesson(self, data: dict, *, feedback=None):
         """Öğrenciye açık blok ve deneme alanlarını çizime dönüştürür."""
         self.view_status = data["status"]
         self.view_title = data["title"]
@@ -208,8 +211,10 @@ class LearningState(CourseState):
         self.chat_mode = data.get("chat_mode") or "normal"
         self.view_error = data.get("error") or ""
         self.completed = data["progress"] == "completed"
-        next_id = data.get("next_lesson_id")
-        self.next_href = f"/kurs/{self.viewing_course}/ders/{next_id}" if next_id else ""
+        self.previous_href, self.next_href = (
+            f"/kurs/{self.viewing_course}/ders/{data[key]}" if data.get(key) else ""
+            for key in ("previous_lesson_id", "next_lesson_id")
+        )
         content = data["content"] or {}
         self.summary = content.get("summary", "")
         self.adaptation_note = (data.get("adaptation_note") or "").strip()
@@ -222,7 +227,7 @@ class LearningState(CourseState):
             picked = {attempt["chosen_option"] for attempt in attempts if attempt["is_correct"]}
             attempt_no = attempts[-1]["attempt_no"] if attempts else 0
             old = previous.get(index)
-            # Değerlendirme yalnız karar ve geri bildirim taşır; rubrik ve yanılgı alanları alınmaz.
+            # Kod tahmini de burada gelir. Yalnız karar, geri bildirim ve açıklama alınır; rubrik ve yanılgı alınmaz.
             exercise = data["exercise"].get(index) or {}
             blocks.append(LessonBlock(
                 index=index, kind=block["type"], markdown=block.get("markdown", ""),
@@ -242,7 +247,7 @@ class LearningState(CourseState):
                 feedback=feedback[1] if feedback and feedback[0] == index else (old.feedback if old else ""),
                 code=block.get("code", ""), language=block.get("language") or "text",
                 predict_prompt=block.get("predict_prompt", ""),
-                revealed=reveal[1] if reveal and reveal[0] == index else (old.revealed if old else ""),
+                revealed=exercise.get("explanation") or "",
                 prompt=block.get("prompt", ""), submitted=bool(exercise.get("submitted")),
                 evaluation=exercise.get("evaluation") or "none", verdict=exercise.get("verdict") or "",
                 review=exercise.get("feedback") or "",
@@ -255,7 +260,7 @@ class LearningState(CourseState):
         self.exercise_done = bool(exercise) and all(block.submitted for block in exercise)
 
     def _waiting(self) -> bool:
-        """Ders yazılırken veya bir alıştırma değerlendirilirken izlemenin sürmesi gerekir."""
+        """Ders yazılırken veya bir alıştırma ya da tahmin değerlendirilirken izlemenin sürmesi gerekir."""
         return self.view_status == "generating" or any(block.evaluation == "pending" for block in self.blocks)
 
     async def _poll_lesson(self, visit, course_id, lesson_id, identity):
@@ -263,10 +268,10 @@ class LearningState(CourseState):
         from dokuders.web.app import app
 
         async with self:
-            # shortcut: Bitmek üzere olan izleyici yeni bekleyen değerlendirmeyi kaçırabilir; sayfa yenilemesi düzeltir.
             if self._poller == visit:
                 return
             self._poller = visit
+            revision = self._revision
             session = self.router.session
             path = self.router.url.path
         started, delay = time.monotonic(), 1.5
@@ -276,11 +281,17 @@ class LearningState(CourseState):
                 async with self:
                     if self._visit != visit or self.router.url.path != path:
                         return
+                    if self._revision != revision:
+                        revision = self._revision
+                        continue
                     self._show_lesson(data)
                     load_chat = self.view_status == "ready" and self._chat_visit != visit
                     if load_chat:
                         self._chat_visit = visit
                     waiting = self._waiting()
+                    if not waiting:
+                        # Aynı kilitte bırakılır; hemen ardından gelen gönderim kendi izleyicisini başlatabilir.
+                        self._poller = 0
                 if load_chat:
                     await self._load_chat(visit, course_id, lesson_id, identity)
                 if not waiting:
@@ -319,7 +330,7 @@ class LearningState(CourseState):
 
     @rx.event(background=True)
     async def watch_lesson(self, visit: int):
-        """Gönderilen alıştırmanın değerlendirmesi bitene kadar dersi yeniler."""
+        """Gönderilen alıştırmanın veya tahminin değerlendirmesi bitene kadar dersi yeniler."""
         async with self:
             if visit != self._visit:
                 return
@@ -344,7 +355,7 @@ class LearningState(CourseState):
             self.view_title = ""
             self.view_error = ""
             self.blocks = []
-            self.next_href = ""
+            self.previous_href = self.next_href = ""
             self.working = False
             self.chat = []
             self.chat_pending = self.chat_error = self.chat_warning = ""
@@ -451,10 +462,10 @@ class LearningState(CourseState):
             result = await asyncio.to_thread(call_service, identity, operation, course_id, lesson_id, request)
             data = await asyncio.to_thread(call_service, identity, service.get_lesson, course_id, lesson_id)
             feedback = (index, result["explanation"]) if operation is service.answer_quiz else None
-            reveal = (index, result["explanation"]) if operation is service.reveal_code else None
             async with self:
                 if self._visit == visit:
-                    self._show_lesson(data, feedback=feedback, reveal=reveal)
+                    self._revision += 1
+                    self._show_lesson(data, feedback=feedback)
                     watch = self._waiting()
         except Exception as error:
             async with self:
@@ -473,7 +484,7 @@ class LearningState(CourseState):
 
     @rx.event(background=True)
     async def predict(self, lesson_id: int, index: int, form: dict[str, str]):
-        """Tahmini göndererek kod açıklamasını açar."""
+        """Tahmini değerlendirme sırasına gönderir ve kod açıklamasını açar."""
         return await self._respond(service.reveal_code, lesson_id, index, prediction=form.get("prediction", ""))
 
     @rx.event(background=True)
@@ -503,6 +514,7 @@ class LearningState(CourseState):
             return None
         finally:
             async with self:
+                self._revision += 1
                 if self._visit == visit:
                     self.working = False
         return LearningState.watch_lesson(visit)
@@ -784,7 +796,7 @@ def quiz_block(block: rx.Var[LessonBlock], choose=None, busy=None) -> rx.Compone
 
 
 def code_block(block: rx.Var[LessonBlock]) -> rx.Component:
-    """Kodu ve tahmin formunu gösterir, yanıt gelince açıklamayı açar."""
+    """Kodu ve tahmin formunu gösterir; tahmin gönderilince önce sonucunu, sonra açıklamayı açar."""
     return rx.flex(
         block_header("code-xml", "Kod"),
         rx.box(
@@ -807,11 +819,15 @@ def code_block(block: rx.Var[LessonBlock]) -> rx.Component:
         ),
         rx.text(inline_code(block.predict_prompt), weight="medium"),
         rx.cond(
-            block.revealed != "",
-            rx.callout.root(
-                rx.callout.icon(rx.icon("lightbulb", size=16)),
-                rx.box(safe_markdown(block.revealed), class_name="dd-prose", font_size="var(--font-size-2)"),
-                color_scheme="indigo", variant="surface",
+            block.submitted,
+            rx.flex(
+                evaluation_slot(block),
+                rx.callout.root(
+                    rx.callout.icon(rx.icon("lightbulb", size=16)),
+                    rx.box(safe_markdown(block.revealed), class_name="dd-prose", font_size="var(--font-size-2)"),
+                    color_scheme="indigo", variant="surface",
+                ),
+                direction="column", spacing="3",
             ),
             rx.form(rx.flex(
                 rx.el.label(rx.text("Tahminin", size="2", weight="medium"),
@@ -830,11 +846,11 @@ def code_block(block: rx.Var[LessonBlock]) -> rx.Component:
     )
 
 
-VERDICTS = {"correct": ("Doğru", "green"), "partial": ("Kısmen", "amber"), "incorrect": ("Eksik", "red")}
+VERDICTS = {"correct": ("Doğru", "green"), "partial": ("Kısmen", "amber"), "incorrect": ("Yanlış", "red")}
 
 
 def evaluation_slot(block: rx.Var[LessonBlock]) -> rx.Component:
-    """Gönderilen alıştırmanın değerlendirme durumunu, kararını ve geri bildirimini gösterir."""
+    """Gönderilen alıştırmanın veya tahminin değerlendirme durumunu, kararını ve geri bildirimini gösterir."""
     return rx.match(
         block.evaluation,
         ("pending", rx.callout.root(
@@ -1034,7 +1050,7 @@ def chat_panel() -> rx.Component:
                               loading=state.chat_busy, disabled=state.chat_busy),
                     direction="column", spacing="2",
                 ),
-                key=state.chat.length().to_string(),
+                key=f"{state.viewing_lesson}-{state.chat.length()}",
                 on_submit=lambda form: LearningState.send_chat(LearningState.viewing_lesson, form),
             ),
             direction="column", spacing="3",
@@ -1044,22 +1060,36 @@ def chat_panel() -> rx.Component:
 
 
 def completion_banner() -> rx.Component:
-    """Ders bitince kutlama ve sonraki derse geçiş."""
+    """Ders bitince kutlar; sonraki derse `lesson_nav` geçirir, son dersten kursa dönülür."""
     state = LearningState
     return rx.cond(state.completed, rx.callout.root(
         rx.callout.icon(rx.icon("trophy", size=18)),
         rx.flex(
             rx.text("Ders tamamlandı", weight="bold", size="3"),
-            rx.cond(
-                state.next_href != "",
-                link_button("Sonraki ders", state.next_href, trailing="arrow-right", color_scheme="green",
-                            width="fit-content"),
-                link_button("Kursa dön", f"/kurs/{state.viewing_course}", variant="soft", color_scheme="green",
-                            width="fit-content"),
-            ),
+            rx.cond(state.next_href == "", link_button(
+                "Kursa dön", f"/kurs/{state.viewing_course}", variant="soft", color_scheme="green", width="fit-content",
+            )),
             direction="column", spacing="2",
         ),
         color_scheme="green", variant="surface", size="3", role="status",
+    ))
+
+
+def lesson_nav() -> rx.Component:
+    """Önceki ve sonraki derse geçirir; bağlantılar yalnız ders yüklüyken dolu olduğu için başka durumda çizilmez."""
+    state = LearningState
+    return rx.cond((state.previous_href != "") | (state.next_href != ""), rx.el.nav(
+        rx.flex(
+            rx.cond(state.previous_href != "", link_button(
+                "Önceki ders", state.previous_href, icon="arrow-left", variant="soft", color_scheme="gray", size="3",
+            )),
+            rx.cond(state.next_href != "", link_button(
+                "Sonraki ders", state.next_href, trailing="arrow-right", size="3", margin_left="auto",
+                variant=rx.cond(state.completed, "solid", "soft"),
+            )),
+            spacing="3", wrap="wrap",
+        ),
+        aria_label="Dersler arası geçiş",
     ))
 
 
@@ -1149,6 +1179,7 @@ def lesson_page() -> rx.Component:
                     href=f"/kurs/{state.viewing_course}", size="2",
                 )),
                 lesson_body(),
+                lesson_nav(),
                 direction="column", spacing="4", min_width="0",
             ),
             rx.box(

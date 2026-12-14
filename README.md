@@ -5,7 +5,7 @@
 [![CI](https://github.com/cemalcici/dokuders/actions/workflows/ci.yml/badge.svg)](https://github.com/cemalcici/dokuders/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-dokuders turns official technical documentation into a personal course. You say what you want to learn; it reads the documentation (dbt, Apache Spark, PySpark, Apache Airflow), shows what the docs cover and what they do not, proposes a curriculum for your approval and writes source-linked lessons with quizzes, code prediction blocks and exercises. It learns how you learn and adapts the next lesson.
+dokuders turns official technical documentation into a personal course. You say what you want to learn; it reads the documentation (dbt, Apache Spark, PySpark, Apache Airflow, GitHub Actions, Apache Kafka, LangChain, LangGraph, Deep Agents, FastAPI, FastMCP, Jinja), shows what the docs cover and what they do not, proposes a curriculum for your approval and writes source-linked lessons with quizzes, code prediction blocks and exercises. It learns how you learn and adapts the next lesson.
 
 It is a self-hosted, single-user application: you run it on your own machine or server, protect it with an owner password and pay for model calls with your own [OpenRouter](https://openrouter.ai) key.
 
@@ -20,7 +20,7 @@ Documentation: **<https://dokuders.cemalcici.com>**
 3. **Curriculum.** At most 5 modules × 4 lessons. Every topic in the scope report goes either into a lesson or into "next steps"; nothing is dropped silently.
 4. **Your approval.** Approve it or ask for changes (up to three proposals per design run).
 5. **Lessons.** Explanation, quiz, "predict the output" code block and an exercise, each tied to a documentation passage.
-6. **Evaluator.** Exercise answers are graded against a rubric.
+6. **Evaluator.** Exercise answers are graded against a rubric, code predictions against the expected result.
 7. **Lesson chat.** Ask about the lesson; while the exercise is open, the chat only gives hints.
 8. **Learner profile.** An event log, a reflector that writes evidence-backed observations, a "How I know you" panel where you can correct them, and adaptation of the next lesson.
 9. **Learning path.** Goals that span several tools become a path of single-source courses; stages you have already completed are skipped.

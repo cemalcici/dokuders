@@ -34,10 +34,10 @@ Bir derste şunlar vardır:
 
 - Doküman sayfalarına bağlantılı **anlatım** blokları.
 - **Quiz** soruları. Gerekçe seçimden sonra görünür; doğru şık yalnız doğru cevap verince açıklanır.
-- **Çıktıyı tahmin et** kod blokları: tahminini yaz, sonra açıklama açılır. Kod hiçbir zaman çalıştırılmaz.
-- Açık uçlu bir **alıştırma**. Değerlendirici onu bir rubriğe göre (doğru, kısmen, eksik) geri bildirimle değerlendirir. Değerlendirme başarısız olursa yeniden dene; cevabın kayıtlı kalır.
+- **Çıktıyı tahmin et** kod blokları: tahminini yaz, sonra açıklama açılır. Değerlendirici tahminini açıklamayla karşılaştırıp doğru, kısmen ya da yanlış olduğunu söyler. Kod hiçbir zaman çalıştırılmaz.
+- Açık uçlu bir **alıştırma**. Değerlendirici onu bir rubriğe göre (doğru, kısmen, yanlış) geri bildirimle değerlendirir. Değerlendirme başarısız olursa yeniden dene; cevabın kayıtlı kalır.
 
-Bütün quizler doğru cevaplanıp alıştırma gönderilince ders tamamlanır.
+Bütün quizler doğru cevaplanıp alıştırma gönderilince ders tamamlanır. Kod tahminleri dersin tamamlanmasını etkilemez.
 
 ## 5. Ders sohbeti
 
@@ -45,7 +45,7 @@ Her dersin bir sohbeti (**Ders sohbeti**) vardır. Cevaplar kurs sayfalarından,
 
 ## 6. Profilin
 
-**Seni nasıl tanıyorum** (`/profil`) quiz ve alıştırma cevaplarından hesaplanan kavram hakimiyetini ve yansıtıcının gözlemlerini, her birini dayandığı cevaplara bağlı olarak gösterir. Bir gözlemi düzelt ya da kaldır; kaldırılan gözlem kaldırılmış kalır. Sonraki ders bu profili okur ve neyi uyarladığını bir uyarlama notuna yazar.
+**Seni nasıl tanıyorum** (`/profil`) quiz cevaplarından, kod tahminlerinden ve alıştırma cevaplarından hesaplanan kavram hakimiyetini ve yansıtıcının gözlemlerini, her birini dayandığı cevaplara bağlı olarak gösterir. Bir gözlemi düzelt ya da kaldır; kaldırılan gözlem kaldırılmış kalır. Sonraki ders bu profili okur ve neyi uyarladığını bir uyarlama notuna yazar.
 
 ## 7. Öğrenme rotaları
 

@@ -34,10 +34,10 @@ A lesson contains:
 
 - **Explanation** blocks with links to their documentation pages.
 - **Quiz** questions. The reason appears after you choose; the correct option is revealed only when you answer correctly.
-- **Predict the output** code blocks: write your prediction, then the explanation opens. Code is never executed.
+- **Predict the output** code blocks: write your prediction, then the explanation opens. The evaluator compares your prediction with the explanation and marks it correct, partial or incorrect. Code is never executed.
 - An **exercise** with an open answer. The evaluator grades it against a rubric (correct, partial, incorrect) with feedback. If evaluation fails, retry it; your answer is kept.
 
-The lesson is complete when every quiz is answered correctly and the exercise is submitted.
+The lesson is complete when every quiz is answered correctly and the exercise is submitted. Code predictions do not affect completion.
 
 ## 5. Lesson chat
 
@@ -45,7 +45,7 @@ Every lesson has a chat (**Ders sohbeti**). Answers come from the course's pages
 
 ## 6. Your profile
 
-**Seni nasıl tanıyorum** (how I know you, `/profil`) shows concept mastery computed from your quiz and exercise answers, and the reflector's observations, each linked to the answers it is based on. Correct an observation or remove it; a removed observation stays removed. The next lesson reads this profile and records what it adapted in an adaptation note.
+**Seni nasıl tanıyorum** (how I know you, `/profil`) shows concept mastery computed from your quiz answers, code predictions and exercise answers, and the reflector's observations, each linked to the answers it is based on. Correct an observation or remove it; a removed observation stays removed. The next lesson reads this profile and records what it adapted in an adaptation note.
 
 ## 7. Learning paths
 

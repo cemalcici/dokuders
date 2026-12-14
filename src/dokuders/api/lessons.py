@@ -45,6 +45,7 @@ from dokuders.api.learner import (
 from dokuders.db import repo
 from dokuders.lessons.schemas import (
     VERDICT_LABELS,
+    Block,
     CodeBlock,
     ExerciseBlock,
     LessonContent,
@@ -129,7 +130,7 @@ def _recover_interrupted(conn, ctx, lesson):
 
 
 def _previous_lesson_results(conn, ctx, earlier) -> list[dict]:
-    """Önceki derslerin son iki kullanılabilir quiz ve alıştırma sonucunu çıkarır.
+    """Sonucu olan son iki önceki dersin quiz, kod tahmini ve alıştırma sonuçlarını çıkarır.
 
     Yazar, sonuçları önceki derste uygulanan yöntemle birlikte değerlendirebilir.
     Sonuç özeti yalnız ders yazarının girdisine eklenir.
@@ -184,8 +185,9 @@ def _previous_lesson_results(conn, ctx, earlier) -> list[dict]:
                     misconception = misconceptions.get(index)
                     block = content.blocks[index] if index < len(content.blocks) else None
                     exercises.append({
+                        "block_type": getattr(block, "type", None),
                         "verdict": VERDICT_LABELS[item["verdict"]],
-                        # Öğretme notu kuralı alıştırmayı kavrama bağlayabilsin diye bloğun ölçtüğü terimler.
+                        # Öğretme notu kuralı sonucu kavrama bağlayabilsin diye bloğun ölçtüğü terimler.
                         "concepts": list(getattr(block, "concepts", None) or [])[:8],
                         "misconception": (misconception[:300] or None) if isinstance(misconception, str) else None,
                         "feedback": (item["feedback"] or "")[:350],
@@ -586,7 +588,7 @@ def delete_course(course_id: int, ctx: LearnerContext) -> None:
                 raise HTTPException(409, "Kurs görüşmesi sürüyor. Bitince tekrar dene.")
 
             ids = set(lesson_ids)
-            # Alıştırma gönderimi bu kilidi veritabanı kilitlerinden sonra alır.
+            # Alıştırma ve tahmin gönderimi bu kilidi veritabanı kilitlerinden sonra alır.
             with _design_workers_lock:
                 working = course_id in _design_workers or any(
                     isinstance(job, tuple) and job[0] in {"lesson", "evaluation"} and job[1] in ids
@@ -650,7 +652,9 @@ def get_lesson(course_id: int, lesson_id: int, ctx: CurrentLearner) -> dict:
         ctx: Kimliği doğrulanmış sahibin bağlamı.
 
     Returns:
-        Cevap anahtarı çıkarılmış içerik, denemeler, ilerleme ve uyarlama notu.
+        Cevap anahtarı çıkarılmış içerik, denemeler, alıştırma ve kod tahmini
+        değerlendirmeleri, ilerleme, uyarlama notu ve komşu derslerin kimlikleri.
+        Kod açıklaması yalnız tahmini gönderilmiş bloğun değerlendirmesine eklenir.
 
     Raises:
         HTTPException: Ders bulunamazsa veya hazır dersin içeriği yoksa.
@@ -674,9 +678,12 @@ def get_lesson(course_id: int, lesson_id: int, ctx: CurrentLearner) -> dict:
                 evaluations = repo.get_exercise_evaluations(conn, ctx.learner_id, lesson_id)
                 exercise = {
                     i: evaluations.get(i, {"submitted": False, "evaluation": "none", "verdict": None, "feedback": None})
-                    for i, block in enumerate(stored.blocks) if block.type == "exercise"
+                    for i, block in enumerate(stored.blocks) if block.type in {"exercise", "code"}
                 }
                 for i, state in exercise.items():
+                    block = stored.blocks[i]
+                    if state["submitted"] and isinstance(block, CodeBlock):
+                        state["explanation"] = block.explanation
                     if state["evaluation"] == "pending" and _recover_evaluation(conn, ctx, lesson_id, i):
                         state["evaluation"] = "failed"
                 if progress == "completed" and lesson.get("reflection_claimed") and not lesson.get("reflection_finished"):
@@ -700,6 +707,7 @@ def get_lesson(course_id: int, lesson_id: int, ctx: CurrentLearner) -> dict:
         "adaptation_note": lesson.get("adaptation_note"),
         "generation_progress": entries[-1]["text"] if entries and status == "generating" else "",
         "error": lesson["generation_error"] if status == "failed" else None,
+        "previous_lesson_id": lessons[index - 1][1]["id"] if index else None,
         "next_lesson_id": lessons[index + 1][1]["id"] if index + 1 < len(lessons) else None,
     }
 
@@ -782,34 +790,56 @@ def answer_quiz(course_id: int, lesson_id: int, request: QuizRequest, ctx: Curre
 
 @router.post("/{course_id}/lessons/{lesson_id}/code-reveal")
 def reveal_code(course_id: int, lesson_id: int, request: PredictionRequest, ctx: CurrentLearner) -> dict:
-    """İlk tahmini günlüğe yazar ve kodun açıklamasını açar."""
-    with _interaction(ctx, course_id, lesson_id) as (conn, content):
-        if request.block_index >= len(content.blocks) or not isinstance(content.blocks[request.block_index], CodeBlock):
-            raise HTTPException(422, "Geçerli bir kod bloğu seç.")
-        if not repo.has_code_prediction(conn, ctx.learner_id, lesson_id, request.block_index):
-            repo.log_event(
-                conn, ctx.learner_id, "code_prediction", request.model_dump(),
-                course_id=course_id, lesson_id=lesson_id,
-            )
-        return {"explanation": content.blocks[request.block_index].explanation}
+    """İlk tahmini değerlendirmeye gönderir ve kodun açıklamasını hemen açar."""
+    block = _submit_answer(ctx, course_id, lesson_id, request.block_index, request.prediction, CodeBlock)
+    return {"explanation": block.explanation}
 
 
 @router.post("/{course_id}/lessons/{lesson_id}/exercise")
 def submit_exercise(course_id: int, lesson_id: int, request: ExerciseRequest, ctx: CurrentLearner) -> dict:
-    """İlk cevabı commit eder ve değerlendiriciyi arka planda başlatır."""
-    index = request.block_index
+    """İlk alıştırma cevabını değerlendirmeye gönderir ve ders bitişini denetler."""
+    _submit_answer(ctx, course_id, lesson_id, request.block_index, request.answer, ExerciseBlock)
+    return {"status": "submitted", "note": _EXERCISE_NOTE}
+
+
+def _submit_answer(
+    ctx, course_id, lesson_id, index, answer, block_type: type[ExerciseBlock] | type[CodeBlock],
+) -> Block:
+    """İlk cevabı commit eder ve değerlendiriciyi arka planda başlatır.
+
+    Sonraki cevaplar kaydedilmez. Boş iş yeri yoksa cevap korunur ve
+    değerlendirme yeniden denenebilir duruma geçer.
+
+    Args:
+        ctx: Cevabı gönderen sahibin model ayarları.
+        course_id: Dersin kursu.
+        lesson_id: Bloğu içeren ders.
+        index: Cevaplanan bloğun indeksi.
+        answer: Açık uçlu cevap veya kod tahmini.
+        block_type: İsteğin kabul ettiği tek blok türü.
+
+    Returns:
+        Cevabın ait olduğu doğrulanmış blok.
+
+    Raises:
+        HTTPException: Blok istenen türde değilse, ders hazır değilse veya model bütçesi doluysa.
+    """
     job = _evaluation_job(lesson_id, index)
     reserved = False
     try:
-        with _interaction(ctx, course_id, lesson_id, check_completion=True) as (conn, content):
-            _exercise_block(content, index)
+        # Dersin bitişi tahminlere bağlı değildir.
+        with _interaction(ctx, course_id, lesson_id, check_completion=block_type is ExerciseBlock) as (conn, content):
+            block = _answer_block(content, index, block_type)
             _, submitted, _ = repo.get_lesson_activity(conn, ctx.learner_id, lesson_id)
             if index in submitted:
-                return {"status": "submitted", "note": _EXERCISE_NOTE}
+                return block
             limit_model_operation(ctx)
-            repo.add_exercise_submission(
-                conn, ctx.learner_id, lesson_id, index, request.answer,
-            )
+            repo.add_exercise_submission(conn, ctx.learner_id, lesson_id, index, answer)
+            if block_type is CodeBlock:
+                repo.log_event(
+                    conn, ctx.learner_id, "code_prediction", {"block_index": index, "prediction": answer},
+                    course_id=course_id, lesson_id=lesson_id,
+                )
             reserved = _reserve_evaluation(job)
             if not reserved:
                 repo.set_exercise_evaluation(conn, ctx.learner_id, lesson_id, index, "failed")
@@ -819,14 +849,14 @@ def submit_exercise(course_id: int, lesson_id: int, request: ExerciseRequest, ct
         raise
     if reserved:
         _start_evaluation(ctx, course_id, lesson_id, index)
-    return {"status": "submitted", "note": _EXERCISE_NOTE}
+    return block
 
 
-def _exercise_block(content, index) -> ExerciseBlock:
-    """Yalnız aralıktaki alıştırma bloklarını kabul eder."""
-    if 0 <= index < len(content.blocks) and isinstance(content.blocks[index], ExerciseBlock):
+def _answer_block(content, index, block_type=(ExerciseBlock, CodeBlock)) -> ExerciseBlock | CodeBlock:
+    """Yalnız aralıktaki ve istenen türdeki açık uçlu cevap bloklarını kabul eder."""
+    if 0 <= index < len(content.blocks) and isinstance(content.blocks[index], block_type):
         return content.blocks[index]
-    raise HTTPException(422, "Geçerli bir alıştırma bloğu seç.")
+    raise HTTPException(422, f"Geçerli bir {'kod' if block_type is CodeBlock else 'alıştırma'} bloğu seç.")
 
 
 def _evaluation_job(lesson_id, block_index):
@@ -876,26 +906,26 @@ def evaluate_exercise(ctx: LearnerContext, course_id: int, lesson_id: int, block
 
     Args:
         ctx: Cevabı gönderen sahibin model ayarları.
-        course_id: Alıştırmanın kaynak koleksiyonunu belirleyen kurs.
-        lesson_id: Alıştırmanın dersi.
-        block_index: Değerlendirilecek alıştırmanın blok indeksi.
+        course_id: Bloğun kaynak koleksiyonunu belirleyen kurs.
+        lesson_id: Bloğun dersi.
+        block_index: Değerlendirilecek alıştırmanın veya kod bloğunun indeksi.
     """
     try:
         with learner_connection(ctx) as conn:
             tree = repo.get_course_tree(conn, ctx.learner_id, course_id)
             _locate(tree, lesson_id)
             content = repo.get_lesson_content(conn, ctx.learner_id, lesson_id)
-            exercise = _exercise_block(content, block_index)
+            block = _answer_block(content, block_index)
             submission = repo.get_pending_exercise_answer(
                 conn, ctx.learner_id, lesson_id, block_index,
             )
             if submission is None:
                 return
             submission_id, answer = submission
-            sources = exercise_sources(conn, tree["embedding_model"], exercise)
+            sources = exercise_sources(conn, tree["embedding_model"], block)
             with traced_for(ctx):
                 model = make_llm(replace(ctx, llm_model=tree["llm_model"] or ctx.llm_model))
-                result = assess(model, exercise, sources, answer)
+                result = assess(model, block, sources, answer)
             # Değerlendirme ve olayı ders kilidi altında yazılır, bitiş kararı aynı kaydı görür.
             with _interaction(ctx, course_id, lesson_id, check_evaluation=True) as (writer, _):
                 repo.save_exercise_feedback(
@@ -907,7 +937,7 @@ def evaluate_exercise(ctx: LearnerContext, course_id: int, lesson_id: int, block
             except Exception as error:
                 logger.warning("Öğrenci modeli yenilenemedi (%s).", type(error).__name__)
     except Exception as error:
-        logger.warning("Alıştırma değerlendirilemedi (%s).", type(error).__name__)
+        logger.warning("Cevap değerlendirilemedi (%s).", type(error).__name__)
         _fail_evaluation(ctx, course_id, lesson_id, block_index)
 
 
@@ -917,7 +947,7 @@ def retry_evaluation(ctx: LearnerContext, course_id: int, lesson_id: int, block_
     reserved = False
     try:
         with _interaction(ctx, course_id, lesson_id) as (conn, content):
-            _exercise_block(content, block_index)
+            _answer_block(content, block_index)
             _recover_evaluation(conn, ctx, lesson_id, block_index)
             if not repo.set_exercise_evaluation(
                 conn, ctx.learner_id, lesson_id, block_index, "pending",
@@ -938,7 +968,7 @@ def retry_evaluation(ctx: LearnerContext, course_id: int, lesson_id: int, block_
 
 @router.post("/{course_id}/lessons/{lesson_id}/exercise/{block_index}/evaluate", status_code=202)
 def post_retry_evaluation(course_id: int, lesson_id: int, block_index: int, ctx: CurrentLearner) -> dict:
-    """Başarısız alıştırma değerlendirmesi için arka plan işi başlatır."""
+    """Başarısız alıştırma veya tahmin değerlendirmesi için arka plan işi başlatır."""
     return retry_evaluation(ctx, course_id, lesson_id, block_index)
 
 
@@ -971,9 +1001,11 @@ def chat_send(ctx: LearnerContext, course_id: int, lesson_id: int, message: str)
                     raise HTTPException(409, "Ders içeriği bulunamadı.")
                 _, submitted, _ = repo.get_lesson_activity(conn, ctx.learner_id, lesson_id)
                 mode = _chat_mode(content, submitted)
+                # Kod tahminleri de gönderimdir, sohbet bağlamı yalnız alıştırmayı taşır.
+                exercises = [index for index in submitted if content.blocks[index].type == "exercise"]
                 submission = repo.get_exercise_submission(
-                    conn, ctx.learner_id, lesson_id, min(submitted),
-                ) if mode == "normal" and submitted else None
+                    conn, ctx.learner_id, lesson_id, min(exercises),
+                ) if mode == "normal" and exercises else None
                 limit_model_operation(ctx)
                 repo.record_chat_question(conn, ctx.learner_id, lesson_id, message)
         except repo.LessonConflict as error:

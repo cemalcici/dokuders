@@ -49,7 +49,7 @@ def _event_summary(event: dict) -> str:
     if kind == "exercise_feedback":
         verdict = VERDICT_LABELS.get(_short(data.get("verdict")), "Değerlendirildi")
         # Değerlendiricinin serbest metni eski olaylarda da rubriği alıntılayabilir.
-        return f"Alıştırma: {verdict}"
+        return f"{'Kod tahmini' if data.get('block_type') == 'code' else 'Alıştırma'}: {verdict}"
     if kind == "grilling_answer":
         return f"Grilling cevabı: {_short(data.get('answer'))}"
     if kind == "chat_question":

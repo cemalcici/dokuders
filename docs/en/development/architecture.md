@@ -40,12 +40,12 @@ stateDiagram-v2
 
 - Grilling and design run as LangGraph graphs with a PostgreSQL checkpointer. `ask_learner` and `propose_curriculum` call `interrupt()`; the answer or decision arrives in a separate request and the graph resumes from the checkpoint.
 - Approval saves the scope report and curriculum in one transaction. Ingestion fetches each page through MCP, chunks it and embeds it; pages already in the collection are shared, and a retry skips finished pages.
-- Lessons are written on demand. Each lesson stores its blocks as one JSON document validated by Pydantic; quiz attempts and exercise submissions reference blocks by index.
+- Lessons are written on demand. Each lesson stores its blocks as one JSON document validated by Pydantic; quiz attempts and exercise and code prediction submissions reference blocks by index.
 
 ## Learner model
 
 1. Every meaningful action appends a row to `learning_events`.
-2. `refresh_learner_model` (in `memory.py`) is the only writer of the learner model. It replays new events in order: quiz and exercise results update concept mastery; learner corrections are applied.
+2. `refresh_learner_model` (in `memory.py`) is the only writer of the learner model. It replays new events in order: quiz, code prediction and exercise results update concept mastery; learner corrections are applied.
 3. When a lesson is complete and its exercise evaluated, the reflector reads recent events and proposes observation changes. Each must cite event ids; code rejects those that do not.
 4. The lesson writer reads mastery, observations, the previous lesson's results and adaptation note, and records an `adaptation_note` for the next lesson.
 

@@ -47,6 +47,10 @@ description: Dokümandaki bir kod parçasını neredeyse aynen alıp "çalışt�
 - `explanation` cevabı açıklar ve gerekçesini parçaya dayandırır ("Dokümana göre ...").
 - Kod hiç çalıştırılmaz. "Çalıştırdım", "çıktı şuydu" deme; uydurma çıktı, hata mesajı ya da
   satır numarası yazma.
+- Tahmin, `explanation` beklenen sonuç sayılarak değerlendirilir: `predict_prompt`'un istediği
+  her kısmın cevabı `explanation`'da açıkça yer alsın.
+- `concepts`: tahminin ölçtüğü 1-2 terim, `glossary`'deki `term` değerleriyle aynen. Sözlükte
+  olmayan terimi yazma.
 
 ## Kaynak
 
@@ -65,3 +69,4 @@ Hedef: "Pytest ile bir DataFrame dönüşüm fonksiyonunu test etmek".
 - `predict_prompt`: "Test fonksiyonu SparkSession'ı nereden alıyor?" ya da parça farklı iki
   DataFrame karşılaştırıyorsa "Bu test geçer mi, neden?"
 - `explanation`: dokümanın fixture ve `assertDataFrameEqual` hakkında söylediğine dayanan cevap.
+- `concepts`: `["Pytest"]`, sözlükte bu yazımla varsa.

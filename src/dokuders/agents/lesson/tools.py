@@ -197,7 +197,7 @@ def submit_lesson(
             if 5 * sum(line in evidence for line in code) < 4 * len(code):
                 return f"{index}. bloktaki kod satırlarının en az %80'i kendi kaynaklarında geçmeli."
         # shortcut: Eski boş sözlükler ders teslimini engellemez, sözlük doldurulunca üyelik denetlenir.
-        if glossary and isinstance(block, (QuizBlock, ExerciseBlock)) and any(
+        if glossary and isinstance(block, (QuizBlock, CodeBlock, ExerciseBlock)) and any(
             concept.casefold() not in glossary for concept in block.concepts
         ):
             return f"{index}. blok için yalnız kurs sözlüğündeki kavramları kullan."
@@ -243,5 +243,5 @@ def submit_lesson(
 
 submit_lesson.handle_validation_error = explain_errors(
     "Ders şemasını düzelt: anlatımla başla, her bloğa kaynak ekle ve alanları beklenen türde doldur. "
-    "Quiz için 3–4 seçenek ve geçerli bir doğru indeks, quiz ve alıştırma için sözlük kavramları kullan."
+    "Quiz için 3–4 seçenek ve geçerli bir doğru indeks, quiz, kod ve alıştırma için sözlük kavramları kullan."
 )

@@ -25,7 +25,7 @@ def lesson_data():
             {"type": "quiz", "question": "Nasıl?", "options": [OPTION, OPTION | {"text": "İkinci"}, OPTION | {"text": "Üçüncü"}],
              "correct_option": 0, "concepts": ["fixture"], "sources": [SOURCE]},
             {"type": "code", "language": "python", "code": "x1 = 1\nx2 = 2\nx3 = 3\nx4 = 4\nx6 = 6",
-             "predict_prompt": "Ne olur?", "explanation": "Sonuç saklanır.", "sources": [SOURCE]},
+             "predict_prompt": "Ne olur?", "explanation": "Sonuç saklanır.", "concepts": ["Fixture"], "sources": [SOURCE]},
             {"type": "exercise", "prompt": "Bir örnek yaz.", "rubric": "- Veriyi hazırla.\n- Testte kullan.",
              "concepts": ["Fixture"], "sources": [SOURCE]},
         ],
@@ -34,7 +34,7 @@ def lesson_data():
 
 @pytest.mark.parametrize(("rule", "message"), [
     (1, "kaynak"), (2, "kod"), (3, "%80"), (4, "sözlüğ"),
-    (5, "seçenek"), (6, "rubrik"), (7, "600"),
+    (5, "seçenek"), (6, "rubrik"), (7, "600"), (8, "3. blok için yalnız kurs sözlüğ"),
 ])
 def test_submit_validation(rule, message):
     """Her kurala uyan dersi kabul eder ve kural tek başına bozulunca düzeltme ister."""
@@ -54,6 +54,8 @@ def test_submit_validation(rule, message):
         blocks[2]["sources"] = [{"url": EARLIER, "heading": "Diğer"}]
     elif rule == 4:
         blocks[1]["concepts"] = ["Bilinmiyor"]
+    elif rule == 8:
+        blocks[2]["concepts"] = ["Bilinmiyor"]
     elif rule == 5:
         blocks[1]["options"].pop()
     elif rule == 6:
@@ -487,9 +489,8 @@ def test_lesson_routes_and_completion(runtime_db, monkeypatch):
     monkeypatch.setattr(lessons.memory, "refresh_learner_model", lambda *a, **kw: refreshed.append(a[2]))
     monkeypatch.setattr(lessons.repo, "add_exercise_submission", lambda *a, **kw: submitted.add(a[-2]))
     monkeypatch.setattr(lessons.repo, "get_exercise_evaluations", lambda *a, **kw: {})
-    monkeypatch.setattr(lessons, "_start_evaluation", lambda *a: lessons._release_background_job(("evaluation", 18, 3)))
+    monkeypatch.setattr(lessons, "_start_evaluation", lambda *a: lessons._release_background_job(("evaluation", *a[-2:])))
     monkeypatch.setattr(lessons.repo, "log_event", lambda *a, **kw: events.append((a[-2], a[-1], kw)))
-    monkeypatch.setattr(lessons.repo, "has_code_prediction", lambda *a, **kw: bool(events), raising=False)
 
     def record(conn, learner_id, lesson_id, index, choice, **kwargs):
         """Denemeleri hafızada kaydeder ve doğru denemeden sonraki seçimi reddeder."""
@@ -511,7 +512,7 @@ def test_lesson_routes_and_completion(runtime_db, monkeypatch):
     loaded = client.get(path).json()
     assert loaded["progress"] == "in_progress" and loaded["next_lesson_id"] == 4
     assert loaded["attempts"] == {"1": []} and loaded["exercise"] == {
-        "3": {"submitted": False, "evaluation": "none", "verdict": None, "feedback": None},
+        key: {"submitted": False, "evaluation": "none", "verdict": None, "feedback": None} for key in ("2", "3")
     }
     assert all(key not in str(loaded["content"]) for key in ("correct_option", "rubric", "Sonuç saklanır."))
     assert client.post(f"{path}/code-reveal", json={"block_index": 2, "prediction": "  "}).status_code == 422
@@ -616,7 +617,6 @@ def test_code_prediction_records_only_first_attempt_per_block(runtime_db, monkey
         """Gerçek log_event yazısının PostgreSQL parametrelerini yakalar."""
         if "SELECT payload" in sql:
             assert args == (42, 18)
-            return iter({"payload": row[2].obj} for row in stored)
         assert "INSERT INTO learning_events" in sql
         stored.append(args)
         return SimpleNamespace(fetchone=lambda: {"id": 1})
@@ -628,7 +628,11 @@ def test_code_prediction_records_only_first_attempt_per_block(runtime_db, monkey
     monkeypatch.setattr(lessons.repo, "_owned_lesson", lambda *a, **kw: {"course_id": 7})
     content = LessonContent.model_validate(lesson_data())
     content.blocks.append(content.blocks[2])
+    submitted, started = set(), []
     monkeypatch.setattr(lessons.repo, "get_lesson_content", lambda *a, **kw: content)
+    monkeypatch.setattr(lessons.repo, "get_lesson_activity", lambda *a: ({}, submitted, "in_progress"))
+    monkeypatch.setattr(lessons.repo, "add_exercise_submission", lambda *a: submitted.add(a[-2]))
+    monkeypatch.setattr(lessons, "_start_evaluation", lambda *a: started.append(a[-1]))
     request = lessons.PredictionRequest(block_index=2, prediction=marker)
     assert lessons.reveal_code(7, 18, request, ctx) == {"explanation": "Sonuç saklanır."}
     assert lessons.reveal_code(7, 18, request.model_copy(update={"prediction": "Sonraki"}), ctx) == {
@@ -643,6 +647,7 @@ def test_code_prediction_records_only_first_attempt_per_block(runtime_db, monkey
     assert lessons.reveal_code(7, 18, other, ctx) == {"explanation": "Sonuç saklanır."}
     assert len(stored) == 2
     assert stored[1][2].obj == other.model_dump()
+    assert started == [2, 4]
 
 
 def test_interrupted_generation_can_be_retried(runtime_db, monkeypatch):

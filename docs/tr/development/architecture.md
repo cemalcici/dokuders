@@ -40,12 +40,12 @@ stateDiagram-v2
 
 - Grilling ve tasarım, PostgreSQL checkpointer'lı LangGraph grafikleri olarak çalışır. `ask_learner` ve `propose_curriculum` `interrupt()` çağırır; cevap ya da karar ayrı bir istekle gelir ve grafik checkpoint'ten devam eder.
 - Onay, kapsam raporunu ve müfredatı tek işlemde kaydeder. Yükleme her sayfayı MCP üzerinden indirir, parçalar ve embed eder; collection'da zaten olan sayfalar paylaşılır, yeniden deneme bitmiş sayfaları atlar.
-- Dersler istendiğinde yazılır. Her ders bloklarını Pydantic ile doğrulanan tek bir JSON belgesi olarak saklar; quiz denemeleri ve alıştırma gönderimleri bloklara indeksle bağlanır.
+- Dersler istendiğinde yazılır. Her ders bloklarını Pydantic ile doğrulanan tek bir JSON belgesi olarak saklar; quiz denemeleri ile alıştırma ve kod tahmini gönderimleri bloklara indeksle bağlanır.
 
 ## Öğrenen modeli
 
 1. Anlamlı her eylem `learning_events`'e bir satır ekler.
-2. `refresh_learner_model` (`memory.py`) öğrenen modelinin tek yazarıdır. Yeni olayları sırayla yeniden oynatır: quiz ve alıştırma sonuçları kavram hakimiyetini günceller; öğrenen düzeltmeleri uygulanır.
+2. `refresh_learner_model` (`memory.py`) öğrenen modelinin tek yazarıdır. Yeni olayları sırayla yeniden oynatır: quiz, kod tahmini ve alıştırma sonuçları kavram hakimiyetini günceller; öğrenen düzeltmeleri uygulanır.
 3. Bir ders tamamlanıp alıştırması değerlendirilince yansıtıcı son olayları okur ve gözlem değişiklikleri önerir. Her biri olay kimliği göstermelidir; göstermeyenleri kod reddeder.
 4. Ders yazarı hakimiyeti, gözlemleri, önceki dersin sonuçlarını ve uyarlama notunu okur ve sonraki ders için bir `adaptation_note` kaydeder.
 

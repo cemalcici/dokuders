@@ -18,6 +18,7 @@ from psycopg.types.json import Jsonb
 from dokuders.learners import BackgroundSummary
 from dokuders.lessons.schemas import (
     Block,
+    CodeBlock,
     CourseBrief,
     Curriculum,
     ExerciseBlock,
@@ -824,7 +825,7 @@ def save_lesson_content(
 
     Raises:
         LookupError: İstenen kayıt öğrenciye ait değilse veya bulunamazsa.
-        ValueError: Derse ait quiz denemesi veya alıştırma cevabı varsa.
+        ValueError: Derse ait quiz denemesi, kod tahmini veya alıştırma cevabı varsa.
     """
     # Müfredat işlemleriyle aynı kilit sırasını koru, sonra yanıt yazılarını bekle.
     with (conn.transaction() if conn.autocommit else nullcontext()):
@@ -842,7 +843,7 @@ def save_lesson_content(
             (Jsonb(data), adaptation_note, lesson_id),
         )
         if updated.rowcount == 0:
-            raise ValueError("Quiz denemesi veya alıştırma cevabı olan dersin içeriği değiştirilemez.")
+            raise ValueError("Quiz denemesi, kod tahmini veya alıştırma cevabı olan dersin içeriği değiştirilemez.")
         _touch_course(conn, course_id)
 
 
@@ -915,8 +916,9 @@ def set_lesson_status(
 def _read_lesson_content(data: dict) -> LessonContent:
     """Ders içeriğini açar ve eski dersleri eksik kavram alanlarıyla doğrular.
 
-    F06'nın ilk sürümü kavram eşlemesi kaydetmiyordu. Aynı bloklar
-    okunabilir ve cevaplanabilir, ancak terim kanıtı üretilmez.
+    F06'nın ilk sürümü kavram eşlemesi kaydetmiyordu, kod blokları ise
+    tahminler değerlendirilmeye başlayana kadar kavram taşımıyordu. Aynı
+    bloklar okunabilir ve cevaplanabilir, ancak terim kanıtı üretilmez.
 
     Args:
         data: PostgreSQL'de saklanan ders JSON değeri.
@@ -931,7 +933,7 @@ def _read_lesson_content(data: dict) -> LessonContent:
     if isinstance(data, dict) and isinstance(data.get("blocks"), list):
         blocks = [
             {"concepts": [], **block}
-            if isinstance(block, dict) and block.get("type") in ("quiz", "exercise") else block
+            if isinstance(block, dict) and block.get("type") in ("quiz", "code", "exercise") else block
             for block in data["blocks"]
         ]
         return LessonContent.model_validate({**data, "blocks": blocks}, context={"legacy_concepts": True})
@@ -1058,7 +1060,7 @@ def finish_lesson_reflection(conn: Connection, learner_id: int, lesson_id: int) 
 def get_lesson_activity(
     conn: Connection, learner_id: int, lesson_id: int,
 ) -> tuple[dict[int, list[dict]], set[int], str]:
-    """Yalnız deneme sayılarını, cevap varlığını ve öğrenme durumunu okur."""
+    """Denemeleri, cevabı olan alıştırma ve kod bloklarını ve öğrenme durumunu okur."""
     _owned_lesson(conn, learner_id, lesson_id)
     with conn.cursor(row_factory=dict_row) as cursor:
         attempts = {}
@@ -1073,25 +1075,6 @@ def get_lesson_activity(
         )}
         progress = cursor.execute("SELECT status FROM progress WHERE lesson_id = %s", (lesson_id,)).fetchone()
     return attempts, submitted, progress["status"] if progress else "not_started"
-
-
-def has_code_prediction(
-    conn: Connection, learner_id: int, lesson_id: int, block_index: int,
-) -> bool:
-    """Kilitli ders etkileşiminde bloğun daha önceki tahminini arar."""
-    with conn.cursor(row_factory=dict_row) as cursor:
-        rows = cursor.execute(
-            """
-            SELECT payload FROM learning_events
-            WHERE learner_id = %s AND lesson_id = %s AND kind = 'code_prediction'
-            """,
-            (learner_id, lesson_id),
-        )
-        for row in rows:
-            payload = row["payload"]
-            if payload.get("block_index") == block_index:
-                return True
-    return False
 
 
 def record_quiz_attempt(conn: Connection, learner_id: int, lesson_id: int, block_index: int, chosen_option: int) -> dict:
@@ -1163,16 +1146,16 @@ def record_quiz_attempt(conn: Connection, learner_id: int, lesson_id: int, block
 
 
 def add_exercise_submission(conn: Connection, learner_id: int, lesson_id: int, block_index: int, answer: str) -> int:
-    """Alıştırma cevabını değerlendirme öncesinde kaydeder.
+    """Alıştırma cevabını veya kod tahminini değerlendirme öncesinde kaydeder.
 
     Blok türü doğrulanır ki quiz veya anlatım bloklarına açık uçlu cevap
-    bağlanmasın ve değerlendirici yalnız alıştırma cevaplarını alsın.
+    bağlanmasın ve değerlendirici yalnız açık uçlu cevapları alsın.
 
     Args:
         conn: Çağıranın açık PostgreSQL bağlantısı.
         learner_id: Verinin ait olduğu öğrencinin kimliği.
-        lesson_id: Alıştırma içeren dersin kimliği.
-        block_index: Alıştırma bloğunun sıfırdan başlayan indeksi.
+        lesson_id: Bloğu içeren dersin kimliği.
+        block_index: Alıştırma veya kod bloğunun sıfırdan başlayan indeksi.
         answer: Öğrencinin açık uçlu cevabı.
 
     Returns:
@@ -1180,13 +1163,13 @@ def add_exercise_submission(conn: Connection, learner_id: int, lesson_id: int, b
 
     Raises:
         LookupError: İstenen kayıt öğrenciye ait değilse veya bulunamazsa.
-        ValueError: Belirtilen blok geçerli bir alıştırma değilse.
+        ValueError: Belirtilen blok alıştırma veya kod bloğu değilse.
     """
     with (conn.transaction() if conn.autocommit else nullcontext()), conn.cursor(row_factory=dict_row) as cursor:
-        # Ders içeriği kilitliyken bloğun alıştırma olduğunu doğrula.
+        # Ders içeriği kilitliyken bloğun açık uçlu cevap aldığını doğrula.
         lesson = _owned_lesson(conn, learner_id, lesson_id, lock=True)
-        if not isinstance(_lesson_block(lesson["content"], block_index), ExerciseBlock):
-            raise ValueError("Belirtilen blok bir alıştırma olmalı.")
+        if not isinstance(_lesson_block(lesson["content"], block_index), (ExerciseBlock, CodeBlock)):
+            raise ValueError("Belirtilen blok bir alıştırma veya kod bloğu olmalı.")
 
         # Değerlendirme alanları daha sonra doldurulmak üzere boş bırakılır.
         row = cursor.execute(
@@ -1307,7 +1290,7 @@ def save_exercise_feedback(
     conn: Connection, learner_id: int, submission_id: int, verdict: str, feedback: str, *,
     misconception: str | None = None,
 ) -> None:
-    """Alıştırmanın değerlendirme sonucunu, geri bildirimini ve zamanını kaydeder.
+    """Alıştırmanın veya kod tahmininin sonucunu, geri bildirimini ve zamanını kaydeder.
 
     Sonuç var olan cevaba eklenir. Bu sayede değerlendirme tamamlanmadan da
     öğrenci cevabı saklanabilir.
@@ -1343,12 +1326,13 @@ def save_exercise_feedback(
         if row is None:
             raise LookupError(f"Alıştırma cevabı bulunamadı: {submission_id}")
         block = _lesson_block(row["content"], row["block_index"])
-        if not isinstance(block, ExerciseBlock):
-            raise ValueError("Belirtilen blok bir alıştırma olmalı.")
+        if not isinstance(block, (ExerciseBlock, CodeBlock)):
+            raise ValueError("Belirtilen blok bir alıştırma veya kod bloğu olmalı.")
 
         # Değerlendirme ve ona dayanan olay birlikte commit edilir.
         log_event(conn, learner_id, "exercise_feedback", {
-            "block_index": row["block_index"], "verdict": verdict, "concepts": block.concepts, "submission_id": submission_id,
+            "block_index": row["block_index"], "block_type": block.type, "verdict": verdict, "concepts": block.concepts,
+            "submission_id": submission_id,
             "misconception": misconception,
         }, course_id=row["course_id"], lesson_id=row["lesson_id"])
 

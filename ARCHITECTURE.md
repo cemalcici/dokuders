@@ -51,7 +51,7 @@ After approval, the pages of the approved modules are fetched, chunked (Markdown
 | ↳ Source explorer (`kaynak-kesifcisi`) | deepagents `SubAgent` | `agents/course/design.py` | `course/subagent_skills/kapsam-raporu` | Writes the scope report from `get_toc` and `page_outline` |
 | ↳ Curriculum designer (`mufredat-tasarimcisi`) | deepagents `SubAgent` | `agents/course/design.py` | `course/subagent_skills/mufredat` | Writes modules, lessons, glossary and deferred topics |
 | Lesson writer | `create_deep_agent`, no subagents, read-only filesystem, 60-step limit | `agents/lesson/agent.py` | `lesson/skills/{anlatim,quiz,kod-blogu,alistirma,uyarlama}` | Searches approved pages and submits a lesson with `submit_lesson` |
-| Evaluator | `create_agent` (structured output) | `agents/evaluator/agent.py` | `evaluator/degerlendirme` | Marks each rubric line; the verdict is derived from the marks |
+| Evaluator | `create_agent` (structured output) | `agents/evaluator/agent.py` | `evaluator/degerlendirme` | Marks each rubric line, or two fixed criteria for a code prediction; the verdict is derived from the marks |
 | Lesson chat | `create_agent` | `agents/chat/agent.py` | `chat/ders-sohbeti`, `chat/ipucu` | Answers from course pages; hint mode is injected by middleware |
 | Reflector | `create_agent` (structured output) | `agents/reflector/agent.py` | `reflector/yansitma` | Adds, updates or retires evidence-backed observations |
 | Path agent | `create_deep_agent`, no subagents | `agents/path/agent.py` | `path/skills/rota` | Asks ≤3 questions, proposes 2–6 single-source stages, skips completed ones |
@@ -73,7 +73,7 @@ PostgreSQL holds three kinds of data.
 | `lessons` | Ordered lesson plans, generated blocks (JSON validated by Pydantic), adaptation note, status |
 | `glossary` | Course terms and explanations |
 | `progress` | Per-lesson progress |
-| `quiz_attempts`, `exercise_submissions` | Quiz choices and results; exercise answers, verdict and feedback |
+| `quiz_attempts`, `exercise_submissions` | Quiz choices and results; exercise answers and code predictions, verdict and feedback |
 | `learning_paths` | Approved learning paths and their stages |
 | `learning_events` | Append-only event log (see below) |
 | `langchain_pg_collection`, `langchain_pg_embedding` | pgvector collections and chunks |
@@ -86,7 +86,7 @@ PostgreSQL holds three kinds of data.
 
 **The LLM proposes, the code decides.** Models suggest content; deterministic code validates it before anything is saved or shown.
 
-- **Evidence checks.** `finish_grilling` rejects scope items that do not match a TOC entry returned in that run. `report_scope` accepts only pages and headings actually seen. Every lesson block must cite a chunk returned by a search in the same run; at least 80% of meaningful code lines must appear verbatim in that chunk; quiz and exercise concepts must be in the glossary. Reflector observations must reference real event ids.
+- **Evidence checks.** `finish_grilling` rejects scope items that do not match a TOC entry returned in that run. `report_scope` accepts only pages and headings actually seen. Every lesson block must cite a chunk returned by a search in the same run; at least 80% of meaningful code lines must appear verbatim in that chunk; quiz, code and exercise concepts must be in the glossary. Reflector observations must reference real event ids.
 - **Scope accounting.** `submit_curriculum` requires every topic of the scope report to be either in a module or in the deferred list with a reason, and enforces at most 5 modules × 4 lessons.
 - **Hint mode on the server.** The server, not the model, decides the chat mode: `ipucu` (hint) until the exercise is submitted, then `normal`. A middleware adds the hint skill to every model call. The chat never sees the rubric.
 - **Quiz answers stay on the server.** The browser receives no correct option, rubric or code explanation before the learner answers; the server checks the choice.

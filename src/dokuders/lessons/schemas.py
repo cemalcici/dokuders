@@ -112,6 +112,7 @@ class CodeBlock(BaseModel):
     code: str = Field(description="Öğrencinin okuyacağı örnek kod. Uygulama bu kodu çalıştırmaz.")
     predict_prompt: str = Field(description="Kod çalıştırılmadan önce öğrenciye sorulacak tahmin sorusu.")
     explanation: str = Field(description="Kodun yaptığı iş ve beklenen sonuç. Tahminden sonra gösterilir.")
+    concepts: Concepts = Field(description=_CONCEPTS_DESCRIPTION)
     sources: list[SourceRef] = Field(description="Kod ve açıklamayı destekleyen en az bir doküman bölümü.")
 
 
@@ -147,7 +148,7 @@ def rubric_lines(rubric: str) -> list[str]:
     return [line.strip() for line in rubric.splitlines() if re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip()]
 
 
-VERDICT_LABELS = {"correct": "Doğru", "partial": "Kısmen", "incorrect": "Eksik"}
+VERDICT_LABELS = {"correct": "Doğru", "partial": "Kısmen", "incorrect": "Yanlış"}
 
 
 class ExerciseFeedback(BaseModel):
@@ -156,7 +157,7 @@ class ExerciseFeedback(BaseModel):
     verdict: Literal["correct", "partial", "incorrect"]
     met: list[StrictInt] = Field(description="Karşılanan ölçütlerin sıfır tabanlı indeksleri.")
     missing: list[StrictInt] = Field(description="Eksik ölçütlerin sıfır tabanlı indeksleri.")
-    feedback: str = Field(description="Türkçe, öğrenciye yönelik 2–6 cümle, en fazla 1200 karakter. Tam çözüm veya rubrik alıntısı verme.")
+    feedback: str = Field(description="Türkçe, öğrenciye yönelik 2–6 cümle, en fazla 1200 karakter. Rubrik alıntısı ya da alıştırmanın tam çözümünü verme.")
     misconception: str | None = Field(
         description="Cevaptaki somut yanılgıyı açıklayan en fazla 300 karakterlik bir Türkçe cümle ya da null. "
         "Rubrik maddesi ya da çözüm içermesin.",

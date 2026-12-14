@@ -33,7 +33,7 @@ KIND_TITLES = {
     "background": "Geçmiş ve beyanlar", "note": "Notlar",
 }
 EVENT_LABELS = {
-    "quiz_attempt": "Quiz", "exercise_feedback": "Alıştırma", "grilling_answer": "Görüşme",
+    "quiz_attempt": "Quiz", "exercise_feedback": "Değerlendirme", "grilling_answer": "Görüşme",
     "chat_question": "Sohbet", "course_requested": "Kurs isteği", "lesson_completed": "Ders",
     "learner_correction": "Düzeltmen", "background_imported": "Özgeçmiş", "curriculum_decision": "Müfredat",
     "code_prediction": "Kod tahmini",
@@ -474,7 +474,7 @@ def profile_content() -> rx.Component:
         rx.cond(state.concepts.length() > 0, rx.card(
             rx.flex(
                 section_title("Kavram hakimiyeti", "chart-no-axes-column"),
-                rx.text("Quiz ve alıştırma cevaplarından hesaplanır; ilk denemede doğru cevap en çok sayılır.",
+                rx.text("Quiz, kod tahmini ve alıştırma cevaplarından hesaplanır; ilk denemede doğru cevap en çok sayılır.",
                         size="2", color_scheme="gray"),
                 rx.el.ul(
                     rx.foreach(state.concepts, concept_row),

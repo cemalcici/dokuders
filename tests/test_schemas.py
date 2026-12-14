@@ -35,7 +35,7 @@ def lesson_data():
             },
             {
                 "type": "code", "language": "python", "code": "print(1)",
-                "predict_prompt": "Ne yazdırır?", "explanation": "1 yazdırır.", "sources": sources,
+                "predict_prompt": "Ne yazdırır?", "explanation": "1 yazdırır.", "concepts": ["Fixture"], "sources": sources,
             },
             {"type": "exercise", "prompt": "Bir örnek yaz.", "rubric": "Girdi ekle.", "concepts": ["Fixture"], "sources": sources},
         ],
