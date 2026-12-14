@@ -1,6 +1,6 @@
 # Sürümleme
 
-🇬🇧 [English](../../../development/releasing/)
+🇬🇧 [English](https://dokuders.cemalcici.com/latest/development/releasing/)
 
 Sürümler commit mesajlarından otomatik çıkar. Bakımcılar sürüm numarasını ya da changelog'u elle düzenlemez.
 
@@ -15,16 +15,16 @@ dokuders [Semantic Versioning](https://semver.org/) izler: `MAJOR.MINOR.PATCH`.
 | Geriye uyumsuz değişiklik | `feat!: ...` ya da `BREAKING CHANGE:` alt satırı | major |
 | Belge, test, bakım | `docs:`, `test:`, `chore:`, `ci:`, `refactor:` | tek başına yok |
 
-Commit mesajları İngilizcedir ve [Conventional Commits](https://www.conventionalcommits.org/) izler. İlk herkese açık sürümden önceki geliştirme geriye dönük olarak `v0.1.0` … `v0.17.0` etiketleriyle işaretlenmiştir.
+Commit mesajları İngilizcedir ve [Conventional Commits](https://www.conventionalcommits.org/) izler. İlk herkese açık sürümden önceki geliştirme geriye dönük olarak `v0.1.0` … `v0.17.0` etiketleriyle işaretlenmiştir. Aşağıdaki akıştan geçen ilk sürüm `v1.0.0`'dır; daha eski etiketlerin konteyner imajı ve belge sürümü yoktur.
 
 ## Sürüm akışı
 
 1. Pull request'ler Conventional Commits mesajlarıyla `main`'e birleştirilir.
 2. [release-please](https://github.com/googleapis/release-please) açık bir sürüm pull request'i tutar. Birleşen commit'leri toplar, sonraki sürümü önerir, `CHANGELOG.md`'yi ve `pyproject.toml` ile `uv.lock`'taki sürümü günceller (`release-please-config.json`'da ayarlı).
 3. Bir bakımcı sürüm pull request'ini birleştirince release-please `vX.Y.Z` etiketini ve changelog'lu bir GitHub Release'i oluşturur.
-4. Sürüm yayın iş akışlarını tetikler:
-    - `image.yml` Docker imajını derler ve GitHub Container Registry'ye `ghcr.io/cemalcici/dokuders:X.Y.Z` ve `:latest` olarak gönderir;
-    - `docs.yml` belgeleri derler, mike ile `X.Y.Z` sürümü olarak yayımlar ve `latest` takma adını ona taşır.
+4. Sürüm ve etiketi yayın iş akışlarını tetikler:
+    - `image.yml` sürüm yayımlanınca çalışır, Docker imajını derler ve GitHub Container Registry'ye `ghcr.io/cemalcici/dokuders:X.Y.Z` ve `:latest` olarak gönderir;
+    - `docs.yml` etiket gönderilince çalışır, belgeleri derler, mike ile `X.Y.Z` sürümü olarak yayımlar ve `latest` takma adını ona taşır.
 
 ## Sürümlü belgeler
 

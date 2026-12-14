@@ -1,8 +1,10 @@
 # Configuration
 
-🇹🇷 [Türkçe](../../tr/usage/configuration/)
+🇹🇷 [Türkçe](https://dokuders.cemalcici.com/latest/tr/usage/configuration/)
 
 dokuders is configured with environment variables. With Docker Compose, put them in `.env` in the project root; `.env.example` lists the common ones.
+
+`docker-compose.prod.yml` passes only `POSTGRES_PASSWORD`, `OWNER_KEY`, `OPENROUTER_API_KEY` and `DOKUDERS_PUBLIC_URL` to the app. To change any other setting there, such as a model, add it to the `environment` of the `web` service.
 
 ## Environment variables
 
@@ -51,7 +53,7 @@ The defaults come from measurements; see [Evals](../development/evals.md) before
 
 ## Owner password
 
-`OWNER_KEY` is the only door into your installation. Every page and endpoint except the showcase requires it.
+`OWNER_KEY` is the only door into your installation. Without it, visitors reach only the home, sign-in, status and showcase pages and the read-only endpoints `/health`, `/sources`, `/llms` and `/showcase`.
 
 - Use `openssl rand -hex 32` (64 hex characters). Do not reuse a password from somewhere else.
 - The comparison is constant-time. Each failed attempt is delayed by 0.5 seconds; after 20 failures in a minute the endpoint returns `429`, but the correct key still works.

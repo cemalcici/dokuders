@@ -1,6 +1,6 @@
 # Test ve CI
 
-🇬🇧 [English](../../../development/testing-ci/)
+🇬🇧 [English](https://dokuders.cemalcici.com/latest/development/testing-ci/)
 
 ## Testleri çalıştırma
 
@@ -26,7 +26,7 @@ Veritabanı testleri geliştirme veritabanına hiç yazmaz:
 - Veritabanı adı `_test` ile bitmeyen her DSN, yazmadan önce reddedilir.
 - Otomatik bir fixture `PG_DSN`'i ortamdan kaldırır; birim testleri geliştirme bağlantısını yanlışlıkla kullanamaz.
 
-`TEST_PG_DSN` yoksa PostgreSQL isteyen testler atlanır, diğerleri yine çalışır.
+`TEST_PG_DSN` yoksa PostgreSQL isteyen testler atlanır, diğerleri yine çalışır. Belge sitesinin testleri ayrıca docs bağımlılıklarını ister: `uv run --group docs pytest`.
 
 ### Testler neyi kapsar
 
@@ -48,13 +48,13 @@ GitHub Actions her pull request'te ve her push'ta `.github/workflows/ci.yml`'i �
 
 - `uv lock --check` (lock dosyası `pyproject.toml` ile uyumlu mu),
 - `ruff` lint,
-- PostgreSQL (pgvector) servis konteyneri ve `TEST_PG_DSN` ile pytest,
+- PostgreSQL (pgvector) servis konteyneri, docs bağımlılıkları ve `TEST_PG_DSN` ile pytest,
 - docstring testi (pytest'in parçası),
 - Git geçmişinde gitleaks ile sır taraması,
 - kilitli Python bağımlılıklarında `pip-audit`,
-- imajda `trivy` taraması; düzeltmesi olan yüksek ve kritik bulgular çalışmayı başarısız yapar. Kabul edilen bulgular gerekçesiyle `.trivyignore.yaml` dosyasına yazılır.
+- Dockerfile'da ve imajda `trivy` taraması; düzeltmesi olan yüksek ve kritik bulgular çalışmayı başarısız yapar. Kabul edilen bulgular gerekçesiyle `.trivyignore.yaml` dosyasına yazılır.
 
-`main` korumalıdır: birleştirmek için yeşil bir CI çalışması gerekir. Dependabot bağımlılıklar için güncelleme pull request'leri açar; bunlar da aynı denetimlerden geçer.
+Değişiklikler `main`'e yalnız yeşil bir CI çalışmasıyla birleştirilir. Dependabot bağımlılıklar için güncelleme pull request'leri açar; bunlar da aynı denetimlerden geçer.
 
 ## Pull request açmadan önce
 

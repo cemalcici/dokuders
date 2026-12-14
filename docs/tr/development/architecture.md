@@ -1,6 +1,6 @@
 # Mimari
 
-🇬🇧 [English](../../../development/architecture/)
+🇬🇧 [English](https://dokuders.cemalcici.com/latest/development/architecture/)
 
 Özet depoda: [ARCHITECTURE.tr.md](https://github.com/cemalcici/dokuders/blob/main/ARCHITECTURE.tr.md) (servisler, ajanlar, veri modeli, güvenlik ilkeleri ve bir diyagram). Bu sayfa kodu okurken ya da değiştirirken gereken ayrıntıları ekler.
 
@@ -40,14 +40,14 @@ stateDiagram-v2
 
 - Grilling ve tasarım, PostgreSQL checkpointer'lı LangGraph grafikleri olarak çalışır. `ask_learner` ve `propose_curriculum` `interrupt()` çağırır; cevap ya da karar ayrı bir istekle gelir ve grafik checkpoint'ten devam eder.
 - Onay, kapsam raporunu ve müfredatı tek işlemde kaydeder. Yükleme her sayfayı MCP üzerinden indirir, parçalar ve embed eder; collection'da zaten olan sayfalar paylaşılır, yeniden deneme bitmiş sayfaları atlar.
-- Dersler istendiğinde yazılır. Her ders bloklarını Pydantic ile doğrulanan tek bir JSON belgesi olarak saklar; quiz denemeleri ile alıştırma ve kod tahmini gönderimleri bloklara indeksle bağlanır.
+- İlk ders yüklemeden sonra yazılır. Sonraki ders, önceki ders tamamlanıp değerlendirildikten ve yansıtması bittikten sonra ya da öğrenen isteyince yazılır. Her ders bloklarını Pydantic ile doğrulanan tek bir JSON belgesi olarak saklar; quiz denemeleri ile alıştırma ve kod tahmini gönderimleri bloklara indeksle bağlanır.
 
 ## Öğrenen modeli
 
 1. Anlamlı her eylem `learning_events`'e bir satır ekler.
 2. `refresh_learner_model` (`memory.py`) öğrenen modelinin tek yazarıdır. Yeni olayları sırayla yeniden oynatır: quiz, kod tahmini ve alıştırma sonuçları kavram hakimiyetini günceller; öğrenen düzeltmeleri uygulanır.
-3. Bir ders tamamlanıp alıştırması değerlendirilince yansıtıcı son olayları okur ve gözlem değişiklikleri önerir. Her biri olay kimliği göstermelidir; göstermeyenleri kod reddeder.
-4. Ders yazarı hakimiyeti, gözlemleri, önceki dersin sonuçlarını ve uyarlama notunu okur ve sonraki ders için bir `adaptation_note` kaydeder.
+3. Bir ders tamamlanıp alıştırması değerlendirilince yansıtıcı son olayları okur ve gözlem değişiklikleri önerir; müfredat onaylandıktan sonra da çalışır. Her biri olay kimliği göstermelidir; göstermeyenleri kod reddeder.
+4. Ders yazarı hakimiyeti, gözlemleri, önceki en çok iki dersin sonuçlarını ve uyarlama notlarını okur ve sonraki ders için bir `adaptation_note` kaydeder.
 
 Model türetilmiş veri olduğu için yansıtıcı ya da hakimiyet formülü değişirse günlükten yeniden kurulabilir.
 
@@ -61,8 +61,8 @@ Model türetilmiş veri olduğu için yansıtıcı ya da hakimiyet formülü de�
 | Her kapsam konusu bir modülde ya da ertelenmiş; en çok 5 modül × 4 ders | `agents/course/design.py` `submit_curriculum`, `lessons/schemas.py` |
 | Bir tasarım çalışmasında en çok üç öneri | `agents/course/design.py` |
 | Ders blokları aranmış parçalara dayanır; kod satırlarının en az %80'i birebir; sözlük kavramları | `agents/lesson/tools.py` `submit_lesson` |
-| Ders yazarında 60 adım sınırı, salt okunur dosya sistemi | `agents/lesson/agent.py` |
-| Hüküm rubrik işaretlerinden türetilir | `agents/evaluator/agent.py` |
+| Ders yazarında 60 adım sınırı, öğretme notu dışında salt okunur dosya sistemi | `agents/lesson/agent.py` |
+| Hüküm rubrik işaretleriyle uyuşmalı | `agents/evaluator/agent.py` |
 | İpucu modunu sunucu seçer | `agents/chat/agent.py`, `api/lessons.py` |
 | Gözlemler olay kanıtı ister | `memory.py` |
 | Rota: kayıtlı kaynaklar, görülen odak başlıkları, 2-6 aşama, en çok 3 soru | `agents/path/tools.py` |

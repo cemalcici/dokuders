@@ -1,6 +1,6 @@
 # Install on a server (VDS)
 
-🇹🇷 [Türkçe](../../tr/usage/install-vds/)
+🇹🇷 [Türkçe](https://dokuders.cemalcici.com/latest/tr/usage/install-vds/)
 
 dokuders runs on any Linux server with Docker Compose. Two setups are described here: a plain server with Caddy in front, and a Dokploy (Traefik) server using `docker-compose.prod.yml`.
 
@@ -12,10 +12,10 @@ dokuders runs on any Linux server with Docker Compose. Two setups are described 
 
 - A domain whose DNS record points to the server (for example `ders.example.com`).
 - Docker with Compose v2.24 or newer on the server.
-- Three secrets. Generate each one separately with `openssl rand -hex 32`:
+- Three secrets. Generate the first two separately with `openssl rand -hex 32`:
     - `OWNER_KEY`: the owner password (at least 32 characters, at least 12 distinct).
     - `POSTGRES_PASSWORD`: the database password. Use hex: it ends up in a connection URL, so it must contain only URL-safe characters.
-    - `OPENROUTER_API_KEY`: your OpenRouter key.
+    - `OPENROUTER_API_KEY`: the key you create in your [OpenRouter](https://openrouter.ai) account.
 
 Write the values without quotes.
 
@@ -96,7 +96,7 @@ To use a different sub-path, change `DOKUDERS_FRONTEND_PATH` and `DOKUDERS_BACKE
 
 **Privacy of logs.** The app does not log client IPs. If your reverse proxy writes access logs (for example Traefik in Dokploy), check its settings and turn off IP logging for this app if you do not want it.
 
-**Rate limits.** Limits are counted per process and do not use IPs: 20 failed owner sign-ins, and 600 showcase reads per minute. Excess requests get `429`. For bulk abuse, add rules at your CDN or proxy.
+**Rate limits.** Limits are counted per process and do not use IPs: 20 failed owner sign-ins, 120 model operations by the owner and 600 showcase reads per minute. Excess requests get `429`. For bulk abuse, add rules at your CDN or proxy.
 
 **Backup.** Take a `pg_dump` before every upgrade:
 

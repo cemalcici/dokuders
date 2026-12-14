@@ -1,6 +1,6 @@
 # Beceriler
 
-🇬🇧 [English](../../../development/skills/)
+🇬🇧 [English](https://dokuders.cemalcici.com/latest/development/skills/)
 
 Ajan prosedürleri prompt'lara gömülmez. Her ajanın bilgisi, ajan kodunun yanında kendi `SKILL.md` dosyasında durur; bir ajanın davranışını Python'a dokunmadan değiştirebilirsin.
 
@@ -20,7 +20,7 @@ find src/dokuders/agents -name SKILL.md
 | `lesson/skills/kod-blogu` | Ders yazarı | "Çıktıyı tahmin et" kod blokları |
 | `lesson/skills/alistirma` | Ders yazarı | Alıştırma ve rubrik |
 | `lesson/skills/uyarlama` | Ders yazarı | Öğrenen profiline uyarlama |
-| `evaluator/degerlendirme` | Değerlendirici | Rubrik maddelerini işaretleme |
+| `evaluator/degerlendirme` | Değerlendirici | Rubrik maddelerini ve kod tahminlerini işaretleme |
 | `chat/ders-sohbeti` | Ders sohbeti | Kurs sayfalarından cevap verme |
 | `chat/ipucu` | Ders sohbeti | Alıştırma açıkken ipucu modu |
 | `reflector/yansitma` | Yansıtıcı | Kanıta dayalı gözlem yazma |

@@ -1,6 +1,6 @@
 # Architecture
 
-🇹🇷 [Türkçe](../../tr/development/architecture/)
+🇹🇷 [Türkçe](https://dokuders.cemalcici.com/latest/tr/development/architecture/)
 
 The summary lives in the repository: [ARCHITECTURE.md](https://github.com/cemalcici/dokuders/blob/main/ARCHITECTURE.md) (services, agents, data model, security principles and a diagram). This page adds the details you need when reading or changing the code.
 
@@ -40,14 +40,14 @@ stateDiagram-v2
 
 - Grilling and design run as LangGraph graphs with a PostgreSQL checkpointer. `ask_learner` and `propose_curriculum` call `interrupt()`; the answer or decision arrives in a separate request and the graph resumes from the checkpoint.
 - Approval saves the scope report and curriculum in one transaction. Ingestion fetches each page through MCP, chunks it and embeds it; pages already in the collection are shared, and a retry skips finished pages.
-- Lessons are written on demand. Each lesson stores its blocks as one JSON document validated by Pydantic; quiz attempts and exercise and code prediction submissions reference blocks by index.
+- The first lesson is written after ingestion. A later lesson is written once the previous one is complete, evaluated and reflected on, or when the learner asks for it. Each lesson stores its blocks as one JSON document validated by Pydantic; quiz attempts and exercise and code prediction submissions reference blocks by index.
 
 ## Learner model
 
 1. Every meaningful action appends a row to `learning_events`.
 2. `refresh_learner_model` (in `memory.py`) is the only writer of the learner model. It replays new events in order: quiz, code prediction and exercise results update concept mastery; learner corrections are applied.
-3. When a lesson is complete and its exercise evaluated, the reflector reads recent events and proposes observation changes. Each must cite event ids; code rejects those that do not.
-4. The lesson writer reads mastery, observations, the previous lesson's results and adaptation note, and records an `adaptation_note` for the next lesson.
+3. When a lesson is complete and its exercise evaluated, the reflector reads recent events and proposes observation changes; it also runs after a curriculum is approved. Each must cite event ids; code rejects those that do not.
+4. The lesson writer reads mastery, observations, and the results and adaptation notes of up to two earlier lessons, and records an `adaptation_note` for the next lesson.
 
 Because the model is derived, it can be rebuilt from the log if the reflector or the mastery formula changes.
 
@@ -61,8 +61,8 @@ Because the model is derived, it can be rebuilt from the log if the reflector or
 | Every scope topic in a module or deferred; ≤5 modules × 4 lessons | `agents/course/design.py` `submit_curriculum`, `lessons/schemas.py` |
 | At most three proposals per design run | `agents/course/design.py` |
 | Lesson blocks cite searched chunks; ≥80% of code lines verbatim; glossary concepts | `agents/lesson/tools.py` `submit_lesson` |
-| Lesson writer step limit 60, read-only filesystem | `agents/lesson/agent.py` |
-| Verdict derived from rubric marks | `agents/evaluator/agent.py` |
+| Lesson writer step limit 60, read-only filesystem except its teaching note | `agents/lesson/agent.py` |
+| Verdict must match the rubric marks | `agents/evaluator/agent.py` |
 | Hint mode chosen by the server | `agents/chat/agent.py`, `api/lessons.py` |
 | Observations need event evidence | `memory.py` |
 | Path: registered sources, seen focus topics, 2–6 stages, ≤3 questions | `agents/path/tools.py` |

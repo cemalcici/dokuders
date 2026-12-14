@@ -1,6 +1,6 @@
 # Yerel kurulum
 
-🇬🇧 [English](../../../usage/install-local/)
+🇬🇧 [English](https://dokuders.cemalcici.com/latest/usage/install-local/)
 
 dokuders'i Docker Compose ile kendi bilgisayarında çalıştır.
 

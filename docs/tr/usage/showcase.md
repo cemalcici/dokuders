@@ -1,8 +1,8 @@
 # Vitrin
 
-🇬🇧 [English](../../../usage/showcase/)
+🇬🇧 [English](https://dokuders.cemalcici.com/latest/usage/showcase/)
 
-Vitrin (**Örnek kurslar**, `/vitrin`) bir kurulumun herkese açık tek parçasıdır. Kurulumda yayımlanan kursları listeler. Herkes giriş yapmadan açabilir.
+Vitrin (**Örnek kurslar**, `/vitrin`) ziyaretçilerin kurslarını okuyabildiği tek yerdir. Kurulumda yayımlanan kursları listeler. Herkes giriş yapmadan açabilir.
 
 ## Kurs yayımlama
 

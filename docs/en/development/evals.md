@@ -1,6 +1,6 @@
 # Evals
 
-🇹🇷 [Türkçe](../../tr/development/evals/)
+🇹🇷 [Türkçe](https://dokuders.cemalcici.com/latest/tr/development/evals/)
 
 The defaults in `src/dokuders/config.py` (embedding model, heading prefix, distance threshold, allowed LLMs) come from measurements, not taste. The eval code is in `src/dokuders/evals/`; data and results are in `evals/`.
 

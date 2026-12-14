@@ -2,11 +2,11 @@
 
 🇬🇧 [English](CONTRIBUTING.md)
 
-Yardımın için teşekkürler. Hata bildirimleri, belge düzeltmeleri ve pull request'ler açığız. Büyük değişikliklerde önce bir issue aç, yaklaşımda anlaşalım.
+Yardımın için teşekkürler. Hata bildirimleri, belge düzeltmeleri ve pull request'lere açığız. Büyük değişikliklerde önce bir issue aç, yaklaşımda anlaşalım.
 
 ## Geliştirme ortamı
 
-Gerekenler: Python 3.12, [uv](https://docs.astral.sh/uv/), Docker ve Compose v2.24 ya da üzeri, model çağıran her şey için bir OpenRouter API anahtarı.
+Gerekenler: Python 3.12 ya da üzeri, [uv](https://docs.astral.sh/uv/), Docker ve Compose v2.24 ya da üzeri, model çağıran her şey için bir OpenRouter API anahtarı.
 
 ```sh
 git clone https://github.com/cemalcici/dokuders.git
@@ -25,8 +25,8 @@ Ya da yardımcı servisleri Docker'da, Reflex uygulamasını kendi çalışma ko
 
 ```sh
 docker compose up -d postgres mcp phoenix
-REFLEX_ENV_FILE=.env PG_DSN=postgresql://postgres:postgres@localhost:5432/dokuders \
-  MCP_URL=http://localhost:8001/mcp PHOENIX_URL=http://localhost:6006 uv run reflex run
+PG_DSN=postgresql://postgres:postgres@localhost:5432/dokuders MCP_URL=http://localhost:8001/mcp \
+  PHOENIX_URL=http://localhost:6006 uv run --env-file .env reflex run
 ```
 
 Geliştirme kipinde arayüz 3000, API 8000 portunu dinler. Ayrıntı: [yerel geliştirme](https://dokuders.cemalcici.com).
@@ -64,7 +64,7 @@ docs: explain OWNER_KEY rules
 4. Conventional Commits biçiminde başlıkla bir pull request aç ve PR şablonunu doldur: ne değişti, nasıl test ettin.
 5. Bir bakımcı inceler ve CI yeşil olunca birleştirir.
 
-`main` korumalıdır: doğrudan push ve force push engellidir; değişiklikler yalnız CI'ı geçen pull request'lerle girer.
+Değişiklikler `main`'e yalnız CI'ı geçen pull request'lerle girer; doğrudan push yapma.
 
 ## Kodun dili
 

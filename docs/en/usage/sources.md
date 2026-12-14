@@ -1,6 +1,6 @@
 # Documentation sources
 
-🇹🇷 [Türkçe](../../tr/usage/sources/)
+🇹🇷 [Türkçe](https://dokuders.cemalcici.com/latest/tr/usage/sources/)
 
 A course is always built from one registered documentation source. The course agent can only browse sources that are in the `sources` table; any other URL is rejected.
 
@@ -34,7 +34,7 @@ The MCP tool `get_toc` (in `src/dokuders/mcp_server/server.py`) tries three adap
 2. **`sphinx`**: `objects.inv` in the `docs_url` directory (Sphinx's published inventory), if it lists pages.
 3. **`html`**: the links on the `docs_url` page and, one level deeper, on the first 60 pages it links to. Deeper pages are not found. Addresses without an extension count as pages only if the `docs_url` page has no `.html` links.
 
-The `toc_format` column records which adapter applies; it must be one of `llms_txt`, `sphinx`, `html`. Page bodies are fetched with `fetch_page`: HTML main content is converted to Markdown, while Markdown and plain text are used as they are. All fetches go through the MCP server's SSRF checks, so `docs_url` must be a public `http`/`https` address.
+The `toc_format` column records which adapter applies; it must be one of `llms_txt`, `sphinx`, `html`. Page bodies are fetched with `fetch_page`: HTML main content is converted to Markdown, while Markdown (without its leading YAML front matter) and plain text are used as they are. All fetches go through the MCP server's SSRF checks, so `docs_url` must be a public `http`/`https` address on port 80 or 443.
 
 ## Add a source
 

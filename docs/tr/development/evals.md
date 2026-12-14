@@ -1,6 +1,6 @@
 # Değerlendirme (evals)
 
-🇬🇧 [English](../../../development/evals/)
+🇬🇧 [English](https://dokuders.cemalcici.com/latest/development/evals/)
 
 `src/dokuders/config.py` içindeki varsayılanlar (embedding modeli, başlık ön eki, mesafe eşiği, izin verilen LLM'ler) zevkten değil ölçümden gelir. Eval kodu `src/dokuders/evals/` altında, veri ve sonuçlar `evals/` altındadır.
 

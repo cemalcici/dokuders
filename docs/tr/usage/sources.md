@@ -1,6 +1,6 @@
 # Doküman kaynakları
 
-🇬🇧 [English](../../../usage/sources/)
+🇬🇧 [English](https://dokuders.cemalcici.com/latest/usage/sources/)
 
 Bir kurs her zaman kayıtlı tek bir doküman kaynağından kurulur. Kurs ajanı yalnız `sources` tablosundaki kaynaklarda gezinebilir; başka bir URL reddedilir.
 
@@ -34,7 +34,7 @@ MCP aracı `get_toc` (`src/dokuders/mcp_server/server.py`) üç adapter'ı bu s�
 2. **`sphinx`**: `docs_url` dizinindeki `objects.inv` (Sphinx'in yayımladığı envanter), sayfa listeliyorsa.
 3. **`html`**: `docs_url` sayfasındaki bağlantılar ve bir düzey derinde, onun bağlantı verdiği ilk 60 sayfadaki bağlantılar. Daha derindeki sayfalar bulunmaz. Uzantısız adresler yalnız `docs_url` sayfasında hiç `.html` bağlantısı yoksa sayfa sayılır.
 
-`toc_format` sütunu hangi adapter'ın geçerli olduğunu kaydeder; `llms_txt`, `sphinx` ya da `html` olmalıdır. Sayfa gövdeleri `fetch_page` ile indirilir: HTML ana içeriği Markdown'a çevrilir, Markdown ve düz metin olduğu gibi kullanılır. Bütün indirmeler MCP sunucusunun SSRF denetimlerinden geçer; bu yüzden `docs_url` herkese açık bir `http`/`https` adresi olmalıdır.
+`toc_format` sütunu hangi adapter'ın geçerli olduğunu kaydeder; `llms_txt`, `sphinx` ya da `html` olmalıdır. Sayfa gövdeleri `fetch_page` ile indirilir: HTML ana içeriği Markdown'a çevrilir, Markdown (baştaki YAML ön bilgisi atılarak) ve düz metin olduğu gibi kullanılır. Bütün indirmeler MCP sunucusunun SSRF denetimlerinden geçer; bu yüzden `docs_url` 80 ya da 443 portunda, herkese açık bir `http`/`https` adresi olmalıdır.
 
 ## Kaynak ekleme
 

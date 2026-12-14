@@ -1,6 +1,6 @@
 # Secure installation
 
-🇹🇷 [Türkçe](../../tr/usage/secure-install/)
+🇹🇷 [Türkçe](https://dokuders.cemalcici.com/latest/tr/usage/secure-install/)
 
 Check this list before you open your dokuders server to the internet. The setup steps are in [Install on a server](install-vds.md).
 

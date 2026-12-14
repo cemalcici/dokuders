@@ -1,8 +1,8 @@
 # Showcase
 
-🇹🇷 [Türkçe](../../tr/usage/showcase/)
+🇹🇷 [Türkçe](https://dokuders.cemalcici.com/latest/tr/usage/showcase/)
 
-The showcase (**Örnek kurslar**, `/vitrin`) is the only public part of an installation. It lists the courses the owner has published. Anyone can open them without signing in.
+The showcase (**Örnek kurslar**, `/vitrin`) is the only place where visitors can read your courses. It lists the courses the owner has published. Anyone can open them without signing in.
 
 ## Publish a course
 

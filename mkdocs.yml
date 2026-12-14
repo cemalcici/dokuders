@@ -4,9 +4,10 @@ site_url: https://dokuders.cemalcici.com/
 repo_url: https://github.com/cemalcici/dokuders
 strict: true
 
-# Publish only localized docs and the custom domain file.
+# Publish only localized docs and the custom domain file. The list also filters the theme's own /assets/.
 exclude_docs: |
   /*
+  !/assets/
   !/en/
   !/tr/
   !/CNAME
@@ -19,6 +20,13 @@ theme:
 extra:
   version:
     provider: mike
+
+markdown_extensions:
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
 
 hooks:
   - docs/hooks/llms_txt.py

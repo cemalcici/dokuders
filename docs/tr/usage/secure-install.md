@@ -1,6 +1,6 @@
 # Güvenli kurulum
 
-🇬🇧 [English](../../../usage/secure-install/)
+🇬🇧 [English](https://dokuders.cemalcici.com/latest/usage/secure-install/)
 
 dokuders sunucunu internete açmadan önce bu listeyi kontrol et. Kurulum adımları [Sunucuya kurulum](install-vds.md) sayfasında.
 

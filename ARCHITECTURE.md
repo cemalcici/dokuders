@@ -2,7 +2,7 @@
 
 🇹🇷 [Türkçe](ARCHITECTURE.tr.md)
 
-dokuders is a single-user, self-hosted application. One owner runs it, signs in with `OWNER_KEY` and pays for model calls with their own OpenRouter key. The only public surface is the read-only showcase.
+dokuders is a single-user, self-hosted application. One owner runs it, signs in with `OWNER_KEY` and pays for model calls with their own OpenRouter key. Visitors can read courses only in the read-only showcase.
 
 ## Services
 
@@ -13,7 +13,7 @@ dokuders is a single-user, self-hosted application. One owner runs it, signs in 
 | `postgres` | `pgvector/pgvector:pg17-bookworm` | Relational data, pgvector embeddings, LangGraph checkpoints and Store | 5432 |
 | `phoenix` | `arizephoenix/phoenix` | Optional OpenTelemetry tracing and eval experiments | 6006, 4317 |
 
-`docker-compose.yml` binds every port to `127.0.0.1`. `docker-compose.prod.yml` publishes no host ports, runs without Phoenix (`PHOENIX_URL` empty) and attaches only `web` to the reverse proxy network. The schema is applied idempotently by the API at startup (`src/dokuders/db/schema.sql`).
+`docker-compose.yml` binds every port to `127.0.0.1`. It also has an optional nginx `proxy` service (`--profile proxy`, port 8088) for rehearsing a sub-path deployment. `docker-compose.prod.yml` publishes no host ports, runs without Phoenix (`PHOENIX_URL` empty) and attaches only `web` to the reverse proxy network. The schema is applied idempotently by the API at startup (`src/dokuders/db/schema.sql`).
 
 ```mermaid
 flowchart LR
@@ -40,7 +40,7 @@ Agents never fetch documentation directly; they call the MCP server.
 
 ### Retrieval
 
-After approval, the pages of the approved modules are fetched, chunked (Markdown-header aware, code blocks are never split) and embedded with `qwen/qwen3-embedding-8b` via OpenRouter into a pgvector collection. Chunks carry their heading path as a prefix. Search is vector-only. A distance threshold of 0.30 marks which hits are relevant; in the `/ask` endpoint a question whose closest hit is above it never reaches the LLM. These choices come from the measurements in `evals/` (see the [evals page](https://dokuders.cemalcici.com)).
+After approval, the pages of the approved modules are fetched, chunked (Markdown-header aware, code blocks are never split) and embedded with `qwen/qwen3-embedding-8b` via OpenRouter into a pgvector collection. Chunks carry their heading path as a prefix. Search is vector-only. A distance threshold of 0.30 marks which hits are relevant; lesson writing and chat also accept a section whose heading matches a query word, up to 0.45; in the `/ask` endpoint a question whose closest hit is above it never reaches the LLM. These choices come from the measurements in `evals/` (see the [evals page](https://dokuders.cemalcici.com)).
 
 ## Agents
 
@@ -50,13 +50,13 @@ After approval, the pages of the approved modules are fetched, chunked (Markdown
 | Course design agent | `create_deep_agent` with two subagents | `agents/course/design.py` | — | Orchestrates the subagents and pauses on `propose_curriculum` for human approval |
 | ↳ Source explorer (`kaynak-kesifcisi`) | deepagents `SubAgent` | `agents/course/design.py` | `course/subagent_skills/kapsam-raporu` | Writes the scope report from `get_toc` and `page_outline` |
 | ↳ Curriculum designer (`mufredat-tasarimcisi`) | deepagents `SubAgent` | `agents/course/design.py` | `course/subagent_skills/mufredat` | Writes modules, lessons, glossary and deferred topics |
-| Lesson writer | `create_deep_agent`, no subagents, read-only filesystem, 60-step limit | `agents/lesson/agent.py` | `lesson/skills/{anlatim,quiz,kod-blogu,alistirma,uyarlama}` | Searches approved pages and submits a lesson with `submit_lesson` |
-| Evaluator | `create_agent` (structured output) | `agents/evaluator/agent.py` | `evaluator/degerlendirme` | Marks each rubric line, or two fixed criteria for a code prediction; the verdict is derived from the marks |
+| Lesson writer | `create_deep_agent`, no subagents, read-only filesystem except its teaching note, 60-step limit | `agents/lesson/agent.py` | `lesson/skills/{anlatim,quiz,kod-blogu,alistirma,uyarlama}` | Searches approved pages and submits a lesson with `submit_lesson` |
+| Evaluator | `create_agent` (structured output) | `agents/evaluator/agent.py` | `evaluator/degerlendirme` | Marks each rubric line, or two fixed criteria for a code prediction; code rejects a verdict that does not match the marks |
 | Lesson chat | `create_agent` | `agents/chat/agent.py` | `chat/ders-sohbeti`, `chat/ipucu` | Answers from course pages; hint mode is injected by middleware |
 | Reflector | `create_agent` (structured output) | `agents/reflector/agent.py` | `reflector/yansitma` | Adds, updates or retires evidence-backed observations |
 | Path agent | `create_deep_agent`, no subagents | `agents/path/agent.py` | `path/skills/rota` | Asks ≤3 questions, proposes 2–6 single-source stages, skips completed ones |
 
-All paths are under `src/dokuders/`. Procedures live in `SKILL.md` files, not in prompts; see the [skills page](https://dokuders.cemalcici.com). Deep agents get a read-only filesystem backend and no general-purpose subagent, so a prompt injection cannot edit skills or bypass counters. Model choice is per course from `ALLOWED_LLMS` in `src/dokuders/config.py`; the reflector uses `REFLECTOR_LLM_MODEL`.
+All paths are under `src/dokuders/`. Procedures live in `SKILL.md` files, not in prompts; see the [skills page](https://dokuders.cemalcici.com). Deep agents get a read-only filesystem backend and no general-purpose subagent (the lesson writer can write one file, the teaching note in the Store), so a prompt injection cannot edit skills or bypass counters. Model choice is per course from `ALLOWED_LLMS` in `src/dokuders/config.py`; the reflector uses `REFLECTOR_LLM_MODEL`.
 
 ## Data model
 
@@ -90,7 +90,7 @@ PostgreSQL holds three kinds of data.
 - **Scope accounting.** `submit_curriculum` requires every topic of the scope report to be either in a module or in the deferred list with a reason, and enforces at most 5 modules × 4 lessons.
 - **Hint mode on the server.** The server, not the model, decides the chat mode: `ipucu` (hint) until the exercise is submitted, then `normal`. A middleware adds the hint skill to every model call. The chat never sees the rubric.
 - **Quiz answers stay on the server.** The browser receives no correct option, rubric or code explanation before the learner answers; the server checks the choice.
-- **SSRF protection.** `mcp_server/fetch.py` allows only `http`/`https`, resolves every address of a host and rejects non-global ones (private, loopback, link-local, metadata), re-checks every redirect hop, connects to the approved IP, and caps size (5 MiB), redirects (5) and time (30 s).
+- **SSRF protection.** `mcp_server/fetch.py` allows only `http`/`https` on ports 80 and 443, resolves every address of a host and rejects non-global ones (private, loopback, link-local, metadata), re-checks every redirect hop, connects to the approved IP, and caps size (5 MiB), redirects (5) and time (30 s).
 - **Safe markdown.** Model and learner text is rendered with raw HTML disabled and remote images not loaded (`safe_markdown` in `web/ui.py`).
 - **Owner password.** Startup fails unless `OWNER_KEY` has ≥32 characters and ≥12 distinct characters. Comparison is constant-time; failed attempts are delayed by 0.5 s and limited per minute (429), while the correct key keeps working. The key lives only in server-side UI state and is dropped after 30 minutes idle.
 - **Showcase.** Read-only, no model calls, no writes. Quizzes are shown as solved examples (correct option and explanations), not clickable. Per-minute budget: 600 reads.

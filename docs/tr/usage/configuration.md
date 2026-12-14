@@ -1,8 +1,10 @@
 # Yapılandırma
 
-🇬🇧 [English](../../../usage/configuration/)
+🇬🇧 [English](https://dokuders.cemalcici.com/latest/usage/configuration/)
 
 dokuders ortam değişkenleriyle yapılandırılır. Docker Compose ile proje kökündeki `.env` dosyasına yaz; `.env.example` yaygın olanları listeler.
+
+`docker-compose.prod.yml` uygulamaya yalnız `POSTGRES_PASSWORD`, `OWNER_KEY`, `OPENROUTER_API_KEY` ve `DOKUDERS_PUBLIC_URL` değerlerini geçirir. Orada model gibi başka bir ayarı değiştirmek için onu `web` servisinin `environment` bölümüne ekle.
 
 ## Ortam değişkenleri
 
@@ -51,7 +53,7 @@ Varsayılanlar ölçümlerden gelir; değiştirmeden önce [Değerlendirme](../d
 
 ## Kurulum şifresi
 
-`OWNER_KEY` kurulumunun tek kapısıdır. Vitrin dışındaki her sayfa ve uç onu ister.
+`OWNER_KEY` kurulumunun tek kapısıdır. Şifre olmadan yalnız ana sayfa, giriş, durum ve vitrin sayfaları ile salt okunur `/health`, `/sources`, `/llms` ve `/showcase` uçları açılır.
 
 - `openssl rand -hex 32` kullan (64 hex karakter). Başka bir yerde kullandığın şifreyi kullanma.
 - Karşılaştırma sabit zamanlıdır. Her yanlış deneme 0,5 saniye gecikir; bir dakikada 20 yanlış denemeden sonra uç `429` döner, ama doğru anahtar yine çalışır.

@@ -1,6 +1,6 @@
 # Sunucuya kurulum (VDS)
 
-🇬🇧 [English](../../../usage/install-vds/)
+🇬🇧 [English](https://dokuders.cemalcici.com/latest/usage/install-vds/)
 
 dokuders Docker Compose bulunan her Linux sunucusunda çalışır. Burada iki kurulum anlatılıyor: önünde Caddy olan düz bir sunucu ve `docker-compose.prod.yml` kullanan bir Dokploy (Traefik) sunucusu.
 
@@ -12,10 +12,10 @@ dokuders Docker Compose bulunan her Linux sunucusunda çalışır. Burada iki ku
 
 - DNS kaydı sunucuyu gösteren bir alan adı (ör. `ders.example.com`).
 - Sunucuda Docker ve Compose v2.24 ya da üzeri.
-- Üç sır. Her birini ayrı ayrı `openssl rand -hex 32` ile üret:
+- Üç sır. İlk ikisini ayrı ayrı `openssl rand -hex 32` ile üret:
     - `OWNER_KEY`: kurulum şifresi (en az 32 karakter, en az 12 farklı karakter).
     - `POSTGRES_PASSWORD`: veritabanı parolası. Hex kullan: bağlantı URL'sine girdiği için yalnız URL'de güvenli karakterler içermeli.
-    - `OPENROUTER_API_KEY`: OpenRouter anahtarın.
+    - `OPENROUTER_API_KEY`: [OpenRouter](https://openrouter.ai) hesabında oluşturduğun anahtar.
 
 Değerleri tırnaksız yaz.
 
@@ -96,7 +96,7 @@ Başka bir alt yol kullanmak için `DOKUDERS_FRONTEND_PATH` ve `DOKUDERS_BACKEND
 
 **Log gizliliği.** Uygulama istemci IP'si loglamaz. Reverse proxy'n erişim logu yazıyorsa (ör. Dokploy'daki Traefik), ayarlarını kontrol et ve istemiyorsan bu uygulama için IP kaydını kapat.
 
-**Hız sınırları.** Sınırlar süreç başına sayılır ve IP kullanmaz: dakikada 20 başarısız kurulum şifresi girişi, ve 600 vitrin okuması. Fazlası `429` alır. Toplu kötüye kullanıma karşı CDN ya da proxy katmanında kural ekle.
+**Hız sınırları.** Sınırlar süreç başına sayılır ve IP kullanmaz: dakikada 20 başarısız kurulum şifresi girişi, sahibin 120 model işlemi ve 600 vitrin okuması. Fazlası `429` alır. Toplu kötüye kullanıma karşı CDN ya da proxy katmanında kural ekle.
 
 **Yedek.** Her güncellemeden önce `pg_dump` al:
 

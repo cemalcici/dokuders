@@ -1,10 +1,10 @@
 # Yerel geliştirme
 
-🇬🇧 [English](../../../development/local-dev/)
+🇬🇧 [English](https://dokuders.cemalcici.com/latest/development/local-dev/)
 
 ## Kurulum
 
-Gerekenler: Python 3.12, [uv](https://docs.astral.sh/uv/), Docker ve Compose v2.24 ya da üzeri.
+Gerekenler: Python 3.12 ya da üzeri, [uv](https://docs.astral.sh/uv/), Docker ve Compose v2.24 ya da üzeri.
 
 ```sh
 git clone https://github.com/cemalcici/dokuders.git
@@ -29,11 +29,11 @@ Yardımcı servisleri Docker'da, uygulamayı hot reload ile çalıştır:
 
 ```sh
 docker compose up -d postgres mcp phoenix
-REFLEX_ENV_FILE=.env PG_DSN=postgresql://postgres:postgres@localhost:5432/dokuders \
-  MCP_URL=http://localhost:8001/mcp PHOENIX_URL=http://localhost:6006 uv run reflex run
+PG_DSN=postgresql://postgres:postgres@localhost:5432/dokuders MCP_URL=http://localhost:8001/mcp \
+  PHOENIX_URL=http://localhost:6006 uv run --env-file .env reflex run
 ```
 
-Geliştirme kipinde arayüz 3000, API 8000 portunda çalışır. `uv run reflex run --env prod --backend-host 0.0.0.0` ikisini tek porttan sunar ve ön yüzü yeniden derler.
+Geliştirme kipinde arayüz 3000, API 8000 portunda çalışır. Aynı komut `--env prod --backend-host 0.0.0.0` ile ikisini tek porttan sunar ve ön yüzü yeniden derler.
 
 3000 portunda zaten bir `web` konteyneri çalışıyorsa önce onu durdur: `docker compose stop web`.
 

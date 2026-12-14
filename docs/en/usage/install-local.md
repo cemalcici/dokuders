@@ -1,6 +1,6 @@
 # Install locally
 
-🇹🇷 [Türkçe](../../tr/usage/install-local/)
+🇹🇷 [Türkçe](https://dokuders.cemalcici.com/latest/tr/usage/install-local/)
 
 Run dokuders on your own computer with Docker Compose.
 

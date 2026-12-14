@@ -1,6 +1,6 @@
 # Skills
 
-🇹🇷 [Türkçe](../../tr/development/skills/)
+🇹🇷 [Türkçe](https://dokuders.cemalcici.com/latest/tr/development/skills/)
 
 Agent procedures are not embedded in prompts. Each agent's know-how lives in its own `SKILL.md` file next to the agent code, so you can change how an agent behaves without touching Python.
 
@@ -20,7 +20,7 @@ find src/dokuders/agents -name SKILL.md
 | `lesson/skills/kod-blogu` | Lesson writer | "Predict the output" code blocks |
 | `lesson/skills/alistirma` | Lesson writer | Exercise and rubric |
 | `lesson/skills/uyarlama` | Lesson writer | Adapting to the learner profile |
-| `evaluator/degerlendirme` | Evaluator | Marking rubric lines |
+| `evaluator/degerlendirme` | Evaluator | Marking rubric lines and code predictions |
 | `chat/ders-sohbeti` | Lesson chat | Answering from course pages |
 | `chat/ipucu` | Lesson chat | Hint mode while the exercise is open |
 | `reflector/yansitma` | Reflector | Writing evidence-backed observations |

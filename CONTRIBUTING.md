@@ -6,7 +6,7 @@ Thanks for helping. Bug reports, documentation fixes and pull requests are welco
 
 ## Development setup
 
-Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), Docker with Compose v2.24 or newer, an OpenRouter API key for anything that calls a model.
+Requirements: Python 3.12 or newer, [uv](https://docs.astral.sh/uv/), Docker with Compose v2.24 or newer, an OpenRouter API key for anything that calls a model.
 
 ```sh
 git clone https://github.com/cemalcici/dokuders.git
@@ -25,8 +25,8 @@ Or run the supporting services in Docker and the Reflex app from your checkout w
 
 ```sh
 docker compose up -d postgres mcp phoenix
-REFLEX_ENV_FILE=.env PG_DSN=postgresql://postgres:postgres@localhost:5432/dokuders \
-  MCP_URL=http://localhost:8001/mcp PHOENIX_URL=http://localhost:6006 uv run reflex run
+PG_DSN=postgresql://postgres:postgres@localhost:5432/dokuders MCP_URL=http://localhost:8001/mcp \
+  PHOENIX_URL=http://localhost:6006 uv run --env-file .env reflex run
 ```
 
 In development mode the UI listens on port 3000 and the API on port 8000. More detail: [local development](https://dokuders.cemalcici.com).
@@ -64,7 +64,7 @@ docs: explain OWNER_KEY rules
 4. Open a pull request with a Conventional Commit style title and fill in the PR template: what changed and how you tested it.
 5. A maintainer reviews it and merges it once CI is green.
 
-`main` is protected: direct pushes and force pushes are blocked, and changes land only through pull requests with passing CI.
+Changes land in `main` only through pull requests with passing CI; do not push to it directly.
 
 ## Language of the code
 

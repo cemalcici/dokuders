@@ -1,6 +1,6 @@
 # Testing and CI
 
-🇹🇷 [Türkçe](../../tr/development/testing-ci/)
+🇹🇷 [Türkçe](https://dokuders.cemalcici.com/latest/tr/development/testing-ci/)
 
 ## Run the tests
 
@@ -26,7 +26,7 @@ Database tests never write to your development database:
 - Any DSN whose database name does not end in `_test` is refused before a write.
 - An autouse fixture removes `PG_DSN` from the environment, so unit tests cannot pick up your development connection by accident.
 
-Without `TEST_PG_DSN`, tests that need PostgreSQL are skipped and the others still run.
+Without `TEST_PG_DSN`, tests that need PostgreSQL are skipped and the others still run. The documentation site tests also need the docs dependencies: `uv run --group docs pytest`.
 
 ### What the tests cover
 
@@ -48,13 +48,13 @@ GitHub Actions runs `.github/workflows/ci.yml` on every pull request and every p
 
 - `uv lock --check` (the lock file matches `pyproject.toml`),
 - `ruff` lint,
-- pytest with a PostgreSQL (pgvector) service container and `TEST_PG_DSN`,
+- pytest with the docs dependencies, a PostgreSQL (pgvector) service container and `TEST_PG_DSN`,
 - the docstring test (part of pytest),
 - a gitleaks secret scan of the Git history,
 - `pip-audit` on the locked Python dependencies,
-- a `trivy` scan of the image; fixable high and critical findings fail the run. Accepted findings go into `.trivyignore.yaml` with a reason.
+- a `trivy` scan of the Dockerfile and the image; fixable high and critical findings fail the run. Accepted findings go into `.trivyignore.yaml` with a reason.
 
-`main` is protected: merging needs a green CI run. Dependabot opens update pull requests for dependencies; they go through the same checks.
+Changes are merged into `main` only with a green CI run. Dependabot opens update pull requests for dependencies; they go through the same checks.
 
 ## Before you open a pull request
 

@@ -1,6 +1,6 @@
 # Create a course
 
-🇹🇷 [Türkçe](../../tr/usage/create-course/)
+🇹🇷 [Türkçe](https://dokuders.cemalcici.com/latest/tr/usage/create-course/)
 
 Sign in at `/giris` with your `OWNER_KEY`, then open **Yeni kurs** (new course, `/yeni-kurs`). The interface is in Turkish; the labels below are given in Turkish with a translation.
 
@@ -11,7 +11,7 @@ Sign in at `/giris` with your `OWNER_KEY`, then open **Yeni kurs** (new course, 
 - **Doküman kaynağı** (documentation source): optional. Leave it on **Otomatik seç** (choose automatically) and the agent picks a registered source.
 - **Model**: the OpenRouter model for this course (see [Configuration](configuration.md#choosing-a-model)).
 
-Optionally, paste a CV or upload a PDF (up to 2 MB and 20 pages) and click **Metinden beyanları çıkar** (extract statements). Only a structured summary (roles, skills, tools) is kept, and it is treated as a claim, not as verified knowledge: it can shorten the interview but never raises mastery.
+Optionally, paste a CV and click **Metinden beyanları çıkar** (extract statements from text), or upload a PDF (up to 2 MB and 20 pages) and click **PDF’den beyanları çıkar** (extract statements from PDF). Only a structured summary (roles, skills, tools) is kept, and it is treated as a claim, not as verified knowledge: it can shorten the interview but never raises mastery.
 
 ## 2. Grilling
 
@@ -28,16 +28,16 @@ Click **Onayla** (approve) or **Değişiklik iste** (request changes) and write 
 
 ## 4. Lessons
 
-After approval the pages of the approved modules are downloaded and embedded, and the first lesson is written in the background. **Kursa git** (go to course) opens the course page: scope, lessons, glossary and next steps. Later lessons are written when you click **Dersi hazırla** (prepare lesson); if generation fails, click it again.
+After approval the pages of the approved modules are downloaded and embedded, and the first lesson is written in the background. **Kursa git** (go to course) opens the course page: scope, lessons, glossary and next steps. When you complete a lesson and its exercise has been evaluated, the next lesson is written automatically. You can also open any lesson and click **Dersi hazırla** (prepare lesson); if generation fails, click it again.
 
 A lesson contains:
 
 - **Explanation** blocks with links to their documentation pages.
 - **Quiz** questions. The reason appears after you choose; the correct option is revealed only when you answer correctly.
-- **Predict the output** code blocks: write your prediction, then the explanation opens. The evaluator compares your prediction with the explanation and marks it correct, partial or incorrect. Code is never executed.
+- **Predict the output** code blocks: write your prediction, then the explanation opens. The evaluator compares your prediction with the explanation and marks it correct, partial or incorrect, with feedback. If evaluation fails, retry it. Code is never executed.
 - An **exercise** with an open answer. The evaluator grades it against a rubric (correct, partial, incorrect) with feedback. If evaluation fails, retry it; your answer is kept.
 
-The lesson is complete when every quiz is answered correctly and the exercise is submitted. Code predictions do not affect completion.
+The lesson is complete when every quiz is answered correctly and the exercise is submitted. Code predictions do not affect completion. **Önceki ders** (previous lesson) and **Sonraki ders** (next lesson) at the bottom of the page take you to the neighbouring lessons, across modules too.
 
 ## 5. Lesson chat
 
@@ -49,14 +49,14 @@ Every lesson has a chat (**Ders sohbeti**). Answers come from the course's pages
 
 ## 7. Learning paths
 
-Choose **Öğrenme rotası** for goals such as "I know dbt; I want to run dbt on Spark". The path agent asks at most 3 questions and proposes 2–6 stages, each a normal single-source course with a reason for its position. Stages that overlap a course you have completed are skipped, with that course named as evidence; a claim alone does not skip a stage. Approve the path, then start each stage with **Başlat** (start). Your paths are listed under **Rotalarım** (`/rota`).
+Choose **Öğrenme rotası** for goals such as "I know dbt; I want to run dbt on Spark". The path agent asks at most 3 questions and proposes 2–6 stages, each a normal single-source course with a reason for its position. Stages covered by a course you have completed, or by concepts your quiz and exercise results show you know, are skipped with that evidence as the reason; a claim alone does not skip a stage. Approve the path, then start each stage with **Başlat** (start). Your paths are listed under **Rotalarım** (`/rota`).
 
 ## Publish
 
-To share a finished course, see [Showcase](showcase.md).
+To share a course, see [Showcase](showcase.md).
 
 ## Deleting
 
-Click **Sil** (delete) in **Kurslarım** or on the course page and confirm. The course's lessons, progress and chats are deleted for good. Your learning log, which contains your questions and answers, and your profile stay. Remove a showcased course from the showcase first. If the course came from a learning path, its stage shows **Kurs silindi** (course deleted); **Yeniden oluştur** (recreate) opens a new course from scratch.
+Click **Sil** (delete) in **Kurslarım** or on the course page and confirm. The course's lessons, progress and chats are deleted for good. Your learning log, which contains your questions and answers, and your profile stay. Remove a showcased course from the showcase first; while a job or chat answer is running in the course, wait for it to finish. If the course came from a learning path, its stage shows **Kurs silindi** (course deleted); **Yeniden oluştur** (recreate) opens a new course from scratch.
 
 Learning paths can be deleted too, in **Rotalarım** or on the path page. Courses opened from the path are kept as independent courses.

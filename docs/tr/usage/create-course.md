@@ -1,6 +1,6 @@
 # Kurs oluşturma
 
-🇬🇧 [English](../../../usage/create-course/)
+🇬🇧 [English](https://dokuders.cemalcici.com/latest/usage/create-course/)
 
 `/giris` adresinde `OWNER_KEY` ile giriş yap, sonra **Yeni kurs** sayfasını (`/yeni-kurs`) aç.
 
@@ -11,7 +11,7 @@
 - **Doküman kaynağı**: isteğe bağlı. **Otomatik seç**'te bırakırsan ajan kayıtlı bir kaynak seçer.
 - **Model**: bu kursun OpenRouter modeli (bkz. [Yapılandırma](configuration.md#model-secimi)).
 
-İstersen bir özgeçmiş yapıştır ya da PDF yükle (en çok 2 MB ve 20 sayfa) ve **Metinden beyanları çıkar**'a tıkla. Yalnız yapısal bir özet (roller, beceriler, araçlar) saklanır ve doğrulanmış bilgi değil beyan sayılır: görüşmeyi kısaltabilir ama hakimiyeti hiçbir zaman artırmaz.
+İstersen özgeçmişini yapıştırıp **Metinden beyanları çıkar**'a ya da PDF yükleyip (en çok 2 MB ve 20 sayfa) **PDF’den beyanları çıkar**'a tıkla. Yalnız yapısal bir özet (roller, beceriler, araçlar) saklanır ve doğrulanmış bilgi değil beyan sayılır: görüşmeyi kısaltabilir ama hakimiyeti hiçbir zaman artırmaz.
 
 ## 2. Grilling
 
@@ -28,16 +28,16 @@ Görüşme bitince tasarım ajanı iki uzmanı çalıştırır:
 
 ## 4. Dersler
 
-Onaydan sonra onaylı modüllerin sayfaları indirilip embed edilir ve ilk ders arka planda yazılır. **Kursa git** kurs sayfasını açar: kapsam, dersler, sözlük ve sonraki adımlar. Sonraki dersler **Dersi hazırla**'ya tıkladığında yazılır; üretim başarısız olursa yeniden tıkla.
+Onaydan sonra onaylı modüllerin sayfaları indirilip embed edilir ve ilk ders arka planda yazılır. **Kursa git** kurs sayfasını açar: kapsam, dersler, sözlük ve sonraki adımlar. Bir dersi tamamladığında ve alıştırması değerlendirildiğinde sonraki ders kendiliğinden yazılır. İstediğin dersi açıp **Dersi hazırla**'ya da tıklayabilirsin; üretim başarısız olursa yeniden tıkla.
 
 Bir derste şunlar vardır:
 
 - Doküman sayfalarına bağlantılı **anlatım** blokları.
 - **Quiz** soruları. Gerekçe seçimden sonra görünür; doğru şık yalnız doğru cevap verince açıklanır.
-- **Çıktıyı tahmin et** kod blokları: tahminini yaz, sonra açıklama açılır. Değerlendirici tahminini açıklamayla karşılaştırıp doğru, kısmen ya da yanlış olduğunu söyler. Kod hiçbir zaman çalıştırılmaz.
+- **Çıktıyı tahmin et** kod blokları: tahminini yaz, sonra açıklama açılır. Değerlendirici tahminini açıklamayla karşılaştırıp doğru, kısmen ya da yanlış olduğunu geri bildirimle söyler. Değerlendirme başarısız olursa yeniden dene. Kod hiçbir zaman çalıştırılmaz.
 - Açık uçlu bir **alıştırma**. Değerlendirici onu bir rubriğe göre (doğru, kısmen, yanlış) geri bildirimle değerlendirir. Değerlendirme başarısız olursa yeniden dene; cevabın kayıtlı kalır.
 
-Bütün quizler doğru cevaplanıp alıştırma gönderilince ders tamamlanır. Kod tahminleri dersin tamamlanmasını etkilemez.
+Bütün quizler doğru cevaplanıp alıştırma gönderilince ders tamamlanır. Kod tahminleri dersin tamamlanmasını etkilemez. Sayfanın altındaki **Önceki ders** ve **Sonraki ders** seni komşu derslere götürür; modül sınırında da çalışır.
 
 ## 5. Ders sohbeti
 
@@ -49,14 +49,14 @@ Her dersin bir sohbeti (**Ders sohbeti**) vardır. Cevaplar kurs sayfalarından,
 
 ## 7. Öğrenme rotaları
 
-"dbt'yi biliyorum; dbt'yi Spark üzerinde çalıştırmak istiyorum" gibi hedefler için **Öğrenme rotası**'nı seç. Rota ajanı en çok 3 soru sorar ve 2-6 aşama önerir; her aşama, sırasının gerekçesiyle birlikte normal, tek kaynaklı bir kurstur. Tamamladığın bir kursla örtüşen aşamalar o kurs kanıt gösterilerek atlanır; yalnız beyan bir aşamayı atlatmaz. Rotayı onayla, sonra her aşamayı **Başlat** ile başlat. Rotaların **Rotalarım** (`/rota`) altında listelenir.
+"dbt'yi biliyorum; dbt'yi Spark üzerinde çalıştırmak istiyorum" gibi hedefler için **Öğrenme rotası**'nı seç. Rota ajanı en çok 3 soru sorar ve 2-6 aşama önerir; her aşama, sırasının gerekçesiyle birlikte normal, tek kaynaklı bir kurstur. Tamamladığın bir kursun ya da quiz ve alıştırma sonuçlarının bildiğini gösterdiği aşamalar, bu kanıt gerekçe gösterilerek atlanır; yalnız beyan bir aşamayı atlatmaz. Rotayı onayla, sonra her aşamayı **Başlat** ile başlat. Rotaların **Rotalarım** (`/rota`) altında listelenir.
 
 ## Yayımlama
 
-Bitmiş bir kursu paylaşmak için [Vitrin](showcase.md) sayfasına bak.
+Bir kursu paylaşmak için [Vitrin](showcase.md) sayfasına bak.
 
 ## Silme
 
-**Kurslarım**'da ya da kurs sayfasında **Sil**'e tıkla ve onayla. Kursun dersleri, ilerlemesi ve sohbetleri kalıcı olarak silinir. Soru ve cevaplarını içeren öğrenme günlüğün ile profilin kalır. Vitrindeki kursu önce vitrinden çıkar. Kurs bir rotadan açıldıysa aşaması **Kurs silindi** olarak görünür; **Yeniden oluştur** sıfırdan yeni bir kurs açar.
+**Kurslarım**'da ya da kurs sayfasında **Sil**'e tıkla ve onayla. Kursun dersleri, ilerlemesi ve sohbetleri kalıcı olarak silinir. Soru ve cevaplarını içeren öğrenme günlüğün ile profilin kalır. Vitrindeki kursu önce vitrinden çıkar; kursta süren bir iş ya da hazırlanan bir sohbet cevabı varsa bitmesini bekle. Kurs bir rotadan açıldıysa aşaması **Kurs silindi** olarak görünür; **Yeniden oluştur** sıfırdan yeni bir kurs açar.
 
 Rotalar da **Rotalarım**'dan ya da rota sayfasından silinir. Rotadan açılan kurslar silinmez, bağımsız kurs olarak kalır.
