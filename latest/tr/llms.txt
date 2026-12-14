@@ -1,0 +1,23 @@
+# dokuders
+
+> dokuders resmi teknik dokümantasyonu kişiye özel kurslara dönüştürür.
+
+## Kullanım
+
+- [dokuders](index.md): dokuders resmi teknik dokümantasyonu kişiye özel bir kursa dönüştürür. dbt, Apache Spark, PySpark, Apache Airflow, GitHub Actions, Apache Kafka, LangChain, LangGraph, Deep Agents, FastAPI, FastMCP…
+- [Yerel kurulum](usage/install-local.md): dokuders'i Docker Compose ile kendi bilgisayarında çalıştır.
+- [Sunucuya kurulum (VDS)](usage/install-vds.md): dokuders Docker Compose bulunan her Linux sunucusunda çalışır. Burada iki kurulum anlatılıyor: önünde Caddy olan düz bir sunucu ve docker-compose.prod.yml kullanan bir Dokploy (Traefik) sunucusu.
+- [Güvenli kurulum](usage/secure-install.md): dokuders sunucunu internete açmadan önce bu listeyi kontrol et. Kurulum adımları Sunucuya kurulum sayfasında.
+- [Yapılandırma](usage/configuration.md): dokuders ortam değişkenleriyle yapılandırılır. Docker Compose ile proje kökündeki .env dosyasına yaz; .env.example yaygın olanları listeler.
+- [Kurs oluşturma](usage/create-course.md): /giris adresinde OWNER_KEY ile giriş yap, sonra Yeni kurs sayfasını (/yeni-kurs) aç.
+- [Doküman kaynakları](usage/sources.md): Bir kurs her zaman kayıtlı tek bir doküman kaynağından kurulur. Kurs ajanı yalnız sources tablosundaki kaynaklarda gezinebilir; başka bir URL reddedilir.
+- [Vitrin](usage/showcase.md): Vitrin (Örnek kurslar, /vitrin) ziyaretçilerin kurslarını okuyabildiği tek yerdir. Kurulumda yayımlanan kursları listeler. Herkes giriş yapmadan açabilir.
+
+## Geliştirme
+
+- [Mimari](development/architecture.md): Özet depoda: ARCHITECTURE.tr.md (servisler, ajanlar, veri modeli, güvenlik ilkeleri ve bir diyagram). Bu sayfa kodu okurken ya da değiştirirken gereken ayrıntıları ekler.
+- [Yerel geliştirme](development/local-dev.md): Gerekenler: Python 3.12 ya da üzeri, uv, Docker ve Compose v2.24 ya da üzeri.
+- [Test ve CI](development/testing-ci.md): PostgreSQL'i başlat ve pytest'i TEST_PG_DSN ile çalıştır:
+- [Beceriler](development/skills.md): Ajan prosedürleri prompt'lara gömülmez. Her ajanın bilgisi, ajan kodunun yanında kendi SKILL.md dosyasında durur; bir ajanın davranışını Python'a dokunmadan değiştirebilirsin.
+- [Değerlendirme (evals)](development/evals.md): src/dokuders/config.py içindeki varsayılanlar (embedding modeli, başlık ön eki, mesafe eşiği, izin verilen LLM'ler) zevkten değil ölçümden gelir. Eval kodu src/dokuders/evals/ altında, veri ve…
+- [Sürümleme](development/releasing.md): Sürümler commit mesajlarından otomatik çıkar. Bakımcılar sürüm numarasını ya da changelog'u elle düzenlemez.

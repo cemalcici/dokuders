@@ -1,0 +1,199 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/dev/"/>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/devtr/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/development/architecture/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/dev/development/architecture/"/>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/devtr/development/architecture/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/development/evals/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/dev/development/evals/"/>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/devtr/development/evals/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/development/local-dev/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/dev/development/local-dev/"/>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/devtr/development/local-dev/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/development/releasing/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/dev/development/releasing/"/>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/devtr/development/releasing/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/development/skills/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/dev/development/skills/"/>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/devtr/development/skills/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/development/testing-ci/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/dev/development/testing-ci/"/>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/devtr/development/testing-ci/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/usage/configuration/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/dev/usage/configuration/"/>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/devtr/usage/configuration/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/usage/create-course/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/dev/usage/create-course/"/>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/devtr/usage/create-course/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/usage/install-local/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/dev/usage/install-local/"/>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/devtr/usage/install-local/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/usage/install-vds/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/dev/usage/install-vds/"/>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/devtr/usage/install-vds/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/usage/secure-install/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/dev/usage/secure-install/"/>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/devtr/usage/secure-install/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/usage/showcase/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/dev/usage/showcase/"/>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/devtr/usage/showcase/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/usage/sources/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/dev/usage/sources/"/>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/devtr/usage/sources/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/tr/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/dev/tr/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/dev"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/tr/development/architecture/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/dev/tr/development/architecture/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/devdevelopment/architecture/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/tr/development/evals/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/dev/tr/development/evals/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/devdevelopment/evals/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/tr/development/local-dev/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/dev/tr/development/local-dev/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/devdevelopment/local-dev/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/tr/development/releasing/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/dev/tr/development/releasing/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/devdevelopment/releasing/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/tr/development/skills/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/dev/tr/development/skills/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/devdevelopment/skills/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/tr/development/testing-ci/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/dev/tr/development/testing-ci/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/devdevelopment/testing-ci/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/tr/usage/configuration/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/dev/tr/usage/configuration/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/devusage/configuration/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/tr/usage/create-course/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/dev/tr/usage/create-course/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/devusage/create-course/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/tr/usage/install-local/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/dev/tr/usage/install-local/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/devusage/install-local/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/tr/usage/install-vds/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/dev/tr/usage/install-vds/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/devusage/install-vds/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/tr/usage/secure-install/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/dev/tr/usage/secure-install/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/devusage/secure-install/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/tr/usage/showcase/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/dev/tr/usage/showcase/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/devusage/showcase/"/>
+    </url>
+    <url>
+        <loc>https://dokuders.cemalcici.com/dev/tr/usage/sources/</loc>
+        <lastmod>2026-12-14</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="tr" href="https://dokuders.cemalcici.com/dev/tr/usage/sources/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://dokuders.cemalcici.com/devusage/sources/"/>
+    </url>
+</urlset>
