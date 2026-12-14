@@ -66,4 +66,4 @@ Katkılarını bekliyoruz. Geliştirme ortamı, testler ve commit kuralları [CO
 
 ## Lisans
 
-[MIT](LICENSE)
+[MIT](LICENSE). Yazı tipleri ve doküman alıntıları kendi lisanslarını korur: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

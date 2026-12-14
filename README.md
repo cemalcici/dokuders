@@ -66,4 +66,4 @@ Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers the develop
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Fonts and documentation excerpts keep their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
