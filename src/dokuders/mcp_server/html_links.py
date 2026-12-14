@@ -11,7 +11,8 @@ def parse_html_links(html: str, page_url: str) -> dict:
 
     F04'teki HTML fallback, dizin yayımlamayan Jekyll sitelerinde verilen
     sayfanın menüsünden kapsam çıkarır. Sonuç aynı dokümantasyon diziniyle
-    sınırlıdır ve menüdeki ilk karşılaşma sırasını korur.
+    sınırlıdır ve menüdeki ilk karşılaşma sırasını korur. Uzantısız adresler
+    yalnız sayfada hiç `.html` bağlantısı yoksa kullanılır.
 
     Args:
         html: Bağlantıları çıkarılacak HTML metni.
@@ -28,8 +29,9 @@ def parse_html_links(html: str, page_url: str) -> dict:
     page_url, _ = urldefrag(page_url)
     directory = urlsplit(urljoin(page_url, "."))
     directory_path = normpath(unquote(directory.path)).rstrip("/") + "/"
-    entries = {}
-    for link in soup.select("a[href]"):
+    entries, extensionless = {}, {}
+    # hreflang taşıyan bağlantılar dil seçicisidir, aynı belgelerin çevirilerine gider.
+    for link in soup.select("a[href]:not([hreflang])"):
         # Başlıksız ve sayfa içi bağlantılar keşif listesinde ayrı bir belgeyi temsil etmez.
         href = link["href"].strip()
         title = link.get_text(" ", strip=True)
@@ -46,15 +48,22 @@ def parse_html_links(html: str, page_url: str) -> dict:
             target.scheme not in {"http", "https"}
             or target.hostname != directory.hostname
             or not normpath(unquote(target.path)).startswith(directory_path)
-            or not target.path.endswith(".html")
             or url == page_url
-            or url in entries
         ):
+            continue
+        # Dosya uzantısı olan diğer hedefler (görsel, arşiv, betik) belge sayfası değildir.
+        if target.path.endswith(".html"):
+            pages = entries
+        elif "." not in target.path.rsplit("/", 1)[-1]:
+            pages = extensionless
+        else:
+            continue
+        if url in pages:
             continue
         # Menü grubu varsa onu get_toc bölüm filtresine taşı.
         dropdown = link.find_parent(class_="dropdown")
         toggle = dropdown.select_one(".dropdown-toggle") if dropdown else None
-        entries[url] = {
+        pages[url] = {
             "section": toggle.get_text(" ", strip=True) if toggle else "",
             "title": title,
             "url": url,
@@ -62,4 +71,7 @@ def parse_html_links(html: str, page_url: str) -> dict:
         }
 
     # HTML'de de diğer adapter'ların ortak başlık ve kayıt sözleşmesini kullan.
-    return {"title": soup.title.get_text(strip=True) if soup.title else "", "entries": list(entries.values())}
+    return {
+        "title": soup.title.get_text(strip=True) if soup.title else "",
+        "entries": list((entries or extensionless).values()),
+    }

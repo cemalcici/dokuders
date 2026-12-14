@@ -49,7 +49,15 @@ VALUES
     ('spark', 'Apache Spark', 'https://spark.apache.org/docs/latest/', 'html'),
     ('pyspark', 'PySpark', 'https://spark.apache.org/docs/latest/api/python/', 'sphinx'),
     ('airflow', 'Apache Airflow', 'https://airflow.apache.org/docs/apache-airflow/stable/', 'sphinx'),
-    ('dokuders', 'dokuders', 'https://dokuders.cemalcici.com/latest/tr/llms.txt', 'llms_txt')
+    ('dokuders', 'dokuders', 'https://dokuders.cemalcici.com/latest/tr/llms.txt', 'llms_txt'),
+    ('github-actions', 'GitHub Actions', 'https://docs.github.com/en/actions/', 'html'),
+    ('kafka', 'Apache Kafka', 'https://kafka.apache.org/44/', 'html'),
+    ('langchain', 'LangChain', 'https://docs.langchain.com/oss/python/langchain', 'llms_txt'),
+    ('langgraph', 'LangGraph', 'https://docs.langchain.com/oss/python/langgraph', 'llms_txt'),
+    ('deepagents', 'Deep Agents', 'https://docs.langchain.com/oss/python/deepagents', 'llms_txt'),
+    ('fastapi', 'FastAPI', 'https://fastapi.tiangolo.com/', 'html'),
+    ('fastmcp', 'FastMCP', 'https://gofastmcp.com', 'llms_txt'),
+    ('jinja', 'Jinja', 'https://jinja.palletsprojects.com/en/stable/', 'sphinx')
 -- F04 adres ve adapter düzeltmelerini mevcut kaynak kimliklerini koruyarak uygula.
 ON CONFLICT (slug) DO UPDATE SET
     name = EXCLUDED.name,

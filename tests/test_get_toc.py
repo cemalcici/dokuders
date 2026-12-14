@@ -1,6 +1,7 @@
 """MCP keşif ve sayfa tool'larının adapter seçimlerini ve yanıt sözleşmelerini sınar."""
 
 import asyncio
+import zlib
 from pathlib import Path
 
 import httpx
@@ -39,6 +40,7 @@ def dbt_toc(monkeypatch):
         assert url == TOC_URL
         return (FIXTURES / "dbt_llms_sample.txt").read_text(encoding="utf-8"), "text/plain"
 
+    monkeypatch.setattr(server, "_TOC_CACHE", server._ParsedCache(8))
     monkeypatch.setattr(server, "fetch_text", fetch_fixture)
 
 
@@ -51,8 +53,8 @@ def test_get_toc_overview(dbt_toc):
     Args:
         dbt_toc: Keşfin kullandığı sabit dbt dizinini kuran fixture.
     """
-    # Dokümantasyonun alt URL'sinden site kökündeki llms.txt adresine gidilebilmeli.
-    assert asyncio.run(server.get_toc("https://docs.getdbt.com/docs/")) == {
+    # Dokümantasyonun kökünden llms.txt adresine gidilebilmeli.
+    assert asyncio.run(server.get_toc("https://docs.getdbt.com")) == {
         "source": TOC_URL,
         "format": "llms_txt",
         "title": "dbt Developer Hub",
@@ -268,6 +270,20 @@ def test_fetch_page_format(monkeypatch, content_type, expected_format):
     }
 
 
+@pytest.mark.parametrize("text, expected", [
+    ("---\nagent:\n  documentation: x\n---\n\n# Başlık\n\n---\n\nSon", "\n# Başlık\n\n---\n\nSon"),
+    ("---\r\ntitle: A\r\n---\r\n# Başlık", "# Başlık"),
+    ("---\n\nnot: metin\n\n---\n# Başlık", None),
+    ("---\nhttps://example.com\n---\n# Başlık", None),
+    ("---\ntitle: kapanmayan blok\n# Başlık", None),
+])
+def test_fetch_page_drops_only_leading_frontmatter(monkeypatch, text, expected):
+    """Baştaki YAML bloğu atılır, anahtarsız çizgi ve kapanmayan blok korunur."""
+    monkeypatch.setattr(server, "fetch_text", lambda url: (text, "text/markdown"))
+    page = asyncio.run(server.fetch_page("https://docs.example.com/a.md"))
+    assert page["text"] == (text if expected is None else expected)
+
+
 def test_fetch_page_html(monkeypatch):
     """HTML sayfasının MCP yanıtında F03 için Markdown olarak sunulduğunu doğrular.
 
@@ -362,3 +378,53 @@ def test_page_outline_caches_parsed_headings_after_success(monkeypatch):
     now += 600
     assert asyncio.run(server.page_outline(url)) == expected
     assert calls == [url, url, url]
+
+
+def _toc_urls(monkeypatch, url, pages, inventory=b"", error=None):
+    """Sahte sayfalarla keşif yapar, biçimi ve bulunan adresleri döndürür."""
+    def fetch(target):
+        """Tanımlı sayfayı verir, tanımsız adreste 404 üretir."""
+        if target.endswith("/llms.txt") and error is not None:
+            raise error
+        if target not in pages:
+            request = httpx.Request("GET", target)
+            raise httpx.HTTPStatusError("404", request=request, response=httpx.Response(404, request=request))
+        return pages[target]
+
+    monkeypatch.setattr(server, "_TOC_CACHE", server._ParsedCache(8))
+    monkeypatch.setattr(server, "fetch_text", fetch)
+    monkeypatch.setattr(server, "fetch_bytes", lambda target: (inventory, ""))
+    result = asyncio.run(server.get_toc(url, query=""))
+    return result["format"], [entry["url"] for entry in result["entries"]]
+
+
+def test_root_llms_txt_is_scoped_to_docs_path(monkeypatch):
+    """Ortak dizin ürün yoluna iner, alt dizini açar ve eşleşme yoksa bütün kayıtları verir."""
+    host = "https://docs.example.com"
+    flat = f"- [A]({host}/lang.md)\n- [B]({host}/lang/b)\n- [C]({host}/langgraph/c)\n- [D](https://other.com/lang/d)"
+    pages = {f"{host}/llms.txt": (flat, "text/plain")}
+    assert _toc_urls(monkeypatch, f"{host}/lang/", pages)[1] == [f"{host}/lang.md", f"{host}/lang/b"]
+    assert len(_toc_urls(monkeypatch, f"{host}/none", pages)[1]) == 4
+
+    pages = {
+        f"{host}/llms.txt": (f"- [I]({host}/i.txt)\n- [J]({host}/j.txt)\n- [K](https://other.com/k.txt)", "text/plain"),
+        f"{host}/i.txt": (flat, "text/plain"), f"{host}/j.txt": (flat, "text/plain"),
+    }
+    assert _toc_urls(monkeypatch, f"{host}/langgraph", pages) == ("llms_txt", [f"{host}/langgraph/c"])
+
+
+@pytest.mark.parametrize("error", [None, httpx.TooManyRedirects("loop")])
+def test_empty_indexes_fall_back_to_extensionless_html(monkeypatch, error):
+    """Kayıtsız dizinler atlanır, dil seçicisi ve varlıklar uzantısız sayfalara karışmaz."""
+    root = "https://docs.example.com/"
+    html = '<a href="/de/" hreflang="">de</a><a href="/a/">A</a><a href="/b">B</a><a href="/x.zip">X</a>'
+    pages = {f"{root}llms.txt": ("* [A](/a/)", "text/plain"), root: (html, "text/html")}
+    inventory = b"# Sphinx inventory version 2\n# Project: X\n# Version: 1\n# zlib\n" + zlib.compress(b"")
+    assert _toc_urls(monkeypatch, root, pages, inventory, error) == ("html", [f"{root}a/", f"{root}b"])
+
+
+def test_html_site_ignores_extensionless_child_links(monkeypatch):
+    """Kökü .html kullanan sitenin kapsamı uzantısız alt bağlantılarla genişlemez."""
+    root = "https://docs.example.com/"
+    pages = {root: ('<a href="a.html">A</a>', "text/html"), f"{root}a.html": ('<a href="/b/">B</a>', "text/html")}
+    assert _toc_urls(monkeypatch, root, pages) == ("html", [f"{root}a.html"])

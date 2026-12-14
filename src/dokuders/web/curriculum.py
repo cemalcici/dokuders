@@ -50,10 +50,14 @@ def deferred_topics(data: dict) -> list[DeferredTopic]:
     return [DeferredTopic(item["topic"], item["reason"]) for item in data.get("deferred") or []]
 
 
+# shortcut: Adresleri `.md` olmadan HTML döndüğü denenen siteler, liste uzarsa eşlemeyi kaynağa taşı.
+_MARKDOWN_HOSTS = {"docs.getdbt.com", "docs.langchain.com", "gofastmcp.com"}
+
+
 def document_url(value: str | None) -> str:
     """Belgeyi yalnız bir HTTP veya HTTPS bağlantısı olarak açar.
 
-    dbt'nin llms.txt adresleri ham Markdown (`.md`) döndürür; öğrenciye aynı
+    Bazı sitelerin llms.txt adresleri ham Markdown (`.md`) döndürür; öğrenciye aynı
     sayfanın HTML hali gösterilir. Saklanan adres değişmez, çünkü arama ve
     kaynak eşleştirmesi `.md` adresiyle çalışır.
 
@@ -69,8 +73,7 @@ def document_url(value: str | None) -> str:
         return ""
     if parts is None or parts.scheme not in {"http", "https"}:
         return ""
-    # shortcut: Yalnız dbt'nin `.md` kuralı biliniyor, başka llms.txt kaynağı eklenirse eşlemeyi kaynağa taşı.
-    if parts.hostname == "docs.getdbt.com" and parts.path.endswith(".md"):
+    if parts.hostname in _MARKDOWN_HOSTS and parts.path.endswith(".md"):
         return parts._replace(path=parts.path.removesuffix(".md")).geturl()
     return value
 

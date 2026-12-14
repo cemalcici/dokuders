@@ -1,5 +1,6 @@
 """Doküman keşfi ve sayfa indirme için MCP tool'larını ve healthcheck'i sunar."""
 
+import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from time import monotonic
@@ -22,6 +23,8 @@ from dokuders.rag.chunking import page_headings
 mcp = FastMCP("dokuders-docs", host="0.0.0.0", port=8001, log_level="WARNING")
 # HTML sayfalarını ve XHTML belgelerini aynı adapter ile işlemek için ortak tür kümesi.
 _HTML_TYPES = {"text/html", "application/xhtml+xml"}
+# Anahtar satırı zorunludur, yoksa baştaki yatay çizgi de ön bilgi sanılırdı.
+_FRONTMATTER = re.compile(r"\A---[ \t]*\r?\n[\w-]+:(?=\s).*?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 _HTML_WORKERS = ThreadPoolExecutor(max_workers=8)
 
 
@@ -64,6 +67,48 @@ def _html_child_links(parent: dict) -> list[dict] | None:
         return None
 
 
+def _llms_index(url: str) -> list[dict] | None:
+    """Kök dizinin bağlantı verdiği bir alt llms.txt dizininin kayıtlarını okur."""
+    try:
+        return parse_llms_txt(fetch_text(url)[0], url)["entries"]
+    except (httpx.HTTPError, ValueError):
+        return None
+
+
+def _scope_llms(url: str, entries: list[dict]) -> tuple[list[dict], bool]:
+    """Kök llms.txt kayıtlarını docs_url yolunun altındaki sayfalara indirger.
+
+    Aynı sitede birden çok ürün yayımlanabilir. Kök dizin sayfa yerine alt
+    dizinleri listeliyorsa aynı host'taki `.txt` dizinleri bir düzey açılır.
+
+    Args:
+        url: Kaynağın docs_url değeri.
+        entries: Kök llms.txt kayıtları.
+
+    Returns:
+        Yol altındaki kayıtlar, eşleşme yoksa bütün kayıtlar ve indirmelerin tamamlanma durumu.
+    """
+    parts = urlsplit(url)
+    scope = parts.path.rstrip("/") + "/"
+    if scope == "/":
+        return entries, True
+
+    def under(entry: dict) -> bool:
+        """Kaydın aynı host'ta ve yol parçası sınırıyla docs_url altında olduğunu denetler."""
+        target = urlsplit(entry["url"])
+        return target.hostname == parts.hostname and f"{target.path.removesuffix('.md')}/".startswith(scope)
+
+    if scoped := [entry for entry in entries if under(entry)]:
+        return scoped, True
+    targets = ((entry["url"], urlsplit(entry["url"])) for entry in entries)
+    indexes = dict.fromkeys(
+        link for link, target in targets if target.hostname == parts.hostname and target.path.endswith(".txt")
+    )
+    pages = list(_HTML_WORKERS.map(_llms_index, indexes))
+    nested = {entry["url"]: entry for page in pages for entry in page or [] if under(entry)}
+    return list(nested.values()) or entries, None not in pages
+
+
 def _load_toc(url: str) -> tuple[str, str, dict, bool]:
     """İçindekileri en yapılandırılmış kaynaktan başlayarak keşfeder.
 
@@ -88,6 +133,9 @@ def _load_toc(url: str) -> tuple[str, str, dict, bool]:
     source = url if parts.path.endswith("llms.txt") else parts._replace(path="/llms.txt", query="", fragment="").geturl()
     try:
         text, content_type = fetch_text(source)
+    except httpx.TooManyRedirects:
+        # Read the Docs, olmayan kök dosyayı sürüm yolları arasında sonsuz yönlendirebilir.
+        pass
     except httpx.HTTPStatusError as error:
         # Yalnız 404 dosyanın bulunmadığını gösterir. Diğer HTTP hatalarını çağırana ilet.
         if error.response.status_code != 404:
@@ -95,7 +143,13 @@ def _load_toc(url: str) -> tuple[str, str, dict, bool]:
     else:
         # Bazı siteler eksik dosya için 200 ile HTML döner. Bu yanıtı dizin sayma.
         if content_type.split(";", 1)[0].strip().lower() not in _HTML_TYPES:
-            return source, "llms_txt", parse_llms_txt(text, source), True
+            toc = parse_llms_txt(text, source)
+            complete = True
+            if source != url:
+                toc["entries"], complete = _scope_llms(url, toc["entries"])
+            # Tanınan kaydı olmayan dizin kapsam vermez, sonraki adapter'ı dene.
+            if toc["entries"]:
+                return source, "llms_txt", toc, complete
 
     # F04: Sphinx envanterini verilen dokümantasyon dizininde ara.
     if parts.path.endswith(".html"):
@@ -112,12 +166,17 @@ def _load_toc(url: str) -> tuple[str, str, dict, bool]:
     else:
         # 200 dönen HTML hata sayfasını ikili envanter sanmamak için imzayı denetle.
         if data.startswith(b"# Sphinx inventory"):
-            return source, "sphinx", parse_objects_inv(data, base), True
+            toc = parse_objects_inv(data, base)
+            # mkdocstrings envanteri yalnız API nesnelerini taşır, sayfa yoksa HTML'e geç.
+            if toc["entries"]:
+                return source, "sphinx", toc, True
 
     # shortcut: HTML keşfi ilk 60 bağlantıyı bir düzey açar, derin siteler için yayımlanmış dizin gerekir.
     html, _ = fetch_text(url)
     toc = parse_html_links(html, url)
     parents = toc["entries"][:60]
+    # Kökü .html kullanan sitede alt sayfaların uzantısız bağlantıları kapsamı genişletmesin.
+    html_site = any(urlsplit(entry["url"]).path.endswith(".html") for entry in toc["entries"])
     seen = {urldefrag(url)[0], *(entry["url"] for entry in toc["entries"])}
     complete = True
     for parent, children in zip(parents, _HTML_WORKERS.map(_html_child_links, parents), strict=True):
@@ -126,7 +185,7 @@ def _load_toc(url: str) -> tuple[str, str, dict, bool]:
             continue
         section = " > ".join(filter(None, (parent["section"], parent["title"])))
         for child in children:
-            if child["url"] not in seen:
+            if child["url"] not in seen and urlsplit(child["url"]).path.endswith(".html") == html_site:
                 seen.add(child["url"])
                 toc["entries"].append(child | {"section": section})
     return url, "html", toc, complete
@@ -185,7 +244,8 @@ async def fetch_page(url: str) -> dict[str, str]:
 
     Örneğin `get_toc` tarafından döndürülen bir URL'yi kullan. HTML sayfasının
     ana içeriği bağlantıları ve kod blokları korunarak Markdown'a dönüştürülür.
-    Markdown ve düz metin sayfaları kendi biçimlerinde döner.
+    Markdown ve düz metin sayfaları kendi biçimlerinde döner, Markdown'ın
+    başındaki YAML ön bilgisi atılır.
     """
     # Senkron HTTP indirmesini event loop dışına al ve türü charset bilgisinden ayır.
     text, content_type = await anyio.to_thread.run_sync(fetch_text, url)
@@ -193,8 +253,11 @@ async def fetch_page(url: str) -> dict[str, str]:
     # F04: HTML sayfalarını F03 chunking hattının anlayacağı Markdown biçimine getir.
     if media_type in _HTML_TYPES:
         text = await anyio.to_thread.run_sync(html_to_markdown, text, url)
+    # Ön bilgi sahte başlık üretir ve belge yerine araçlara seslenen metin taşıyabilir.
+    elif media_type == "text/markdown":
+        text = _FRONTMATTER.sub("", text)
     # Metin sözleşmesini korumak için diğer medya türlerini reddet.
-    elif media_type not in {"text/markdown", "text/plain"}:
+    elif media_type != "text/plain":
         raise ValueError("fetch_page only supports HTML, Markdown and plain text")
     # İstemci kaynak türünü ve dönen metnin biçimini ayrı ayrı okuyabilsin.
     return {
